@@ -128,6 +128,7 @@ export function useLiveDoctor({
   }, [isStreamingFrames]);
 
   const currentDoctorTurnRef = useRef('');
+  const currentDoctorMsgIdRef = useRef<string | null>(null);
   const currentUserTurnRef = useRef('');
 
   // Speak short reply via browser SpeechSynthesis in Snapshot / Vision Q&A mode (drives Three.js mouth level!)
@@ -715,20 +716,74 @@ export function useLiveDoctor({
             if (content.interrupted) {
               handleInterruption();
               if (currentDoctorTurnRef.current.trim()) {
-                setMessages((prev) => [
-                  ...prev,
-                  {
-                    id: `ld_doc_int_${Date.now()}`,
-                    role: 'doctor',
-                    text: `${currentDoctorTurnRef.current.trim()} ... [interrupted]`,
-                    timestamp: new Date().toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }),
-                    source: 'live',
-                  },
-                ]);
+                const interruptedText = `${currentDoctorTurnRef.current.trim()} ... [interrupted]`;
+                const activeId = currentDoctorMsgIdRef.current;
+                setMessages((prev) => {
+                  if (activeId && prev.some((m) => m.id === activeId)) {
+                    return prev.map((m) =>
+                      m.id === activeId ? { ...m, text: interruptedText } : m
+                    );
+                  }
+                  return [
+                    ...prev,
+                    {
+                      id: activeId || `ld_doc_int_${Date.now()}`,
+                      role: 'doctor',
+                      text: interruptedText,
+                      timestamp: new Date().toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                      source: 'live',
+                    },
+                  ];
+                });
                 currentDoctorTurnRef.current = '';
+                currentDoctorMsgIdRef.current = null;
+              }
+            }
+
+            // Stream doctor text into the Doctor Examination Log FIRST (before scheduling audio)
+            let doctorDelta = '';
+            if (content.outputTranscription?.text) {
+              doctorDelta += content.outputTranscription.text;
+            } else if (content.modelTurn?.parts) {
+              for (const part of content.modelTurn.parts) {
+                if (part.text) {
+                  doctorDelta += part.text;
+                }
+              }
+            }
+
+            if (doctorDelta) {
+              currentDoctorTurnRef.current += doctorDelta;
+              const liveText = currentDoctorTurnRef.current.trimStart();
+              if (liveText) {
+                if (!currentDoctorMsgIdRef.current) {
+                  currentDoctorMsgIdRef.current = `ld_doc_live_${Date.now()}`;
+                }
+                const activeId = currentDoctorMsgIdRef.current;
+                const ts = new Date().toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+                setMessages((prev) => {
+                  if (prev.some((m) => m.id === activeId)) {
+                    return prev.map((m) =>
+                      m.id === activeId ? { ...m, text: liveText } : m
+                    );
+                  }
+                  return [
+                    ...prev,
+                    {
+                      id: activeId,
+                      role: 'doctor',
+                      text: liveText,
+                      timestamp: ts,
+                      source: 'live',
+                    },
+                  ];
+                });
               }
             }
 
@@ -736,16 +791,6 @@ export function useLiveDoctor({
               for (const part of content.modelTurn.parts) {
                 if (part.inlineData?.data) {
                   playPcmChunk(part.inlineData.data, part.inlineData.mimeType);
-                }
-              }
-            }
-
-            if (content.outputTranscription?.text) {
-              currentDoctorTurnRef.current += content.outputTranscription.text;
-            } else if (content.modelTurn?.parts) {
-              for (const part of content.modelTurn.parts) {
-                if (part.text) {
-                  currentDoctorTurnRef.current += part.text;
                 }
               }
             }
@@ -789,20 +834,29 @@ export function useLiveDoctor({
 
               if (currentDoctorTurnRef.current.trim()) {
                 const docText = currentDoctorTurnRef.current.trim();
-                setMessages((prev) => [
-                  ...prev,
-                  {
-                    id: `ld_doc_${Date.now()}`,
-                    role: 'doctor',
-                    text: docText,
-                    timestamp: new Date().toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }),
-                    source: 'live',
-                  },
-                ]);
+                const activeId = currentDoctorMsgIdRef.current;
+                setMessages((prev) => {
+                  if (activeId && prev.some((m) => m.id === activeId)) {
+                    return prev.map((m) =>
+                      m.id === activeId ? { ...m, text: docText } : m
+                    );
+                  }
+                  return [
+                    ...prev,
+                    {
+                      id: activeId || `ld_doc_${Date.now()}`,
+                      role: 'doctor',
+                      text: docText,
+                      timestamp: new Date().toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                      source: 'live',
+                    },
+                  ];
+                });
                 currentDoctorTurnRef.current = '';
+                currentDoctorMsgIdRef.current = null;
               }
             }
           },
