@@ -323,12 +323,21 @@ export default function LiveDoctorPage() {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (apiKey.trim()) headers['x-gemini-api-key'] = apiKey.trim();
 
-      const transcriptPayload = messages.map((m) => ({ role: m.role, text: m.text }));
+      const transcriptForRx = messages.map((m) => ({ role: m.role, text: m.text }));
+      const transcriptWithPhotos = messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        text: m.text,
+        timestamp: m.timestamp,
+        ...(m.imagePreview ? { imagePreview: m.imagePreview } : {}),
+        ...(m.imageFormat ? { imageFormat: m.imageFormat } : {}),
+        ...(m.imageCaption ? { imageCaption: m.imageCaption } : {}),
+      }));
       const res = await fetch('/api/generate-prescription', {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          transcript: transcriptPayload,
+          transcript: transcriptForRx,
           patientName: patientName || undefined,
           patientAge: patientAge || undefined,
         }),
@@ -369,7 +378,7 @@ export default function LiveDoctorPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            transcript: transcriptPayload,
+            transcript: transcriptWithPhotos,
             prescription: data,
             patientName: data?.patientName || patientName || 'Demo Patient',
             patientAge: data?.patientAge || patientAge || 'Not specified',
@@ -427,7 +436,15 @@ export default function LiveDoctorPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          transcript: messages.map((m) => ({ role: m.role, text: m.text })),
+          transcript: messages.map((m) => ({
+            id: m.id,
+            role: m.role,
+            text: m.text,
+            timestamp: m.timestamp,
+            ...(m.imagePreview ? { imagePreview: m.imagePreview } : {}),
+            ...(m.imageFormat ? { imageFormat: m.imageFormat } : {}),
+            ...(m.imageCaption ? { imageCaption: m.imageCaption } : {}),
+          })),
           prescription: prescription || undefined,
           patientName: prescription?.patientName || patientName || 'Demo Patient',
           patientAge: prescription?.patientAge || patientAge || 'Not specified',

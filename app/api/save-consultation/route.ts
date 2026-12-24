@@ -81,6 +81,9 @@ export async function GET() {
             role,
             text,
             timestamp_label,
+            image_preview,
+            image_format,
+            image_caption,
             created_at
           ),
           prescriptions (
@@ -122,6 +125,9 @@ export async function GET() {
               role: t.role as 'doctor' | 'patient',
               text: t.text,
               timestamp: t.timestamp_label || '',
+              ...(t.image_preview ? { imagePreview: t.image_preview } : {}),
+              ...(t.image_format ? { imageFormat: t.image_format } : {}),
+              ...(t.image_caption ? { imageCaption: t.image_caption } : {}),
             }));
 
           let prescription: PrescriptionData | undefined = undefined;
@@ -325,13 +331,16 @@ export async function POST(req: NextRequest) {
           recordId = consultationRow.id;
           createdAt = consultationRow.created_at;
 
-          // 2. Insert into consultation_transcripts
+          // 2. Insert into consultation_transcripts (including captured .webp clinical photos)
           const transcriptRows = transcript.map((item: any, idx: number) => ({
             consultation_id: consultationRow.id,
             turn_index: idx,
             role: item.role === 'doctor' ? 'doctor' : 'patient',
             text: (typeof item.text === 'string' && item.text.trim()) ? item.text : '[No dialogue]',
             timestamp_label: item.timestamp || '',
+            image_preview: item.imagePreview || item.image_preview || null,
+            image_format: item.imageFormat || item.image_format || null,
+            image_caption: item.imageCaption || item.image_caption || null,
           }));
 
           // Batch insert in chunks of 100 for safety

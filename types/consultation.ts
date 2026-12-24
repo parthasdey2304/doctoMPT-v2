@@ -3,6 +3,9 @@ export interface TranscriptItem {
   role: 'patient' | 'doctor';
   text: string;
   timestamp: string;
+  imagePreview?: string;
+  imageFormat?: 'webp' | 'jpeg' | 'png';
+  imageCaption?: string;
 }
 
 export interface MedicationItem {

@@ -33,6 +33,7 @@ import {
   Info,
   Check,
   Copy,
+  Camera,
 } from 'lucide-react';
 import { SavedConsultation, PrescriptionData } from '@/types/consultation';
 import { normalizeMedication } from '@/lib/medication-utils';
@@ -85,6 +86,38 @@ export default function RecordsPage() {
 
   // Copied reference code state
   const [copiedRef, setCopiedRef] = useState<string | null>(null);
+
+  // WhatsApp-style image lightbox for saved .webp clinical photos
+  const [lightboxImage, setLightboxImage] = useState<{
+    src: string;
+    caption: string;
+    timestamp: string;
+    format: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLightboxImage(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lightboxImage]);
+
+  const handleDownloadClinicalPhoto = (src: string, caption: string, format: string) => {
+    const slug = (caption || 'clinical-photo')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 40);
+    const ext = format === 'png' ? 'png' : format === 'jpeg' ? 'jpg' : 'webp';
+    const link = document.createElement('a');
+    link.href = src;
+    link.download = `doctor-${slug || 'photo'}.${ext}`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   // Synchronize theme on mount and across browser tabs
   useEffect(() => {
@@ -1032,6 +1065,84 @@ export default function RecordsPage() {
                       </div>
                     </div>
 
+                    {/* Clinical Photos (.webp) Gallery */}
+                    {(() => {
+                      const photos = (selectedRecord.transcript || []).filter(
+                        (t) => Boolean(t.imagePreview)
+                      );
+                      if (photos.length === 0) return null;
+                      return (
+                        <div className="p-5 rounded-2xl bg-white dark:bg-neutral-900 border border-slate-200 dark:border-neutral-800 shadow-sm flex flex-col gap-3">
+                          <div className="flex items-center gap-2 border-b border-slate-100 dark:border-neutral-800/80 pb-3">
+                            <Camera className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-neutral-200">
+                              Clinical Examination Photos ({photos.length})
+                            </h4>
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                            {photos.map((photo, pIdx) => {
+                              const fmt =
+                                photo.imageFormat ||
+                                (photo.imagePreview!.startsWith('data:image/webp')
+                                  ? 'webp'
+                                  : 'jpeg');
+                              const caption = photo.imageCaption || photo.text || 'Clinical photo';
+                              return (
+                                <div
+                                  key={photo.id || `photo-${pIdx}`}
+                                  className="group relative rounded-xl overflow-hidden border border-slate-200 dark:border-neutral-700 bg-slate-900"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setLightboxImage({
+                                        src: photo.imagePreview!,
+                                        caption,
+                                        timestamp: photo.timestamp || '',
+                                        format: fmt,
+                                      })
+                                    }
+                                    className="block w-full text-left cursor-zoom-in"
+                                  >
+                                    <img
+                                      src={photo.imagePreview}
+                                      alt={caption}
+                                      className="block w-full aspect-[4/3] object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                                    />
+                                  </button>
+                                  <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between pointer-events-none">
+                                    <span className="px-1.5 py-0.5 rounded bg-black/65 text-white font-mono text-[9px] font-bold uppercase">
+                                      .{fmt}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        handleDownloadClinicalPhoto(
+                                          photo.imagePreview!,
+                                          caption,
+                                          fmt
+                                        )
+                                      }
+                                      className="pointer-events-auto p-1 rounded bg-black/65 hover:bg-black/85 text-white cursor-pointer"
+                                      title={`Download .${fmt}`}
+                                      aria-label={`Download .${fmt} photo`}
+                                    >
+                                      <Download className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                  <div className="px-2 py-1.5 bg-white dark:bg-neutral-900 border-t border-slate-100 dark:border-neutral-800">
+                                    <p className="text-[10px] font-medium text-slate-700 dark:text-neutral-200 truncate">
+                                      {caption}
+                                    </p>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     {/* Card 3: Complete Dialogue Transcript */}
                     <div className="p-5 rounded-2xl bg-white dark:bg-neutral-900 border border-slate-200 dark:border-neutral-800 shadow-sm flex flex-col gap-3">
                       <div className="flex items-center justify-between border-b border-slate-100 dark:border-neutral-800/80 pb-3">
@@ -1090,6 +1201,59 @@ export default function RecordsPage() {
                                         </span>
                                       )}
                                     </div>
+                                    {msg.imagePreview && (() => {
+                                      const fmt =
+                                        msg.imageFormat ||
+                                        (msg.imagePreview.startsWith('data:image/webp')
+                                          ? 'webp'
+                                          : 'jpeg');
+                                      const caption =
+                                        msg.imageCaption || msg.text || 'Clinical examination photo';
+                                      return (
+                                        <div className="relative group w-full max-w-[260px] rounded-xl overflow-hidden my-1 bg-slate-900">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setLightboxImage({
+                                                src: msg.imagePreview!,
+                                                caption,
+                                                timestamp: msg.timestamp || '',
+                                                format: fmt,
+                                              })
+                                            }
+                                            className="block w-full text-left cursor-zoom-in"
+                                            title="Click to view full photo"
+                                          >
+                                            <img
+                                              src={msg.imagePreview}
+                                              alt={caption}
+                                              className="block w-full aspect-[4/3] object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                                            />
+                                          </button>
+                                          <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between pointer-events-none">
+                                            <span className="px-1.5 py-0.5 rounded bg-black/65 text-white font-mono text-[9px] font-bold uppercase">
+                                              .{fmt}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleDownloadClinicalPhoto(
+                                                  msg.imagePreview!,
+                                                  caption,
+                                                  fmt
+                                                );
+                                              }}
+                                              className="pointer-events-auto p-1 rounded bg-black/65 hover:bg-black/85 text-white cursor-pointer"
+                                              title={`Download .${fmt}`}
+                                              aria-label={`Download .${fmt} photo`}
+                                            >
+                                              <Download className="w-3 h-3" />
+                                            </button>
+                                          </div>
+                                        </div>
+                                      );
+                                    })()}
                                     <p className="leading-relaxed whitespace-pre-wrap">{msg.text}</p>
                                   </div>
 
@@ -1486,6 +1650,40 @@ export default function RecordsPage() {
                                         <span className="text-slate-400 font-mono text-[9px]">{msg.timestamp}</span>
                                       )}
                                     </div>
+                                    {msg.imagePreview && (() => {
+                                      const fmt =
+                                        msg.imageFormat ||
+                                        (msg.imagePreview.startsWith('data:image/webp')
+                                          ? 'webp'
+                                          : 'jpeg');
+                                      const caption =
+                                        msg.imageCaption || msg.text || 'Clinical examination photo';
+                                      return (
+                                        <div className="relative w-full max-w-[240px] rounded-lg overflow-hidden my-1 bg-slate-900">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setLightboxImage({
+                                                src: msg.imagePreview!,
+                                                caption,
+                                                timestamp: msg.timestamp || '',
+                                                format: fmt,
+                                              })
+                                            }
+                                            className="block w-full text-left cursor-zoom-in"
+                                          >
+                                            <img
+                                              src={msg.imagePreview}
+                                              alt={caption}
+                                              className="block w-full aspect-[4/3] object-cover"
+                                            />
+                                          </button>
+                                          <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-black/65 text-white font-mono text-[8px] font-bold uppercase pointer-events-none">
+                                            .{fmt}
+                                          </span>
+                                        </div>
+                                      );
+                                    })()}
                                     <p className="leading-snug">{msg.text}</p>
                                   </div>
                                 );
@@ -1656,6 +1854,61 @@ export default function RecordsPage() {
           </>
         )}
       </main>
+
+      {/* Centered Lightbox Modal for .webp Clinical Photos */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-[60] flex flex-col items-center justify-center p-4 bg-black/88 backdrop-blur-md"
+          onClick={() => setLightboxImage(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Clinical photo preview"
+        >
+          <div
+            className="w-full max-w-3xl flex items-center justify-between gap-3 mb-3 px-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-white truncate">{lightboxImage.caption}</p>
+              <p className="text-[11px] text-white/65">
+                {lightboxImage.timestamp ? `${lightboxImage.timestamp} · ` : ''}.
+                {lightboxImage.format.toUpperCase()} image
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  handleDownloadClinicalPhoto(
+                    lightboxImage.src,
+                    lightboxImage.caption,
+                    lightboxImage.format
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download .{lightboxImage.format}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 transition-colors cursor-pointer"
+                aria-label="Close image preview"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <img
+            src={lightboxImage.src}
+            alt={lightboxImage.caption}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[78dvh] max-w-full rounded-2xl object-contain shadow-2xl border border-white/15 bg-slate-950"
+          />
+        </div>
+      )}
     </div>
   );
 }
