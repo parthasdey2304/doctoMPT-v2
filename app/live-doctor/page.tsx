@@ -101,6 +101,13 @@ export default function LiveDoctorPage() {
   const [showMobileLogs, setShowMobileLogs] = useState(false);
   const [showDesktopLogs, setShowDesktopLogs] = useState(true);
   const [showPrescriptionModal, setShowPrescriptionModal] = useState(false);
+  const [lightboxImage, setLightboxImage] = useState<{
+    src: string;
+    caption: string;
+    timestamp: string;
+    format: string;
+  } | null>(null);
+  const [snapshotNotice, setSnapshotNotice] = useState<string | null>(null);
   const [gyroTilt, setGyroTilt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [gyroActive, setGyroActive] = useState(false);
 
@@ -161,6 +168,7 @@ export default function LiveDoctorPage() {
     disconnectLive,
     toggleMute,
     askWithVision,
+    takeClinicalSnapshot,
     stopLocalSpeech,
   } = useLiveDoctor({
     customApiKey: apiKey,
@@ -259,6 +267,39 @@ export default function LiveDoctorPage() {
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [showCameraPicker]);
+
+  // Close WhatsApp-style image lightbox on Escape
+  useEffect(() => {
+    if (!lightboxImage) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLightboxImage(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lightboxImage]);
+
+  const handleDownloadChatImage = (src: string, caption: string, format: string) => {
+    const slug = (caption || 'clinical-photo')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 40);
+    const ext = format === 'png' ? 'png' : format === 'jpeg' ? 'jpg' : 'webp';
+    const link = document.createElement('a');
+    link.href = src;
+    link.download = `doctor-${slug || 'photo'}.${ext}`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleSaveManualSnapshot = () => {
+    const res = takeClinicalSnapshot('Camera snapshot saved', 'patient');
+    if (res.ok) {
+      setSnapshotNotice('Saved .webp photo to Doctor Chat');
+      setTimeout(() => setSnapshotNotice(null), 2400);
+    }
+  };
 
   // Start Conversation (transitions smoothly from Stage 1 full-screen Doctor -> Stage 2 Doctor + Log)
   const handleStartConversation = async () => {
@@ -576,6 +617,7 @@ export default function LiveDoctorPage() {
   const isDoctorSpeaking = visualState === 'speaking';
   const isDoctorListening = visualState === 'listening';
 
+
   // Reusable clean conversation stream (NO language pills!)
   const renderConversationMessages = (endRef: React.RefObject<HTMLDivElement | null>) => (
     <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
@@ -663,21 +705,84 @@ export default function LiveDoctorPage() {
               className={`flex flex-col ${msg.role === 'patient' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[90%] rounded-2xl px-3 py-2 text-xs leading-relaxed shadow-xs ${
+                className={`max-w-[90%] rounded-2xl text-xs leading-relaxed shadow-xs overflow-hidden ${
+                  msg.imagePreview ? 'p-1.5' : 'px-3 py-2'
+                } ${
                   msg.role === 'patient'
                     ? 'bg-teal-600 text-white rounded-br-sm'
+                    : msg.kind === 'snapshot'
+                    ? 'bg-slate-100 dark:bg-neutral-800/95 text-slate-900 dark:text-neutral-100 rounded-bl-sm border border-teal-500/35'
                     : 'bg-slate-100 dark:bg-neutral-800 text-slate-900 dark:text-neutral-100 rounded-bl-sm border border-slate-200/70 dark:border-neutral-700/70'
                 }`}
               >
-                {msg.imagePreview && (
-                  <img
-                    src={msg.imagePreview}
-                    alt="Captured frame shown to Dr. DoctoMPT"
-                    className="w-full max-w-[180px] rounded-xl mb-1.5 border border-white/20 object-cover"
-                  />
-                )}
-                <p>{msg.text}</p>
+                {msg.imagePreview && (() => {
+                  const fmt = msg.imageFormat || (msg.imagePreview.startsWith('data:image/webp') ? 'webp' : 'jpeg');
+                  const caption = msg.imageCaption || (msg.role === 'doctor' ? 'Clinical examination photo' : 'Camera photo');
+                  return (
+                    <div className="relative group rounded-xl overflow-hidden mb-1.5 bg-slate-950/60">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightboxImage({
+                            src: msg.imagePreview!,
+                            caption,
+                            timestamp: msg.timestamp,
+                            format: fmt,
+                          })
+                        }
+                        className="block w-full text-left cursor-zoom-in focus:outline-none focus:ring-2 focus:ring-teal-400"
+                        title="Click to view full photo"
+                      >
+                        <img
+                          src={msg.imagePreview}
+                          alt={caption}
+                          className="w-full max-w-[230px] aspect-[4/3] object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                        />
+                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center">
+                          <span className="opacity-0 group-hover:opacity-100 transition-opacity px-2.5 py-1 rounded-full bg-black/65 text-white text-[10px] font-semibold backdrop-blur-sm">
+                            Tap to view
+                          </span>
+                        </div>
+                      </button>
+                      <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 pointer-events-none">
+                        <span className="px-1.5 py-0.5 rounded-md bg-black/65 backdrop-blur-sm text-white font-mono text-[9px] font-bold uppercase">
+                          .{fmt}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDownloadChatImage(msg.imagePreview!, caption, fmt);
+                          }}
+                          className="pointer-events-auto p-1 rounded-md bg-black/65 hover:bg-black/85 text-white backdrop-blur-sm transition-colors cursor-pointer"
+                          title={`Download .${fmt}`}
+                          aria-label={`Download .${fmt} photo`}
+                        >
+                          <Download className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+                <p className={msg.imagePreview ? 'px-1.5 pb-1 pt-0.5' : ''}>{msg.text}</p>
               </div>
+              {!isCameraActive &&
+                msg.role === 'doctor' &&
+                /turn on (?:the |your )?camera|show (?:me|it) (?:on|using|via) (?:the |your )?camera|hold it up to (?:the |your )?camera/i.test(
+                  msg.text
+                ) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMobileLogs(false);
+                      startCamera(cameraFacingMode);
+                    }}
+                    className="mt-1.5 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-semibold shadow-xs transition-colors cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Turn On Camera</span>
+                  </button>
+                )}
               <span className="mt-0.5 px-1 text-[10px] text-slate-400 dark:text-neutral-500">
                 {msg.role === 'patient' ? 'You' : 'Dr. DoctoMPT'} · {msg.timestamp}
               </span>
@@ -823,31 +928,37 @@ export default function LiveDoctorPage() {
         </div>
       </div>
 
-      {/* Exactly 2 two-line upload buttons (PDF or any image: JPG, JPEG, PNG, SVG, WEBP, HEIC/HEIF/HIEM, etc.) */}
+      {/* Two balanced, practical 2-line upload cards (PDF or any image: JPG, JPEG, PNG, SVG, WEBP, HEIC/HEIF/HIEM, etc.) */}
       <div className="px-3 py-2.5 border-b border-slate-200 dark:border-neutral-800 bg-slate-50/80 dark:bg-neutral-950/60 space-y-1.5">
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => triggerDirectOcrUpload('prescription')}
             disabled={scanningOcrTarget !== null}
-            className="min-h-[54px] px-2.5 py-2 rounded-xl border border-teal-500/40 bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold leading-tight transition-all cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2 text-left shadow-xs"
+            className="group min-h-[56px] px-2.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-700/90 bg-white dark:bg-neutral-900 hover:border-teal-500/60 hover:bg-teal-50/70 dark:hover:bg-teal-950/35 text-slate-800 dark:text-neutral-100 transition-all cursor-pointer disabled:opacity-60 flex items-center gap-2.5 text-left shadow-xs"
             title="Upload Doctor Prescription (PDF or Image)"
           >
-            {scanningOcrTarget === 'prescription' ? (
-              <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
-            ) : (
-              <FileText className="w-4 h-4 shrink-0" />
-            )}
-            <span className="leading-tight">
+            <span className="w-8 h-8 rounded-lg bg-teal-500/12 dark:bg-teal-500/15 border border-teal-500/25 flex items-center justify-center shrink-0 text-teal-600 dark:text-teal-400 group-hover:bg-teal-600 group-hover:text-white transition-colors">
               {scanningOcrTarget === 'prescription' ? (
-                'Reading...'
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <>
-                  Upload Doctor
-                  <br />
-                  Prescription{scannedRxCount > 0 ? ` (${scannedRxCount})` : ''}
-                </>
+                <FileText className="w-4 h-4" />
               )}
+            </span>
+            <span className="min-w-0 flex-1 flex flex-col">
+              <span className="text-[11px] font-bold leading-tight truncate flex items-center gap-1">
+                <span>
+                  {scanningOcrTarget === 'prescription' ? 'Reading Rx...' : 'Upload Doctor Rx'}
+                </span>
+                {scannedRxCount > 0 && scanningOcrTarget !== 'prescription' && (
+                  <span className="px-1.5 py-px rounded-full bg-teal-600 text-white text-[9px] font-bold">
+                    {scannedRxCount}
+                  </span>
+                )}
+              </span>
+              <span className="text-[10px] font-medium text-slate-500 dark:text-neutral-400 leading-tight truncate mt-0.5">
+                PDF or image
+              </span>
             </span>
           </button>
 
@@ -855,24 +966,30 @@ export default function LiveDoctorPage() {
             type="button"
             onClick={() => triggerDirectOcrUpload('lab')}
             disabled={scanningOcrTarget !== null}
-            className="min-h-[54px] px-2.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-teal-50 dark:hover:bg-teal-950/40 hover:border-teal-500/40 text-slate-800 dark:text-neutral-100 text-[11px] font-bold leading-tight transition-all cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2 text-left shadow-xs"
+            className="group min-h-[56px] px-2.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-700/90 bg-white dark:bg-neutral-900 hover:border-teal-500/60 hover:bg-teal-50/70 dark:hover:bg-teal-950/35 text-slate-800 dark:text-neutral-100 transition-all cursor-pointer disabled:opacity-60 flex items-center gap-2.5 text-left shadow-xs"
             title="Upload Lab and Tests (PDF or Image)"
           >
-            {scanningOcrTarget === 'lab' ? (
-              <Loader2 className="w-4 h-4 shrink-0 animate-spin text-teal-600 dark:text-teal-400" />
-            ) : (
-              <FlaskConical className="w-4 h-4 shrink-0 text-teal-600 dark:text-teal-400" />
-            )}
-            <span className="leading-tight">
+            <span className="w-8 h-8 rounded-lg bg-teal-500/12 dark:bg-teal-500/15 border border-teal-500/25 flex items-center justify-center shrink-0 text-teal-600 dark:text-teal-400 group-hover:bg-teal-600 group-hover:text-white transition-colors">
               {scanningOcrTarget === 'lab' ? (
-                'Reading...'
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <>
-                  Upload Lab
-                  <br />
-                  and Tests{scannedLabCount > 0 ? ` (${scannedLabCount})` : ''}
-                </>
+                <FlaskConical className="w-4 h-4" />
               )}
+            </span>
+            <span className="min-w-0 flex-1 flex flex-col">
+              <span className="text-[11px] font-bold leading-tight truncate flex items-center gap-1">
+                <span>
+                  {scanningOcrTarget === 'lab' ? 'Reading Labs...' : 'Upload Lab & Tests'}
+                </span>
+                {scannedLabCount > 0 && scanningOcrTarget !== 'lab' && (
+                  <span className="px-1.5 py-px rounded-full bg-teal-600 text-white text-[9px] font-bold">
+                    {scannedLabCount}
+                  </span>
+                )}
+              </span>
+              <span className="text-[10px] font-medium text-slate-500 dark:text-neutral-400 leading-tight truncate mt-0.5">
+                PDF or image
+              </span>
             </span>
           </button>
         </div>
@@ -1583,6 +1700,17 @@ export default function LiveDoctorPage() {
 
                   <button
                     type="button"
+                    onClick={handleSaveManualSnapshot}
+                    disabled={cameraSignalState === 'blank'}
+                    className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-teal-50 dark:hover:bg-teal-950/40 hover:border-teal-500/40 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    title="Save a .webp photo directly to Doctor Chat"
+                  >
+                    <Download className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                    <span>Save .webp</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isAnalyzingSnapshot}
                     className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
@@ -1755,6 +1883,15 @@ export default function LiveDoctorPage() {
                       <Camera className="w-4 h-4" />
                       <span>Snap</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={handleSaveManualSnapshot}
+                      className="flex items-center gap-1 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 text-xs font-semibold cursor-pointer"
+                      title="Save .webp snapshot to Doctor Chat"
+                    >
+                      <Download className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                      <span>.webp</span>
+                    </button>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -1780,19 +1917,73 @@ export default function LiveDoctorPage() {
         )}
       </main>
 
-      {/* PHONE TOP SLIDE-DOWN DOCTOR EXAMINATION LOG OVERLAY */}
+      {/* Subtle toast when a .webp camera photo is saved */}
+      {snapshotNotice && (
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-full bg-slate-900/90 dark:bg-white/95 text-white dark:text-slate-900 text-xs font-semibold shadow-xl border border-white/10 flex items-center gap-1.5 pointer-events-none">
+          <Check className="w-3.5 h-3.5 text-emerald-400 dark:text-emerald-600" />
+          <span>{snapshotNotice}</span>
+        </div>
+      )}
+
+      {/* PHONE FULL-HEIGHT DOCTOR CHAT OVERLAY */}
       {showMobileLogs && (
-        <div className="lg:hidden fixed inset-0 z-50 flex flex-col bg-black/50 backdrop-blur-sm">
-          <div className="bg-white dark:bg-[#0c0c0f] border-b border-slate-200 dark:border-neutral-800 rounded-b-3xl shadow-2xl flex flex-col max-h-[82svh] overflow-hidden animate-live-stage">
-            {renderLogHeader(true)}
-            {renderConversationMessages(mobileMessagesEndRef)}
-            {renderComposer()}
+        <div className="lg:hidden fixed inset-0 z-50 flex flex-col w-full h-full max-h-[100dvh] bg-white dark:bg-[#0c0c0f] overflow-hidden animate-live-stage">
+          {renderLogHeader(true)}
+          {renderConversationMessages(mobileMessagesEndRef)}
+          {renderComposer()}
+        </div>
+      )}
+
+      {/* WHATSAPP-STYLE CENTERED IMAGE LIGHTBOX MODAL */}
+      {lightboxImage && (
+        <div
+          className="fixed inset-0 z-[60] flex flex-col items-center justify-center p-4 bg-black/88 backdrop-blur-md"
+          onClick={() => setLightboxImage(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Clinical photo preview"
+        >
+          <div
+            className="w-full max-w-3xl flex items-center justify-between gap-3 mb-3 px-2"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-white truncate">{lightboxImage.caption}</p>
+              <p className="text-[11px] text-white/65">
+                {lightboxImage.timestamp} · .{lightboxImage.format.toUpperCase()} image
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  handleDownloadChatImage(
+                    lightboxImage.src,
+                    lightboxImage.caption,
+                    lightboxImage.format
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold transition-colors cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download .{lightboxImage.format}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 transition-colors cursor-pointer"
+                aria-label="Close image preview"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
-          <button
-            type="button"
-            className="flex-1 w-full cursor-pointer"
-            aria-label="Dismiss logs"
-            onClick={() => setShowMobileLogs(false)}
+
+          <img
+            src={lightboxImage.src}
+            alt={lightboxImage.caption}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[78dvh] max-w-full rounded-2xl object-contain shadow-2xl border border-white/15 bg-slate-950"
           />
         </div>
       )}
