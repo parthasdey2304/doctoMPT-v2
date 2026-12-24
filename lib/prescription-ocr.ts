@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { PhysicalPrescriptionOCR, ExtractedMedication } from '@/types/consultation';
+import { extractTextWithHuggingFaceOcr } from '@/lib/hf-medical-ocr';
 
 export const INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION = `You are a Veteran Senior Chief Medical Officer, Clinical Pharmacologist, and Master Medical Store Chemist with 30+ years of frontline experience deciphering extremely illegible, hurried, cursive, and truncated handwritten prescriptions from Indian and South Asian doctors.
 
@@ -292,17 +293,29 @@ export async function processPrescriptionWithOcr({
 
   // Convert buffer to base64 string
   let base64Data: string;
+  let binaryBuffer: Buffer;
   if (typeof buffer === 'string') {
     base64Data = buffer.replace(/^data:[^;]+;base64,/, '');
+    binaryBuffer = Buffer.from(base64Data, 'base64');
   } else if (Buffer.isBuffer(buffer)) {
+    binaryBuffer = buffer;
     base64Data = buffer.toString('base64');
   } else {
-    base64Data = Buffer.from(buffer).toString('base64');
+    binaryBuffer = Buffer.from(buffer);
+    base64Data = binaryBuffer.toString('base64');
   }
+
+  // Optional Hugging Face Medical Practitioner handwriting OCR pass for images
+  const hfExtractedText = await extractTextWithHuggingFaceOcr({
+    buffer: binaryBuffer,
+    mimeType,
+  });
 
   if (!resolvedApiKey) {
     console.warn('GEMINI_API_KEY is not set. Utilizing specialized Indian medical OCR clinical fallback.');
-    return synthesizeFallbackOcr(fileName);
+    const fallback = synthesizeFallbackOcr(fileName);
+    if (hfExtractedText) fallback.rawText = hfExtractedText;
+    return fallback;
   }
 
   try {
@@ -327,7 +340,11 @@ export async function processPrescriptionWithOcr({
                   },
                 },
                 {
-                  text: `Please perform medical OCR on this physical prescription document (${fileName || 'document'}). Decipher the doctor's handwriting, clinic details, diagnosis, all prescribed medications with dosage timings (1-0-1, OD, BD, TDS, SOS, etc.), and patient instructions. Return the structured JSON conforming to the schema.`,
+                  text: `Please perform medical OCR on this physical prescription document (${fileName || 'document'}).${
+                    hfExtractedText
+                      ? `\n\nPre-extracted Hugging Face handwriting OCR transcript (cross-check against the image):\n"""\n${hfExtractedText}\n"""\n`
+                      : ''
+                  } Decipher the doctor's handwriting, clinic details, diagnosis, all prescribed medications with dosage timings (1-0-1, OD, BD, TDS, SOS, etc.), and patient instructions. Return the structured JSON conforming to the schema.`,
                 },
               ],
             },
@@ -343,6 +360,9 @@ export async function processPrescriptionWithOcr({
         if (responseText) {
           const parsed = JSON.parse(responseText) as PhysicalPrescriptionOCR;
           parsed.fileName = fileName;
+          if (hfExtractedText && !parsed.rawText) {
+            parsed.rawText = hfExtractedText;
+          }
           return parsed;
         }
       } catch (err: any) {
