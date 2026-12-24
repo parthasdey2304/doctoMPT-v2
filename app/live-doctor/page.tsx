@@ -1,0 +1,1711 @@
+'use client';
+
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import dynamic from 'next/dynamic';
+import Link from 'next/link';
+import {
+  Camera,
+  CameraOff,
+  Video,
+  VideoOff,
+  Mic,
+  MicOff,
+  SwitchCamera,
+  Send,
+  Settings,
+  Sun,
+  Moon,
+  Stethoscope,
+  FileText,
+  ArrowLeft,
+  Upload,
+  Pause,
+  Play,
+  Sparkles,
+  AlertCircle,
+  X,
+  Volume2,
+  VolumeX,
+  Trash2,
+  Eye,
+  Loader2,
+  ChevronDown,
+  Check,
+  RefreshCw,
+  MessageSquareText,
+  Pill,
+  Compass,
+  Download,
+  PhoneCall,
+  Paperclip,
+  FlaskConical,
+} from 'lucide-react';
+import { useLiveDoctor } from '@/hooks/useLiveDoctor';
+import { ThreeDoctorAvatar } from '@/components/ThreeDoctorAvatar';
+const LivePrescriptionCard = dynamic(
+  () => import('@/components/LivePrescriptionCard').then((m) => m.LivePrescriptionCard),
+  { ssr: false }
+);
+const LiveOcrModal = dynamic(
+  () => import('@/components/LiveOcrModal').then((m) => m.LiveOcrModal),
+  { ssr: false }
+);
+import {
+  CONSULTATION_LANGUAGES,
+  ConsultationLanguage,
+  DEFAULT_CONSULTATION_LANGUAGE,
+  shouldAutoTriggerRx,
+} from '@/lib/constants';
+import { detectDevice, DeviceInfo } from '@/lib/device-detect';
+import {
+  PrescriptionData,
+  PhysicalPrescriptionOCR,
+  LabReportOCR,
+} from '@/types/consultation';
+import { formatErrorMessage } from '@/lib/error-utils';
+
+const QUICK_PROMPTS = [
+  'Check this skin rash or redness',
+  'Does this swelling look concerning?',
+  'Can you examine my throat / tongue?',
+  'What is this medicine strip used for?',
+];
+
+export default function LiveDoctorPage() {
+  const [theme, setTheme] = useState<'light' | 'dark'>('light');
+  const [apiKey, setApiKey] = useState('');
+  const [draftApiKey, setDraftApiKey] = useState('');
+  const [selectedLanguage, setSelectedLanguage] = useState<ConsultationLanguage>(
+    DEFAULT_CONSULTATION_LANGUAGE
+  );
+  const [frameIntervalMs, setFrameIntervalMs] = useState<number>(1000);
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showCameraPicker, setShowCameraPicker] = useState(false);
+  const [showOcrModal, setShowOcrModal] = useState(false);
+  const [questionInput, setQuestionInput] = useState('');
+
+  // Inline OCR bar state (directly below Doctor Examination Log header, matching /)
+  const [inlineOcrTab, setInlineOcrTab] = useState<'prescription' | 'lab'>('prescription');
+  const [isScanningInlineOcr, setIsScanningInlineOcr] = useState(false);
+  const [inlineOcrError, setInlineOcrError] = useState<string | null>(null);
+  const [scannedRxCount, setScannedRxCount] = useState(0);
+  const [scannedLabCount, setScannedLabCount] = useState(0);
+  const inlineOcrInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Tracks whether the conversation stage has begun (Stage 1 -> Stage 2 -> Stage 3)
+  const [hasStartedConversation, setHasStartedConversation] = useState(false);
+
+  // Device / OS & Gyroscope state for Phone & Tablet UI
+  const [deviceInfo, setDeviceInfo] = useState<DeviceInfo>(() => detectDevice());
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+  const [showMobileLogs, setShowMobileLogs] = useState(false);
+  const [showDesktopLogs, setShowDesktopLogs] = useState(true);
+  const [showPrescriptionModal, setShowPrescriptionModal] = useState(false);
+  const [gyroTilt, setGyroTilt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [gyroActive, setGyroActive] = useState(false);
+
+  // Prescription (Rx) state — gemini-3.5-flash-lite
+  const [prescription, setPrescription] = useState<PrescriptionData | null>(null);
+  const [isGeneratingPrescription, setIsGeneratingPrescription] = useState(false);
+  const [prescriptionError, setPrescriptionError] = useState<string | null>(null);
+  const [savedSuccessMessage, setSavedSuccessMessage] = useState<string | null>(null);
+  const [isSavingToDb, setIsSavingToDb] = useState(false);
+  const autoTriggeredRxRef = useRef(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const desktopMessagesEndRef = useRef<HTMLDivElement | null>(null);
+  const mobileMessagesEndRef = useRef<HTMLDivElement | null>(null);
+  const cameraPickerRef = useRef<HTMLDivElement | null>(null);
+
+  const {
+    videoRef,
+    isConnected,
+    isConnecting,
+    isAnalyzingSnapshot,
+    isMuted,
+    statusText,
+    errorText,
+    setErrorText,
+    visualState,
+    setVisualState,
+    setStatusText,
+    patientName,
+    patientAge,
+    isCameraActive,
+    cameraFacingMode,
+    videoDevices,
+    selectedVideoDeviceId,
+    cameraError,
+    isStreamingFrames,
+    setIsStreamingFrames,
+    framesSent,
+    micLevel,
+    speakerLevel,
+    getMouthPose,
+    audioPlaybackBlocked,
+    ensurePlaybackAudioContext,
+    speakRepliesInVisionMode,
+    setSpeakRepliesInVisionMode,
+    messages,
+    setMessages,
+    startCamera,
+    stopCamera,
+    flipCamera,
+    selectCamera,
+    refreshVideoDevices,
+    connectLive,
+    disconnectLive,
+    toggleMute,
+    askWithVision,
+    stopLocalSpeech,
+  } = useLiveDoctor({
+    customApiKey: apiKey,
+    consultationLanguage: selectedLanguage,
+    frameIntervalMs,
+  });
+
+  // Determine the 3 clean progressive stages
+  const uiStage: 'landing' | 'conversation' | 'camera' = isCameraActive
+    ? 'camera'
+    : hasStartedConversation || isConnected || isConnecting || messages.length > 0
+    ? 'conversation'
+    : 'landing';
+
+  // Detect OS / viewport / theme / saved key
+  useEffect(() => {
+    setDeviceInfo(detectDevice());
+
+    const checkViewport = () => setIsMobileViewport(window.innerWidth < 1024);
+    checkViewport();
+    window.addEventListener('resize', checkViewport);
+
+    try {
+      const savedTheme = localStorage.getItem('doctompt_theme') as 'light' | 'dark' | null;
+      const initialTheme = savedTheme === 'dark' ? 'dark' : 'light';
+      setTheme(initialTheme);
+      document.documentElement.classList.toggle('dark', initialTheme === 'dark');
+
+      const storedKey = localStorage.getItem('gemini_api_key') || '';
+      setApiKey(storedKey);
+      setDraftApiKey(storedKey);
+
+      const storedLang = localStorage.getItem('doctor_language') as ConsultationLanguage | null;
+      if (storedLang && CONSULTATION_LANGUAGES.some((l) => l.id === storedLang)) {
+        setSelectedLanguage(storedLang);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    return () => {
+      window.removeEventListener('resize', checkViewport);
+    };
+  }, []);
+
+  // Phone/tablet tilt tracking so turning the device turns the 3D doctor
+  const attachGyroListener = useCallback(() => {
+    const handleOrientation = (event: DeviceOrientationEvent) => {
+      const gamma = typeof event.gamma === 'number' ? event.gamma : 0;
+      const beta = typeof event.beta === 'number' ? event.beta : 60;
+      setGyroTilt({
+        x: Math.max(-1, Math.min(1, gamma / 30)),
+        y: Math.max(-1, Math.min(1, (beta - 60) / 30)),
+      });
+    };
+    window.addEventListener('deviceorientation', handleOrientation, true);
+    setGyroActive(true);
+    return () => window.removeEventListener('deviceorientation', handleOrientation, true);
+  }, []);
+
+  useEffect(() => {
+    if (!deviceInfo.supportsGyro || deviceInfo.needsIosMotionPermission) return;
+    return attachGyroListener();
+  }, [deviceInfo.supportsGyro, deviceInfo.needsIosMotionPermission, attachGyroListener]);
+
+  const requestIosMotionPermission = async () => {
+    try {
+      const orientationEvent = window.DeviceOrientationEvent as
+        | (typeof DeviceOrientationEvent & {
+            requestPermission?: () => Promise<'granted' | 'denied'>;
+          })
+        | undefined;
+      if (orientationEvent?.requestPermission) {
+        const res = await orientationEvent.requestPermission();
+        if (res === 'granted') attachGyroListener();
+      }
+    } catch {
+      // Ignore denied
+    }
+  };
+
+  // Auto-scroll conversation logs
+  useEffect(() => {
+    desktopMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    mobileMessagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, isAnalyzingSnapshot, showMobileLogs]);
+
+  // Close camera picker popover on outside click
+  useEffect(() => {
+    if (!showCameraPicker) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (cameraPickerRef.current && !cameraPickerRef.current.contains(event.target as Node)) {
+        setShowCameraPicker(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [showCameraPicker]);
+
+  // Start Conversation (transitions smoothly from Stage 1 full-screen Doctor -> Stage 2 Doctor + Log)
+  const handleStartConversation = async () => {
+    setHasStartedConversation(true);
+    setShowDesktopLogs(true);
+    await connectLive();
+  };
+
+  // Generate Prescription via /api/generate-prescription (gemini-3.5-flash-lite)
+  const handleGeneratePrescription = useCallback(async () => {
+    if (messages.length === 0) {
+      setPrescriptionError('Please conduct at least one conversational exchange first.');
+      return;
+    }
+
+    try {
+      setIsGeneratingPrescription(true);
+      setPrescriptionError(null);
+      setVisualState('writing');
+      setStatusText('Dr. DoctoMPT is preparing your prescription...');
+
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (apiKey.trim()) headers['x-gemini-api-key'] = apiKey.trim();
+
+      const transcriptPayload = messages.map((m) => ({ role: m.role, text: m.text }));
+      const res = await fetch('/api/generate-prescription', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          transcript: transcriptPayload,
+          patientName: patientName || undefined,
+          patientAge: patientAge || undefined,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to generate prescription');
+
+      setPrescription(data);
+      const { generatePrescriptionPdf } = await import('@/lib/prescription-pdf');
+      generatePrescriptionPdf(data, true);
+
+      // Distinct card inside Doctor Examination Log across ALL devices
+      setMessages((curr) => [
+        ...curr,
+        {
+          id: `ld_rx_card_${Date.now()}`,
+          role: 'doctor',
+          text: `Your official medical prescription for ${data?.patientName || patientName || 'Patient'} has been generated and downloaded.`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          kind: 'prescription',
+          prescription: data,
+        },
+      ]);
+
+      // Bring portrait multi-page prescription straight to the front on ALL devices
+      setShowMobileLogs(false);
+      setShowPrescriptionModal(true);
+
+      // Auto-save to Supabase
+      try {
+        const activeCamLabel =
+          videoDevices.find((d) => d.deviceId === selectedVideoDeviceId)?.label ||
+          deviceInfo.label ||
+          'Live Doctor';
+
+        const saveRes = await fetch('/api/save-consultation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            transcript: transcriptPayload,
+            prescription: data,
+            patientName: data?.patientName || patientName || 'Demo Patient',
+            patientAge: data?.patientAge || patientAge || 'Not specified',
+            primaryCondition: data?.chiefComplaint,
+            chiefComplaint: data?.chiefComplaint,
+            clinicalImpression: data?.assessmentNotes,
+            doctorNotes: data?.assessmentNotes,
+            language: selectedLanguage,
+            audioDevice: `Live Doctor (${activeCamLabel})`,
+          }),
+        });
+
+        if (saveRes.ok) {
+          const saveResult = await saveRes.json();
+          setSavedSuccessMessage(
+            saveResult.source === 'supabase'
+              ? 'Consultation and prescription automatically saved to Supabase!'
+              : 'Consultation and prescription saved to database!'
+          );
+          setTimeout(() => setSavedSuccessMessage(null), 4000);
+        }
+      } catch (autoSaveErr) {
+        console.warn('Auto-save to Supabase failed:', autoSaveErr);
+      }
+
+      disconnectLive(true);
+      setStatusText('Prescription ready & downloaded.');
+    } catch (err: unknown) {
+      setPrescriptionError(formatErrorMessage(err));
+      autoTriggeredRxRef.current = false;
+    } finally {
+      setIsGeneratingPrescription(false);
+      setVisualState('idle');
+    }
+  }, [
+    messages,
+    apiKey,
+    patientName,
+    patientAge,
+    setVisualState,
+    setStatusText,
+    videoDevices,
+    selectedVideoDeviceId,
+    deviceInfo.label,
+    selectedLanguage,
+    disconnectLive,
+    setMessages,
+  ]);
+
+  const handleSaveToDatabase = useCallback(async () => {
+    if (messages.length === 0) return;
+    try {
+      setIsSavingToDb(true);
+      const saveRes = await fetch('/api/save-consultation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transcript: messages.map((m) => ({ role: m.role, text: m.text })),
+          prescription: prescription || undefined,
+          patientName: prescription?.patientName || patientName || 'Demo Patient',
+          patientAge: prescription?.patientAge || patientAge || 'Not specified',
+          primaryCondition: prescription?.chiefComplaint,
+          chiefComplaint: prescription?.chiefComplaint,
+          clinicalImpression: prescription?.assessmentNotes,
+          doctorNotes: prescription?.assessmentNotes,
+          language: selectedLanguage,
+          audioDevice: `Live Doctor (${deviceInfo.label})`,
+        }),
+      });
+      if (saveRes.ok) {
+        const result = await saveRes.json();
+        setSavedSuccessMessage(
+          result.source === 'supabase'
+            ? 'Consultation and prescription saved to Supabase!'
+            : 'Consultation and prescription saved to database!'
+        );
+        setTimeout(() => setSavedSuccessMessage(null), 4000);
+      }
+    } finally {
+      setIsSavingToDb(false);
+    }
+  }, [messages, prescription, patientName, patientAge, selectedLanguage, deviceInfo.label]);
+
+  // Auto-trigger prescription on wrap-up confirmation
+  useEffect(() => {
+    if (messages.length === 0) {
+      autoTriggeredRxRef.current = false;
+      return;
+    }
+    if (isGeneratingPrescription || autoTriggeredRxRef.current || messages.length < 2) return;
+    if (shouldAutoTriggerRx(messages.map((m) => ({ role: m.role, text: m.text })))) {
+      autoTriggeredRxRef.current = true;
+      handleGeneratePrescription();
+    }
+  }, [messages, isGeneratingPrescription, handleGeneratePrescription]);
+
+  // OCR handlers (shared by both inline top OCR bar and modal)
+  const handlePrescriptionScanned = (rx: PhysicalPrescriptionOCR) => {
+    setScannedRxCount((c) => c + 1);
+    const meds = (rx.medications || [])
+      .map((m) => `${m.name}${m.dosage ? ` (${m.dosage})` : ''}`)
+      .join(', ');
+    const summary = `I uploaded my previous physical doctor's prescription.${
+      rx.diagnosis ? ` Diagnosis: ${rx.diagnosis}.` : ''
+    }${meds ? ` Prescribed medicines: ${meds}.` : ''} Please review it with me.`;
+    setHasStartedConversation(true);
+    setShowOcrModal(false);
+    askWithVision(summary);
+  };
+
+  const handleLabReportScanned = (report: LabReportOCR) => {
+    setScannedLabCount((c) => c + 1);
+    const abnormal = report.abnormalFindings?.length
+      ? ` Abnormal findings: ${report.abnormalFindings.slice(0, 4).join('; ')}.`
+      : '';
+    const summary = `I uploaded my laboratory test report. Impression: ${report.overallImpression}.${abnormal} Please review these results with me.`;
+    setHasStartedConversation(true);
+    setShowOcrModal(false);
+    askWithVision(summary);
+  };
+
+  const handleInlineOcrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    setInlineOcrError(null);
+    setIsScanningInlineOcr(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const headers: Record<string, string> = {};
+      if (apiKey.trim()) headers['x-gemini-api-key'] = apiKey.trim();
+      const endpoint =
+        inlineOcrTab === 'prescription' ? '/api/ocr-prescription' : '/api/ocr-lab-report';
+      const res = await fetch(endpoint, { method: 'POST', headers, body: formData });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not process document.');
+      if (inlineOcrTab === 'prescription' && data.prescription) {
+        handlePrescriptionScanned(data.prescription);
+      } else if (inlineOcrTab === 'lab' && data.labReport) {
+        handleLabReportScanned(data.labReport);
+      }
+    } catch (err: unknown) {
+      setInlineOcrError(err instanceof Error ? err.message : 'OCR scan failed.');
+    } finally {
+      setIsScanningInlineOcr(false);
+    }
+  };
+
+  const handleStartNewConsultation = () => {
+    setPrescription(null);
+    autoTriggeredRxRef.current = false;
+    setMessages([]);
+    setShowPrescriptionModal(false);
+    setPrescriptionError(null);
+    stopCamera();
+    disconnectLive(true);
+    setHasStartedConversation(false);
+    setStatusText('Ready for a new consultation.');
+  };
+
+  const toggleTheme = () => {
+    const next = theme === 'light' ? 'dark' : 'light';
+    setTheme(next);
+    document.documentElement.classList.toggle('dark', next === 'dark');
+    try {
+      localStorage.setItem('doctompt_theme', next);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleSaveSettings = () => {
+    const trimmed = draftApiKey.trim();
+    setApiKey(trimmed);
+    try {
+      if (trimmed) localStorage.setItem('gemini_api_key', trimmed);
+      else localStorage.removeItem('gemini_api_key');
+    } catch {
+      // Ignore
+    }
+    setShowSettingsModal(false);
+  };
+
+  const handleSendQuestion = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const q = questionInput.trim();
+    if (!q && !isCameraActive) return;
+    setHasStartedConversation(true);
+    setQuestionInput('');
+    await askWithVision(
+      q || 'Please examine what I am showing you right now and tell me what you notice.'
+    );
+  };
+
+  const handleSnapAndShow = async () => {
+    setHasStartedConversation(true);
+    if (!isCameraActive) {
+      const ok = await startCamera(cameraFacingMode);
+      if (!ok) return;
+      setTimeout(() => {
+        askWithVision(
+          questionInput.trim() ||
+            'Please examine what I am showing you on camera right now and tell me what you notice.'
+        );
+        setQuestionInput('');
+      }, 450);
+      return;
+    }
+    await askWithVision(
+      questionInput.trim() ||
+        'Please examine what I am showing you on camera right now and tell me what you notice.'
+    );
+    setQuestionInput('');
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      setHasStartedConversation(true);
+      await askWithVision(
+        questionInput.trim() ||
+          'Please examine this photo and tell me what you notice and what I should do next.',
+        dataUrl,
+        file.type || 'image/jpeg'
+      );
+      setQuestionInput('');
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const isDoctorSpeaking = visualState === 'speaking';
+  const isDoctorListening = visualState === 'listening';
+
+  // Reusable clean conversation stream (NO language pills!)
+  const renderConversationMessages = (endRef: React.RefObject<HTMLDivElement | null>) => (
+    <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+      {messages.length === 0 ? (
+        <div className="h-full flex flex-col items-center justify-center text-center py-6 px-3">
+          <p className="text-xs font-semibold text-slate-700 dark:text-neutral-200 mb-1">
+            Doctor Examination Log
+          </p>
+          <p className="text-[11px] text-slate-500 dark:text-neutral-400 max-w-[260px] mb-3.5 leading-relaxed">
+            Speak naturally with Dr. DoctoMPT or turn on your camera whenever you want to show
+            something in real time.
+          </p>
+          <div className="flex flex-wrap justify-center gap-1.5">
+            {QUICK_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                onClick={() => {
+                  setHasStartedConversation(true);
+                  askWithVision(prompt);
+                }}
+                disabled={isAnalyzingSnapshot}
+                className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800/80 hover:border-teal-500/50 hover:bg-teal-50/50 dark:hover:bg-teal-950/30 text-[11px] font-medium text-slate-700 dark:text-neutral-300 transition-colors cursor-pointer"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        messages.map((msg) =>
+          msg.kind === 'prescription' && msg.prescription ? (
+            <div key={msg.id} className="w-full py-1">
+              <div className="rounded-2xl border border-emerald-300/80 dark:border-emerald-700/70 bg-gradient-to-br from-emerald-50 via-teal-50/80 to-white dark:from-emerald-950/50 dark:via-teal-950/40 dark:to-neutral-900 p-3.5 shadow-sm">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-500 flex items-center justify-center shrink-0 shadow-xs">
+                      <Pill className="w-4 h-4 text-white" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200 truncate">
+                        Prescription Generated
+                      </p>
+                      <p className="text-[10px] text-emerald-700/90 dark:text-emerald-300/80 truncate">
+                        {msg.prescription.patientName} · {msg.prescription.medications?.length || 0}{' '}
+                        meds · {msg.timestamp}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 font-mono text-[9px] font-semibold shrink-0">
+                    PDF Ready
+                  </span>
+                </div>
+
+                <div className="mt-2.5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrescription(msg.prescription || null);
+                      setShowMobileLogs(false);
+                      setShowPrescriptionModal(true);
+                    }}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold shadow-xs transition-colors cursor-pointer"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Show Prescription</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const { generatePrescriptionPdf } = await import('@/lib/prescription-pdf');
+                      generatePrescriptionPdf(msg.prescription!, true);
+                    }}
+                    className="px-2.5 py-2 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-white dark:bg-neutral-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 text-xs font-semibold transition-colors cursor-pointer"
+                    title="Download Prescription PDF"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              key={msg.id}
+              className={`flex flex-col ${msg.role === 'patient' ? 'items-end' : 'items-start'}`}
+            >
+              <div
+                className={`max-w-[90%] rounded-2xl px-3 py-2 text-xs leading-relaxed shadow-xs ${
+                  msg.role === 'patient'
+                    ? 'bg-teal-600 text-white rounded-br-sm'
+                    : 'bg-slate-100 dark:bg-neutral-800 text-slate-900 dark:text-neutral-100 rounded-bl-sm border border-slate-200/70 dark:border-neutral-700/70'
+                }`}
+              >
+                {msg.imagePreview && (
+                  <img
+                    src={msg.imagePreview}
+                    alt="Captured frame shown to Dr. DoctoMPT"
+                    className="w-full max-w-[180px] rounded-xl mb-1.5 border border-white/20 object-cover"
+                  />
+                )}
+                <p>{msg.text}</p>
+              </div>
+              <span className="mt-0.5 px-1 text-[10px] text-slate-400 dark:text-neutral-500">
+                {msg.role === 'patient' ? 'You' : 'Dr. DoctoMPT'} · {msg.timestamp}
+              </span>
+            </div>
+          )
+        )
+      )}
+
+      {isAnalyzingSnapshot && (
+        <div className="flex items-start">
+          <div className="px-3 py-2 rounded-2xl rounded-bl-sm bg-slate-100 dark:bg-neutral-800 border border-slate-200/70 dark:border-neutral-700/70 flex items-center gap-2 text-xs text-slate-600 dark:text-neutral-300">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-600 dark:text-teal-400" />
+            <span>Examining camera frame...</span>
+          </div>
+        </div>
+      )}
+
+      <div ref={endRef} />
+    </div>
+  );
+
+  // Reusable message composer
+  const renderComposer = () => (
+    <form
+      onSubmit={handleSendQuestion}
+      className="p-2.5 border-t border-slate-200 dark:border-neutral-800 bg-slate-50/70 dark:bg-neutral-950/50"
+    >
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setShowOcrModal(true)}
+          className="p-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-slate-600 dark:text-neutral-300 hover:text-teal-600 transition-colors cursor-pointer"
+          title="Upload previous doctor prescription or lab test report"
+        >
+          <Paperclip className="w-4 h-4" />
+        </button>
+        <input
+          type="text"
+          value={questionInput}
+          onChange={(e) => setQuestionInput(e.target.value)}
+          placeholder="Ask Dr. DoctoMPT..."
+          className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500"
+        />
+        <button
+          type="button"
+          onClick={handleSnapAndShow}
+          disabled={isAnalyzingSnapshot}
+          className="p-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-teal-600 dark:text-teal-400 transition-colors cursor-pointer disabled:opacity-50"
+          title="Snap current camera frame & send"
+        >
+          <Camera className="w-4 h-4" />
+        </button>
+        <button
+          type="submit"
+          disabled={isAnalyzingSnapshot || (!questionInput.trim() && !isCameraActive)}
+          className="p-2 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white shadow-sm transition-colors cursor-pointer"
+          title="Send message"
+        >
+          <Send className="w-4 h-4" />
+        </button>
+      </div>
+    </form>
+  );
+
+  // Reusable Doctor Log header with LEFT-SIDE Back button + TOP OCR Upload Bar below it (matching /)
+  const renderLogHeader = (isMobileOverlay = false) => (
+    <div className="shrink-0">
+      <div className="px-3.5 py-3 border-b border-slate-200 dark:border-neutral-800 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => {
+              if (isMobileOverlay) {
+                setShowMobileLogs(false);
+              } else {
+                setShowDesktopLogs(false);
+              }
+            }}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 dark:hover:bg-neutral-700 text-slate-700 dark:text-neutral-200 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
+            title="Hide Doctor Examination Log"
+            aria-label="Back — hide Doctor Examination Log"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Back</span>
+          </button>
+          <Stethoscope className="hidden sm:block w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+          <h2 className="text-xs font-bold tracking-tight truncate">
+            Doctor Examination Log
+          </h2>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleGeneratePrescription}
+            disabled={isGeneratingPrescription || messages.length === 0}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-45 text-white text-[10px] font-bold transition-colors cursor-pointer"
+            title="Generate Medical Prescription (gemini-3.5-flash-lite)"
+          >
+            {isGeneratingPrescription ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <Pill className="w-3 h-3" />
+            )}
+            <span>Rx</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (speakRepliesInVisionMode) stopLocalSpeech();
+              setSpeakRepliesInVisionMode((prev) => !prev);
+            }}
+            className="p-1.5 rounded-lg border border-slate-200 dark:border-neutral-700 hover:bg-slate-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+            title={speakRepliesInVisionMode ? 'Mute spoken replies' : 'Enable spoken replies'}
+            aria-label={speakRepliesInVisionMode ? 'Mute spoken replies' : 'Enable spoken replies'}
+          >
+            {speakRepliesInVisionMode ? (
+              <Volume2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+            )}
+          </button>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setMessages([])}
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-neutral-700 hover:bg-red-50 dark:hover:bg-red-950/30 text-slate-500 hover:text-red-600 transition-colors cursor-pointer"
+              title="Clear conversation"
+              aria-label="Clear conversation"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {isMobileOverlay && (
+            <button
+              type="button"
+              onClick={() => setShowMobileLogs(false)}
+              className="p-1.5 rounded-lg bg-slate-100 dark:bg-neutral-800 hover:bg-slate-200 dark:hover:bg-neutral-700 text-slate-700 dark:text-neutral-200 cursor-pointer"
+              aria-label="Close Doctor Examination Log"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Upload Prescription / Lab Reports OCR bar (mirrors / route right under header) */}
+      <div className="px-3 py-2.5 border-b border-slate-200 dark:border-neutral-800 bg-slate-50/80 dark:bg-neutral-950/60 space-y-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setInlineOcrTab('prescription');
+              setInlineOcrError(null);
+            }}
+            className={`flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+              inlineOcrTab === 'prescription'
+                ? 'bg-teal-600 text-white border-teal-600'
+                : 'bg-white dark:bg-neutral-900 border-slate-200 dark:border-neutral-700 text-slate-700 dark:text-neutral-300'
+            }`}
+          >
+            <FileText className="w-3 h-3" />
+            <span>Physical Doctor Rx</span>
+            {scannedRxCount > 0 && (
+              <span className="px-1 rounded bg-white/25 text-[9px]">{scannedRxCount}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setInlineOcrTab('lab');
+              setInlineOcrError(null);
+            }}
+            className={`flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+              inlineOcrTab === 'lab'
+                ? 'bg-teal-600 text-white border-teal-600'
+                : 'bg-white dark:bg-neutral-900 border-slate-200 dark:border-neutral-700 text-slate-700 dark:text-neutral-300'
+            }`}
+          >
+            <FlaskConical className="w-3 h-3" />
+            <span>Lab &amp; Tests OCR</span>
+            {scannedLabCount > 0 && (
+              <span className="px-1 rounded bg-white/25 text-[9px]">{scannedLabCount}</span>
+            )}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => inlineOcrInputRef.current?.click()}
+            disabled={isScanningInlineOcr}
+            className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-teal-500/40 bg-white dark:bg-neutral-900 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-teal-800 dark:text-teal-200 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60"
+            title="Upload handwritten prescription or lab report (PDF / Image) for Hugging Face + Clinical OCR"
+          >
+            {isScanningInlineOcr ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Upload className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {isScanningInlineOcr
+                ? 'Reading OCR...'
+                : inlineOcrTab === 'prescription'
+                ? 'Upload Rx (PDF / Image)'
+                : 'Upload Lab (PDF / Image)'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowOcrModal(true)}
+            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 text-slate-600 dark:text-neutral-300 text-[11px] font-semibold transition-colors cursor-pointer"
+            title="Open full OCR details modal"
+          >
+            Details
+          </button>
+        </div>
+
+        {inlineOcrError && (
+          <p className="text-[10px] text-rose-600 dark:text-rose-400">{inlineOcrError}</p>
+        )}
+      </div>
+    </div>
+  );
+
+  // Google Meet-style camera source picker (Desktop, OBS, Phone Link, USB)
+  const renderCameraSourcePicker = () => (
+    <div className="relative" ref={cameraPickerRef}>
+      <button
+        type="button"
+        onClick={() => {
+          refreshVideoDevices();
+          setShowCameraPicker((prev) => !prev);
+        }}
+        className={`flex items-center gap-1.5 px-2.5 py-2.5 rounded-xl border transition-all cursor-pointer text-xs font-semibold ${
+          showCameraPicker
+            ? 'border-teal-500 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200'
+            : 'border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 dark:hover:bg-neutral-700 text-slate-700 dark:text-neutral-200'
+        }`}
+        title="Switch camera device (internal webcam, OBS Virtual Camera, Phone Link, USB cam)"
+      >
+        <Video className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+        <span className="hidden md:inline">Switch Camera</span>
+        <ChevronDown
+          className={`w-3.5 h-3.5 transition-transform ${showCameraPicker ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      {showCameraPicker && (
+        <div className="absolute right-0 bottom-full mb-2 w-72 sm:w-80 rounded-2xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 shadow-2xl p-2 z-40">
+          <div className="flex items-center justify-between px-2.5 py-1.5 mb-1 border-b border-slate-100 dark:border-neutral-800">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-neutral-400">
+              Select Camera Source
+            </span>
+            <button
+              type="button"
+              onClick={() => refreshVideoDevices()}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Refresh
+            </button>
+          </div>
+          {videoDevices.length === 0 ? (
+            <div className="px-3 py-4 text-center text-xs text-slate-500 dark:text-neutral-400">
+              No cameras detected yet. Turn on your camera first, then click Refresh.
+            </div>
+          ) : (
+            <div className="max-h-56 overflow-y-auto space-y-1">
+              {videoDevices.map((device, index) => {
+                const isSelected = device.deviceId === selectedVideoDeviceId;
+                const label =
+                  device.label || `Camera ${index + 1} (grant permission to show name)`;
+                return (
+                  <button
+                    key={device.deviceId || `cam-${index}`}
+                    type="button"
+                    onClick={async () => {
+                      setShowCameraPicker(false);
+                      await selectCamera(device.deviceId);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-xs transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-900 dark:text-teal-200 font-semibold border border-teal-500/30'
+                        : 'hover:bg-slate-100 dark:hover:bg-neutral-800 text-slate-700 dark:text-neutral-200'
+                    }`}
+                  >
+                    <span className="truncate">{label}</span>
+                    {isSelected && (
+                      <Check className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  // Reusable Doctor speaking overlay pills
+  const renderDoctorOverlayBadges = () => (
+    <>
+      <div className="absolute top-4 left-4 flex items-center gap-2 pointer-events-none z-10">
+        <span
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider uppercase backdrop-blur-md border shadow-sm ${
+            isConnected
+              ? 'bg-emerald-600/85 text-white border-emerald-400/50'
+              : isConnecting || isAnalyzingSnapshot
+              ? 'bg-amber-600/85 text-white border-amber-400/50'
+              : 'bg-black/50 text-white border-white/20'
+          }`}
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              isConnected
+                ? 'bg-white animate-pulse'
+                : isConnecting || isAnalyzingSnapshot
+                ? 'bg-white animate-ping'
+                : 'bg-emerald-400'
+            }`}
+          />
+          {isConnected ? 'LIVE · GEMINI 4' : isConnecting ? 'CONNECTING...' : 'DR. DOCTOMPT · 3D'}
+        </span>
+      </div>
+
+      {deviceInfo.needsIosMotionPermission && !gyroActive && isMobileViewport && (
+        <button
+          type="button"
+          onClick={requestIosMotionPermission}
+          className="absolute top-4 right-4 z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md text-white text-[11px] font-semibold border border-white/20 cursor-pointer"
+        >
+          <Compass className="w-3.5 h-3.5" />
+          3D Tilt
+        </button>
+      )}
+
+      {isDoctorSpeaking && (
+        <div className="absolute top-4 right-4 z-10 flex items-end gap-0.5 px-2.5 py-1.5 rounded-full bg-black/55 backdrop-blur-md border border-emerald-400/40 pointer-events-none">
+          <span className="w-1 h-2 bg-emerald-400 rounded-full animate-pulse" />
+          <span
+            className="w-1 bg-emerald-400 rounded-full transition-all duration-75"
+            style={{ height: `${Math.max(8, Math.round(speakerLevel * 20))}px` }}
+          />
+          <span className="w-1 h-3.5 bg-emerald-300 rounded-full animate-pulse" />
+          <span
+            className="w-1 bg-emerald-400 rounded-full transition-all duration-75"
+            style={{ height: `${Math.max(6, Math.round(speakerLevel * 15))}px` }}
+          />
+        </div>
+      )}
+    </>
+  );
+
+  // Single shared <video> node keeps stream uninterrupted
+  const sharedCameraVideo = (
+    <video
+      ref={videoRef}
+      autoPlay
+      playsInline
+      muted
+      className={`w-full h-full object-cover transition-opacity duration-200 ${
+        !selectedVideoDeviceId && cameraFacingMode === 'user' ? 'scale-x-[-1]' : ''
+      } ${isCameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
+    />
+  );
+
+  return (
+    <div className="fixed inset-0 w-full h-full overflow-hidden flex flex-col bg-slate-50 dark:bg-[#09090b] text-slate-900 dark:text-neutral-100 transition-colors duration-200">
+      {/* Hidden photo upload input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={handleFileUpload}
+      />
+      {/* Hidden inline OCR upload input (accepts images & multi-page PDFs) */}
+      <input
+        ref={inlineOcrInputRef}
+        type="file"
+        accept="image/*,application/pdf"
+        className="hidden"
+        onChange={handleInlineOcrUpload}
+      />
+
+      {/* CLEAN TOP NAVBAR */}
+      <header className="sticky top-0 z-30 shrink-0 border-b border-slate-200/80 dark:border-neutral-800/80 bg-white/90 dark:bg-[#09090b]/90 backdrop-blur-md">
+        <div className="max-w-[1600px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
+          {/* Left: Back & Brand */}
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <Link
+              href="/"
+              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 text-xs font-semibold transition-colors shrink-0"
+              title="Back to Voice Consultation"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <span className="hidden sm:inline">Consultation</span>
+            </Link>
+
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="hidden min-[420px]:flex w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-teal-600 to-emerald-500 items-center justify-center shadow-md shadow-teal-500/20 shrink-0">
+                <Eye className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+              </div>
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-sm sm:text-base font-bold tracking-tight whitespace-nowrap">
+                  Live Doctor
+                </h1>
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
+                  <Sparkles className="w-2.5 h-2.5" />
+                  Gemini 4 Live
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Controls */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Logs button: always on mobile during Stage 2/3, and on desktop when user clicked Back to hide the log */}
+            {uiStage !== 'landing' && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isMobileViewport) {
+                    setShowMobileLogs(true);
+                  } else {
+                    setShowDesktopLogs(true);
+                  }
+                }}
+                className={`${
+                  showDesktopLogs ? 'lg:hidden' : 'inline-flex'
+                } relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-200 text-xs font-semibold cursor-pointer`}
+                title="Show Doctor Examination Log"
+              >
+                <MessageSquareText className="w-3.5 h-3.5" />
+                <span>Logs</span>
+                {messages.length > 0 && (
+                  <span className="px-1.5 rounded-full bg-teal-600 text-white text-[10px] font-bold">
+                    {messages.length}
+                  </span>
+                )}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowPrescriptionModal(true)}
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-emerald-300/70 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-xs font-semibold transition-colors cursor-pointer"
+              title="Open Medical Prescription (Rx)"
+            >
+              <Pill className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Prescription</span>
+              <span className="sm:hidden">Rx</span>
+            </button>
+
+            <Link
+              href="/records"
+              className="hidden sm:flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 text-xs font-semibold transition-colors"
+            >
+              <FileText className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <span>Records</span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDraftApiKey(apiKey);
+                setShowSettingsModal(true);
+              }}
+              className="p-2 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+              title="Settings"
+              aria-label="Open Live Doctor Settings"
+            >
+              <Settings className="w-4 h-4 text-slate-600 dark:text-neutral-300" />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="p-2 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
+              title="Toggle Light / Dark mode"
+              aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}
+            >
+              {theme === 'light' ? (
+                <Moon className="w-4 h-4 text-slate-600" />
+              ) : (
+                <Sun className="w-4 h-4 text-amber-400" />
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Optional compact error toast */}
+      {(errorText || cameraError) && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-40 max-w-md w-[calc(100%-2rem)] flex items-start justify-between gap-3 px-4 py-2.5 rounded-2xl border border-amber-300 dark:border-amber-500/40 bg-amber-50/95 dark:bg-amber-950/95 backdrop-blur-md text-amber-900 dark:text-amber-100 text-xs shadow-lg">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+            <span>{cameraError || errorText}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorText(null)}
+            className="p-0.5 hover:opacity-75 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* =====================================================================
+          3-STAGE PROGRESSIVE WORKSPACE
+          ===================================================================== */}
+      <main className="flex-1 min-h-0 w-full relative overflow-hidden">
+        {/* Keep camera <video> element mounted invisibly until Stage 3 so stream never drops */}
+        {uiStage !== 'camera' && (
+          <div className="hidden" aria-hidden="true">
+            {sharedCameraVideo}
+          </div>
+        )}
+
+        {/* STAGE 1: FULL-SCREEN DOCTOR ONLY (before conversation starts) */}
+        {uiStage === 'landing' && (
+          <div className="absolute inset-0 bg-slate-950">
+            {/* Instant zero-JS LCP backdrop so the portrait paints immediately while Three.js initializes */}
+            <picture className="pointer-events-none select-none absolute inset-0 block w-full h-full z-0">
+              <source media="(min-width: 1024px)" srcSet="/dr-doctompt-live.jpg" />
+              <img
+                src="/dr-doctompt-phone.jpg"
+                alt="Dr. DoctoMPT, MD"
+                fetchPriority="high"
+                decoding="sync"
+                className="w-full h-full object-cover object-center"
+              />
+            </picture>
+            <div className="relative z-[1] w-full h-full">
+              <ThreeDoctorAvatar
+                variant={isMobileViewport ? 'phone' : 'desktop'}
+                getMouthPose={getMouthPose}
+                isListening={isDoctorListening}
+                gyroTilt={gyroTilt}
+              />
+            </div>
+
+            {/* Subtle top/bottom vignette for readability */}
+            <div className="absolute inset-x-0 bottom-0 h-52 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
+            {renderDoctorOverlayBadges()}
+
+            {/* Floating minimal Start Conversation dock */}
+            <div className="absolute bottom-7 sm:bottom-10 inset-x-4 flex flex-col items-center text-center gap-3 z-10">
+              <div>
+                <h2 className="text-xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-md">
+                  Dr. DoctoMPT, MD
+                </h2>
+                <p className="text-xs sm:text-sm text-white/80 drop-shadow-sm">
+                  General Medicine · Real-Time Video &amp; Voice Consultation
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleStartConversation}
+                  disabled={isConnecting}
+                  className="flex items-center gap-2.5 px-7 py-3.5 rounded-full bg-gradient-to-r from-teal-600 to-emerald-500 hover:from-teal-500 hover:to-emerald-400 disabled:opacity-60 text-white text-sm sm:text-base font-bold shadow-2xl shadow-emerald-950/50 transition-all hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
+                >
+                  {isConnecting ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <PhoneCall className="w-5 h-5" />
+                  )}
+                  <span>{isConnecting ? 'Connecting...' : 'Start Conversation'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* STAGE 2: ACTIVE CONVERSATION (Doctor ~70% left, Examination Log ~30% pops in right; Camera OFF) */}
+        {uiStage === 'conversation' && (
+          <div className="absolute inset-0 flex flex-col lg:flex-row bg-slate-50 dark:bg-[#09090b]">
+            {/* Left (~70% on desktop, full screen on phone): Large Animated 3D Doctor */}
+            <div className="relative flex-1 lg:flex-[7] min-h-0 bg-slate-950 overflow-hidden animate-live-stage">
+              <ThreeDoctorAvatar
+                variant={isMobileViewport ? 'phone' : 'desktop'}
+                getMouthPose={getMouthPose}
+                isListening={isDoctorListening}
+                gyroTilt={gyroTilt}
+              />
+
+              <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
+              {renderDoctorOverlayBadges()}
+
+              {/* Doctor Label & Status */}
+              <div className="absolute bottom-20 sm:bottom-24 left-5 right-5 pointer-events-none">
+                <h2 className="text-lg sm:text-xl font-bold text-white drop-shadow-md">
+                  Dr. DoctoMPT, MD
+                </h2>
+                <p className="text-xs text-white/80 drop-shadow-sm">{statusText}</p>
+              </div>
+
+              {/* Floating Conversation Controls Dock */}
+              <div className="absolute bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-2 rounded-full bg-black/65 backdrop-blur-xl border border-white/15 shadow-2xl max-w-[calc(100%-1.5rem)] overflow-x-auto no-scrollbar">
+                <button
+                  type="button"
+                  onClick={() => startCamera(cameraFacingMode)}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>Turn On Camera</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setShowOcrModal(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+                  title="Upload previous doctor prescription or lab test report"
+                >
+                  <Paperclip className="w-4 h-4" />
+                  <span className="hidden sm:inline">Past Rx / Lab</span>
+                </button>
+
+                {audioPlaybackBlocked && (
+                  <button
+                    type="button"
+                    onClick={ensurePlaybackAudioContext}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer animate-pulse"
+                    title="Click to enable Dr. DoctoMPT voice audio"
+                  >
+                    <Volume2 className="w-4 h-4" />
+                    <span>Enable Audio</span>
+                  </button>
+                )}
+
+                {isConnected && (
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    className={`p-2 rounded-full border transition-colors cursor-pointer ${
+                      isMuted
+                        ? 'bg-red-600 border-red-400 text-white'
+                        : 'bg-white/15 border-white/20 text-white hover:bg-white/25'
+                    }`}
+                    title={isMuted ? 'Unmute Mic' : 'Mute Mic'}
+                  >
+                    {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  </button>
+                )}
+
+                {isConnected ? (
+                  <button
+                    type="button"
+                    onClick={() => disconnectLive()}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-red-600 hover:bg-red-500 text-white text-xs font-bold whitespace-nowrap transition-colors cursor-pointer"
+                    title="End Conversation"
+                  >
+                    <VideoOff className="w-4 h-4" />
+                    <span className="hidden sm:inline">End</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={connectLive}
+                    disabled={isConnecting}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap transition-colors cursor-pointer"
+                  >
+                    {isConnecting ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <PhoneCall className="w-4 h-4" />
+                    )}
+                    <span className="hidden sm:inline">Reconnect</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Right (~30% on desktop): Animated Doctor Examination Log (hidden cleanly when user clicks Back) */}
+            {showDesktopLogs && (
+              <aside className="hidden lg:flex lg:flex-[3] lg:min-w-[320px] lg:max-w-[440px] flex-col bg-white dark:bg-[#0c0c0f] border-l border-slate-200 dark:border-neutral-800 shadow-2xl animate-live-log-in min-h-0">
+                {renderLogHeader(false)}
+                {renderConversationMessages(desktopMessagesEndRef)}
+                {renderComposer()}
+              </aside>
+            )}
+          </div>
+        )}
+
+        {/* STAGE 3: ACTIVE CAMERA SPLIT-SCREEN (matches exact previous telehealth layout!) */}
+        {uiStage === 'camera' && (
+          <div className="absolute inset-0 max-w-[1440px] mx-auto px-3 sm:px-6 py-3 sm:py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0 animate-live-stage">
+            {/* Desktop Left Column (4 cols): 3D Doctor (top) + Examination Log (bottom) */}
+            <aside className="hidden lg:flex lg:col-span-4 flex-col gap-4 min-h-0">
+              <div
+                className={`relative rounded-3xl overflow-hidden border bg-slate-900 aspect-video shrink-0 shadow-lg transition-all duration-300 ${
+                  isDoctorSpeaking
+                    ? 'border-emerald-400 ring-2 ring-emerald-500/40'
+                    : 'border-slate-200 dark:border-neutral-800'
+                }`}
+              >
+                {!isMobileViewport && (
+                  <ThreeDoctorAvatar
+                    variant="desktop"
+                    getMouthPose={getMouthPose}
+                    isListening={isDoctorListening}
+                    gyroTilt={gyroTilt}
+                  />
+                )}
+                <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
+                {renderDoctorOverlayBadges()}
+                <div className="absolute bottom-3 left-3.5 right-3.5 pointer-events-none">
+                  <h2 className="text-sm font-bold text-white leading-tight">Dr. DoctoMPT, MD</h2>
+                  <p className="text-[11px] text-white/80 leading-tight">
+                    General Medicine · Attending Physician
+                  </p>
+                </div>
+              </div>
+
+              {showDesktopLogs && (
+                <section className="flex-1 flex flex-col rounded-3xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#0c0c0f] shadow-sm overflow-hidden min-h-0 animate-live-log-in">
+                  {renderLogHeader(false)}
+                  {renderConversationMessages(desktopMessagesEndRef)}
+                  {renderComposer()}
+                </section>
+              )}
+            </aside>
+
+            {/* Right Column (8 cols on desktop / Full stage on phone): BIG LIVE CAMERA FEED */}
+            <section className="lg:col-span-8 flex flex-col gap-3 min-h-0">
+              <div className="relative flex-1 rounded-3xl overflow-hidden border border-slate-200 dark:border-neutral-800 bg-slate-950 shadow-xl min-h-0">
+                <div className="absolute inset-0">{sharedCameraVideo}</div>
+
+                {/* Live Overlay Pills */}
+                <div className="absolute top-3.5 left-3.5 right-3.5 z-20 flex items-center justify-between gap-2 pointer-events-none">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/60 backdrop-blur-md text-white text-[11px] font-bold tracking-wide border border-white/15">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        isConnected && isStreamingFrames
+                          ? 'bg-red-500 animate-pulse'
+                          : 'bg-teal-400'
+                      }`}
+                    />
+                    {isConnected
+                      ? isStreamingFrames
+                        ? 'YOUR CAMERA FEED · LIVE'
+                        : 'STREAM PAUSED'
+                      : 'YOUR CAMERA FEED · READY'}
+                  </span>
+                  {isConnected && (
+                    <span className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-white/90 text-[11px] font-medium border border-white/15">
+                      {frameIntervalMs < 1000
+                        ? `${Math.round(1000 / frameIntervalMs)} fps`
+                        : `1 frame / ${(frameIntervalMs / 1000).toFixed(0)}s`}
+                    </span>
+                  )}
+                </div>
+
+                {/* Focus Reticle when Live Streaming */}
+                {isConnected && isStreamingFrames && (
+                  <div className="absolute inset-8 sm:inset-12 z-10 border-2 border-teal-400/35 rounded-3xl pointer-events-none">
+                    <div className="absolute -top-0.5 -left-0.5 w-6 h-6 border-t-2 border-l-2 border-teal-400 rounded-tl-xl" />
+                    <div className="absolute -top-0.5 -right-0.5 w-6 h-6 border-t-2 border-r-2 border-teal-400 rounded-tr-xl" />
+                    <div className="absolute -bottom-0.5 -left-0.5 w-6 h-6 border-b-2 border-l-2 border-teal-400 rounded-bl-xl" />
+                    <div className="absolute -bottom-0.5 -right-0.5 w-6 h-6 border-b-2 border-r-2 border-teal-400 rounded-br-xl" />
+                  </div>
+                )}
+
+                {/* Audio Level Meters */}
+                {isConnected && (
+                  <div className="absolute bottom-3.5 left-3.5 z-20 flex items-center gap-3 px-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/15 pointer-events-none">
+                    <div className="flex items-center gap-1.5">
+                      <Mic className="w-3 h-3 text-emerald-400" />
+                      <div className="w-12 h-1.5 rounded-full bg-white/20 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-400 transition-all duration-75"
+                          style={{ width: `${Math.min(100, Math.round(micLevel * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Volume2 className="w-3 h-3 text-teal-400" />
+                      <div className="w-12 h-1.5 rounded-full bg-white/20 overflow-hidden">
+                        <div
+                          className="h-full bg-teal-400 transition-all duration-75"
+                          style={{ width: `${Math.min(100, Math.round(speakerLevel * 100))}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* PiP 3D Doctor on Phone */}
+                {isMobileViewport && (
+                  <div
+                    className={`absolute bottom-3.5 right-3.5 z-20 w-24 aspect-[3/4] rounded-2xl overflow-hidden border-2 shadow-xl bg-slate-900 pointer-events-none ${
+                      isDoctorSpeaking ? 'border-emerald-400' : 'border-white/40'
+                    }`}
+                  >
+                    <ThreeDoctorAvatar
+                      variant="phone"
+                      getMouthPose={getMouthPose}
+                      isListening={isDoctorListening}
+                      gyroTilt={gyroTilt}
+                    />
+                    <span className="absolute bottom-1 left-1 right-1 text-center px-1 py-0.5 rounded bg-black/70 text-[9px] font-semibold text-white truncate">
+                      Dr. DoctoMPT
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Camera Controls Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 sm:p-3 rounded-2xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-xs shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                  {!isConnected ? (
+                    <button
+                      type="button"
+                      onClick={connectLive}
+                      disabled={isConnecting}
+                      className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white text-xs sm:text-sm font-bold shadow-md cursor-pointer"
+                    >
+                      {isConnecting ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Video className="w-4 h-4" />
+                      )}
+                      {isConnecting ? 'Connecting...' : 'Start Live'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => disconnectLive()}
+                      className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs sm:text-sm font-bold shadow-md cursor-pointer"
+                    >
+                      <VideoOff className="w-4 h-4" />
+                      End Live
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={handleSnapAndShow}
+                    disabled={isAnalyzingSnapshot}
+                    className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/40 hover:bg-teal-100 text-teal-800 dark:text-teal-200 text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    {isAnalyzingSnapshot ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Camera className="w-4 h-4" />
+                    )}
+                    <span className="hidden sm:inline">Snap &amp; Ask</span>
+                    <span className="sm:hidden">Snap</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isAnalyzingSnapshot}
+                    className="hidden sm:flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>Upload</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowOcrModal(true)}
+                    className="hidden md:flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+                    title="Upload previous doctor prescription or lab test report"
+                  >
+                    <Paperclip className="w-4 h-4" />
+                    <span>Past Rx / Lab</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {isConnected && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={toggleMute}
+                        className={`p-2.5 rounded-xl border transition-all cursor-pointer ${
+                          isMuted
+                            ? 'border-red-300 bg-red-50 dark:bg-red-950/40 text-red-600'
+                            : 'border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800'
+                        }`}
+                        title={isMuted ? 'Unmute Mic' : 'Mute Mic'}
+                      >
+                        {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsStreamingFrames((prev) => !prev)}
+                        className="hidden sm:inline-flex p-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 cursor-pointer"
+                        title={isStreamingFrames ? 'Pause frame stream' : 'Resume frame stream'}
+                      >
+                        {isStreamingFrames ? (
+                          <Pause className="w-4 h-4" />
+                        ) : (
+                          <Play className="w-4 h-4" />
+                        )}
+                      </button>
+                    </>
+                  )}
+
+                  <div className="hidden sm:block">{renderCameraSourcePicker()}</div>
+
+                  <button
+                    type="button"
+                    onClick={flipCamera}
+                    className="flex items-center gap-1 px-2.5 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+                    title="Flip front / rear camera"
+                  >
+                    <SwitchCamera className="w-4 h-4" />
+                    <span className="sm:hidden">
+                      {cameraFacingMode === 'environment' ? 'Rear' : 'Front'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    className="p-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-red-50 hover:text-red-600 cursor-pointer"
+                    title="Turn off camera"
+                  >
+                    <CameraOff className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+      </main>
+
+      {/* PHONE TOP SLIDE-DOWN DOCTOR EXAMINATION LOG OVERLAY */}
+      {showMobileLogs && (
+        <div className="lg:hidden fixed inset-0 z-50 flex flex-col bg-black/50 backdrop-blur-sm">
+          <div className="bg-white dark:bg-[#0c0c0f] border-b border-slate-200 dark:border-neutral-800 rounded-b-3xl shadow-2xl flex flex-col max-h-[82svh] overflow-hidden animate-live-stage">
+            {renderLogHeader(true)}
+            {renderConversationMessages(mobileMessagesEndRef)}
+            {renderComposer()}
+          </div>
+          <button
+            type="button"
+            className="flex-1 w-full cursor-pointer"
+            aria-label="Dismiss logs"
+            onClick={() => setShowMobileLogs(false)}
+          />
+        </div>
+      )}
+
+      {/* HIDDEN-BY-DEFAULT PAST PRESCRIPTION & LAB REPORT OCR MODAL */}
+      {showOcrModal && (
+        <LiveOcrModal
+          apiKey={apiKey}
+          onPrescriptionScanned={handlePrescriptionScanned}
+          onLabReportScanned={handleLabReportScanned}
+          onClose={() => setShowOcrModal(false)}
+        />
+      )}
+
+      {/* PORTRAIT MULTI-PAGE PRESCRIPTION MODAL (front overlay on ALL devices) */}
+      {showPrescriptionModal && (
+        <LivePrescriptionCard
+          prescription={prescription}
+          isGenerating={isGeneratingPrescription}
+          error={prescriptionError}
+          savedMessage={savedSuccessMessage}
+          isSavingToDb={isSavingToDb}
+          canGenerate={messages.length > 0}
+          onGenerate={handleGeneratePrescription}
+          onStartNew={handleStartNewConsultation}
+          onSaveToDb={handleSaveToDatabase}
+          onClose={() => setShowPrescriptionModal(false)}
+        />
+      )}
+
+      {/* SETTINGS MODAL */}
+      {showSettingsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-3xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 p-5 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-base font-bold">Live Doctor Settings</h3>
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-neutral-300 mb-1.5">
+                  Google AI Studio Gemini API Key (optional if set in .env.local)
+                </label>
+                <input
+                  type="password"
+                  value={draftApiKey}
+                  onChange={(e) => setDraftApiKey(e.target.value)}
+                  placeholder="AIza..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-950 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 dark:text-neutral-300 mb-1.5">
+                  Live Frame Capture Interval
+                </label>
+                <select
+                  value={frameIntervalMs}
+                  onChange={(e) => setFrameIntervalMs(Number(e.target.value))}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-950 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/40"
+                >
+                  <option value={500}>Every 0.5 seconds (Ultra-fluid real-time movement)</option>
+                  <option value={1000}>Every 1 second (Recommended for Gemini 4 Live)</option>
+                  <option value={2000}>Every 2 seconds (Lower quota usage)</option>
+                </select>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-neutral-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveSettings}
+                className="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold cursor-pointer"
+              >
+                Save Settings
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
