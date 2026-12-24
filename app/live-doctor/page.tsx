@@ -21,7 +21,6 @@ import {
   Upload,
   Pause,
   Play,
-  Sparkles,
   AlertCircle,
   X,
   Volume2,
@@ -879,7 +878,7 @@ export default function LiveDoctorPage() {
             onClick={handleGeneratePrescription}
             disabled={isGeneratingPrescription || messages.length === 0}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 disabled:opacity-45 text-white text-[10px] font-bold transition-colors cursor-pointer"
-            title="Generate Medical Prescription (gemini-3.5-flash-lite)"
+            title="Generate Medical Prescription"
           >
             {isGeneratingPrescription ? (
               <Loader2 className="w-3 h-3 animate-spin" />
@@ -1099,7 +1098,7 @@ export default function LiveDoctorPage() {
                 : 'bg-emerald-400'
             }`}
           />
-          {isConnected ? 'LIVE · GEMINI 4' : isConnecting ? 'CONNECTING...' : 'DR. DOCTOMPT · 3D'}
+          {isConnected ? 'LIVE' : isConnecting ? 'CONNECTING...' : 'DR. DOCTOMPT · 3D'}
         </span>
       </div>
 
@@ -1187,10 +1186,6 @@ export default function LiveDoctorPage() {
                 <h1 className="text-sm sm:text-base font-bold tracking-tight whitespace-nowrap">
                   Live Doctor
                 </h1>
-                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20">
-                  <Sparkles className="w-2.5 h-2.5" />
-                  Gemini 4 Live
-                </span>
               </div>
             </div>
           </div>
@@ -1308,7 +1303,7 @@ export default function LiveDoctorPage() {
               <source media="(min-width: 1024px)" srcSet="/dr-doctompt-live.jpg" />
               <img
                 src="/dr-doctompt-phone.jpg"
-                alt="Dr. DoctoMPT, MD"
+                alt="Dr. DoctoMPT, AI MBBS"
                 fetchPriority="high"
                 decoding="sync"
                 className="w-full h-full object-cover object-center"
@@ -1331,7 +1326,7 @@ export default function LiveDoctorPage() {
             <div className="absolute bottom-7 sm:bottom-10 inset-x-4 flex flex-col items-center text-center gap-3 z-10">
               <div>
                 <h2 className="text-xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-md">
-                  Dr. DoctoMPT, MD
+                  Dr. DoctoMPT, AI MBBS
                 </h2>
                 <p className="text-xs sm:text-sm text-white/80 drop-shadow-sm">
                   General Medicine · Real-Time Video &amp; Voice Consultation
@@ -1420,7 +1415,7 @@ export default function LiveDoctorPage() {
                     isCameraActive ? 'text-sm' : 'text-lg sm:text-xl'
                   }`}
                 >
-                  Dr. DoctoMPT, MD
+                  Dr. DoctoMPT, AI MBBS
                 </h2>
                 <p className="text-[11px] text-white/80 drop-shadow-sm leading-tight truncate">
                   {isCameraActive ? 'General Medicine · Attending Physician' : statusText}
@@ -1790,7 +1785,7 @@ export default function LiveDoctorPage() {
                 <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
                 {renderDoctorOverlayBadges()}
                 <div className="absolute bottom-20 left-5 right-5 pointer-events-none">
-                  <h2 className="text-lg font-bold text-white drop-shadow-md">Dr. DoctoMPT, MD</h2>
+                  <h2 className="text-lg font-bold text-white drop-shadow-md">Dr. DoctoMPT, AI MBBS</h2>
                   <p className="text-xs text-white/80 drop-shadow-sm">{statusText}</p>
                 </div>
                 <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-2 rounded-full bg-black/65 backdrop-blur-xl border border-white/15 shadow-2xl">
@@ -2051,7 +2046,7 @@ export default function LiveDoctorPage() {
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-950 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/40"
                 >
                   <option value={500}>Every 0.5 seconds (Ultra-fluid real-time movement)</option>
-                  <option value={1000}>Every 1 second (Recommended for Gemini 4 Live)</option>
+                  <option value={1000}>Every 1 second (Recommended)</option>
                   <option value={2000}>Every 2 seconds (Lower quota usage)</option>
                 </select>
               </div>
