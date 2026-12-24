@@ -4,7 +4,6 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import Link from 'next/link';
 import { useGeminiLive } from '@/hooks/useGeminiLive';
 import { DoctorAvatar } from '@/components/DoctorAvatar';
-import { generatePrescriptionPdf } from '@/lib/prescription-pdf';
 import { formatErrorMessage } from '@/lib/error-utils';
 import {
   DEFAULT_DOCTOR_SYSTEM_INSTRUCTION,
@@ -555,7 +554,8 @@ export default function Home() {
       }
 
       setPrescription(data);
-      // Auto-download PDF
+      // Auto-download PDF (lazy-loaded to shrink initial bundle)
+      const { generatePrescriptionPdf } = await import('@/lib/prescription-pdf');
       generatePrescriptionPdf(data, true);
 
       // Automatically persist consultation and prescription to Supabase immediately upon generation
@@ -649,7 +649,6 @@ export default function Home() {
     }
 
     if (shouldAutoTriggerRx(transcript)) {
-      console.log('[Auto-Rx] Prescription trigger condition met in transcript. Generating PDF...');
       autoTriggeredRxRef.current = true;
       handleGeneratePrescription();
     }
@@ -1221,6 +1220,16 @@ export default function Home() {
 
           {/* Top Right Controls: Records Link + Status Pill + Light/Dark Mode Toggle + Hamburger Menu */}
           <div className="flex items-center gap-2 sm:gap-2.5">
+            {/* Live Doctor (Real-Time Camera) Link */}
+            <Link
+              href="/live-doctor"
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-teal-200 dark:border-teal-500/30 bg-teal-50/80 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/40 transition-all cursor-pointer shadow-xs text-xs font-semibold"
+              title="Open Live Doctor real-time camera examination"
+            >
+              <Camera className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <span className="hidden sm:inline">Live Doctor</span>
+            </Link>
+
             {/* Patient Records Portal Link */}
             <Link
               href="/records"
@@ -1515,6 +1524,27 @@ export default function Home() {
             <label className="text-[11px] font-bold tracking-wider uppercase text-slate-500 dark:text-neutral-400 block">
               Electronic Health Records (EMR)
             </label>
+            <Link
+              href="/live-doctor"
+              onClick={() => setIsSidePanelOpen(false)}
+              className="w-full p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/30 hover:bg-emerald-100/60 dark:hover:bg-emerald-900/30 text-left transition-colors flex items-center justify-between group cursor-pointer shadow-xs"
+            >
+              <div className="flex items-center gap-2">
+                <Camera className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                <div>
+                  <span className="font-semibold text-emerald-950 dark:text-emerald-200 block">
+                    Live Doctor (/live-doctor)
+                  </span>
+                  <span className="text-[11px] text-emerald-700/80 dark:text-emerald-400/80">
+                    Real-time camera examination with Gemini
+                  </span>
+                </div>
+              </div>
+              <span className="text-xs text-emerald-700 dark:text-emerald-300 font-bold group-hover:underline">
+                Open &rarr;
+              </span>
+            </Link>
+
             <Link
               href="/records"
               onClick={() => setIsSidePanelOpen(false)}
@@ -2955,7 +2985,10 @@ export default function Home() {
 
                   <button
                     type="button"
-                    onClick={() => generatePrescriptionPdf(prescription, true)}
+                    onClick={async () => {
+                      const { generatePrescriptionPdf } = await import('@/lib/prescription-pdf');
+                      generatePrescriptionPdf(prescription, true);
+                    }}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-teal-600 hover:bg-teal-700 text-white transition-colors shadow-xs cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
@@ -3210,7 +3243,10 @@ export default function Home() {
                         </span>
                         <button
                           type="button"
-                          onClick={() => generatePrescriptionPdf(item.prescription!, true)}
+                          onClick={async () => {
+                            const { generatePrescriptionPdf } = await import('@/lib/prescription-pdf');
+                            generatePrescriptionPdf(item.prescription!, true);
+                          }}
                           className="flex items-center gap-1 text-[11px] font-semibold text-teal-700 dark:text-teal-300 hover:underline cursor-pointer"
                         >
                           <Download className="w-3 h-3" />
