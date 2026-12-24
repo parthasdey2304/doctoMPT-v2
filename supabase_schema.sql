@@ -32,8 +32,16 @@ CREATE TABLE IF NOT EXISTS consultation_transcripts (
     role TEXT NOT NULL CHECK (role IN ('doctor', 'patient')),
     text TEXT NOT NULL,
     timestamp_label TEXT,
+    image_preview TEXT,
+    image_format TEXT,
+    image_caption TEXT,
     created_at TIMESTAMPTZ DEFAULT now()
 );
+
+-- Safe migration for existing databases adding .webp clinical photo support
+ALTER TABLE consultation_transcripts ADD COLUMN IF NOT EXISTS image_preview TEXT;
+ALTER TABLE consultation_transcripts ADD COLUMN IF NOT EXISTS image_format TEXT;
+ALTER TABLE consultation_transcripts ADD COLUMN IF NOT EXISTS image_caption TEXT;
 
 -- 3. Prescriptions Table (Child of consultations)
 CREATE TABLE IF NOT EXISTS prescriptions (
