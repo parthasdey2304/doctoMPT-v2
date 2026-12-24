@@ -1,0 +1,1187 @@
+'use client';
+
+import { useState, useRef, useCallback, useEffect } from 'react';
+import { GoogleGenAI, Modality } from '@google/genai';
+import { DoctorVisualState, PrescriptionData } from '@/types/consultation';
+import {
+  DEFAULT_DOCTOR_SYSTEM_INSTRUCTION,
+  buildSystemInstructionWithLanguage,
+  getGreetingPrompt,
+  ConsultationLanguage,
+  DEFAULT_CONSULTATION_LANGUAGE,
+} from '@/lib/constants';
+import { formatErrorMessage } from '@/lib/error-utils';
+import { MouthPose, SpeechLipSync, TextLipSync } from '@/lib/lip-sync';
+
+export interface LiveDoctorMessage {
+  id: string;
+  role: 'doctor' | 'patient';
+  text: string;
+  timestamp: string;
+  imagePreview?: string;
+  source?: 'live' | 'vision';
+  kind?: 'text' | 'prescription';
+  prescription?: PrescriptionData;
+}
+
+interface UseLiveDoctorOptions {
+  customApiKey?: string;
+  consultationLanguage?: ConsultationLanguage;
+  frameIntervalMs?: number;
+}
+
+const LIVE_DOCTOR_SYSTEM_INSTRUCTION = `You are Dr. DoctoMPT conducting a real-time LIVE video and voice medical consultation, just like a live visual attending physician.
+The patient is showing you what is going on with themselves through their camera right now (e.g., skin rash, redness, cut, wound, swelling, eye, throat, medicine strip, or prescription).
+
+Follow these clinical consultation guidelines:
+1. When the session starts, greet the patient warmly in 1-2 short sentences, ask for their name and age if not yet known, and invite them to turn on their camera and show you what is going on.
+2. Actively look at the video frames being sent to you and respond directly to what you see in real time. If the view is blurry, dark, or too far away, kindly ask them to move closer or hold steady in better lighting.
+3. Ask focused follow-up questions one at a time (duration, pain/itching, fever, allergies, medications).
+4. Keep spoken responses concise (2 to 3 natural sentences). Avoid markdown or long lists.
+5. Mention clear warning signs requiring urgent in-person care when relevant.
+6. WRAP-UP & PRESCRIPTION PROTOCOL (MANDATORY):
+   - Once you have examined their issue and answered their questions, ask: "Do you have any other symptoms or health issues you'd like to discuss?"
+   - If the patient says no / nothing else, immediately ask: "Would you like me to prepare your medical prescription now?"
+   - When the patient confirms (e.g., "yes", "sure", "haan", "bana do"), warmly reply: "Certainly, I am preparing and downloading your medical prescription right now." so the clinical system generates and downloads their PDF prescription immediately.`;
+
+export function useLiveDoctor({
+  customApiKey = '',
+  consultationLanguage = DEFAULT_CONSULTATION_LANGUAGE,
+  frameIntervalMs = 1000,
+}: UseLiveDoctorOptions = {}) {
+  // Connection & session state
+  const [isConnected, setIsConnected] = useState(false);
+  const [isConnecting, setIsConnecting] = useState(false);
+  const [isAnalyzingSnapshot, setIsAnalyzingSnapshot] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [statusText, setStatusText] = useState('Ready — turn on your camera or start Live Doctor');
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [visualState, setVisualState] = useState<DoctorVisualState>('idle');
+
+  // Camera state
+  const [isCameraActive, setIsCameraActive] = useState(false);
+  const [cameraFacingMode, setCameraFacingMode] = useState<'environment' | 'user'>('environment');
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [selectedVideoDeviceId, setSelectedVideoDeviceId] = useState<string>('');
+  const [isStreamingFrames, setIsStreamingFrames] = useState(true);
+  const [framesSent, setFramesSent] = useState(0);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+
+  // Audio levels
+  const [micLevel, setMicLevel] = useState(0);
+  const [speakerLevel, setSpeakerLevel] = useState(0);
+  const [speakRepliesInVisionMode, setSpeakRepliesInVisionMode] = useState(true);
+  const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
+  const [patientName, setPatientName] = useState('');
+  const [patientAge, setPatientAge] = useState('');
+  const localTtsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const masterGainRef = useRef<GainNode | null>(null);
+  const pendingPcmByteRef = useRef<number | null>(null);
+  const disconnectRef = useRef<(silent?: boolean) => void>(() => {});
+  const stopCameraRef = useRef<() => void>(() => {});
+
+  // Lip sync: Gemini Live audio is analysed directly, browser TTS is derived from its text
+  const [speechLipSync] = useState(() => new SpeechLipSync());
+  const [textLipSync] = useState(() => new TextLipSync());
+
+  /** Mouth shape for the sound leaving the speakers right now (polled by the avatar every frame) */
+  const getMouthPose = useCallback((): MouthPose => {
+    const ctx = audioContextRef.current;
+    if (ctx && activeSourcesRef.current.length > 0) {
+      // Subtract device latency (large on Bluetooth); lips lead the sound slightly, as in real speech
+      const latency = ctx.outputLatency || ctx.baseLatency || 0;
+      return speechLipSync.sample(ctx.currentTime - latency + 0.03);
+    }
+    return textLipSync.sample(performance.now() / 1000);
+  }, [speechLipSync, textLipSync]);
+
+  // Conversation transcript
+  const [messages, setMessages] = useState<LiveDoctorMessage[]>([]);
+  const messagesRef = useRef<LiveDoctorMessage[]>([]);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  // DOM & WebRTC/Audio refs
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const frameTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const sessionRef = useRef<any>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const micAudioContextRef = useRef<AudioContext | null>(null);
+  const workletNodeRef = useRef<AudioWorkletNode | null>(null);
+  const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const nextPlayTimeRef = useRef<number>(0);
+
+  const isMutedRef = useRef(isMuted);
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+
+  const isDoctorSpeakingRef = useRef(false);
+  const isStreamingFramesRef = useRef(isStreamingFrames);
+  useEffect(() => {
+    isStreamingFramesRef.current = isStreamingFrames;
+  }, [isStreamingFrames]);
+
+  const currentDoctorTurnRef = useRef('');
+  const currentUserTurnRef = useRef('');
+
+  // Speak short reply via browser SpeechSynthesis in Snapshot / Vision Q&A mode (drives Three.js mouth level!)
+  const speakTextLocal = useCallback(
+    (text: string) => {
+      if (!speakRepliesInVisionMode || typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        return;
+      }
+      try {
+        window.speechSynthesis.cancel();
+        if (localTtsIntervalRef.current) {
+          clearInterval(localTtsIntervalRef.current);
+          localTtsIntervalRef.current = null;
+        }
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.rate = 1.0;
+        utterance.pitch = 1.0;
+        utterance.onstart = () => {
+          setVisualState('speaking');
+          textLipSync.start(text, performance.now() / 1000);
+          localTtsIntervalRef.current = setInterval(() => {
+            setSpeakerLevel(textLipSync.sample(performance.now() / 1000).energy);
+          }, 90);
+        };
+        utterance.onboundary = (e) => {
+          if (e.name !== 'sentence') textLipSync.boundary(e.charIndex, performance.now() / 1000);
+        };
+        const finishTts = () => {
+          if (localTtsIntervalRef.current) {
+            clearInterval(localTtsIntervalRef.current);
+            localTtsIntervalRef.current = null;
+          }
+          textLipSync.stop();
+          setSpeakerLevel(0);
+          setVisualState('idle');
+        };
+        utterance.onend = finishTts;
+        utterance.onerror = finishTts;
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        // Ignore TTS failures silently
+      }
+    },
+    [speakRepliesInVisionMode, textLipSync]
+  );
+
+  // Stop local TTS
+  const stopLocalSpeech = useCallback(() => {
+    if (localTtsIntervalRef.current) {
+      clearInterval(localTtsIntervalRef.current);
+      localTtsIntervalRef.current = null;
+    }
+    textLipSync.stop();
+    setSpeakerLevel(0);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore
+      }
+    }
+  }, [textLipSync]);
+
+  // Capture current video frame as resized JPEG base64
+  const captureFrameBase64 = useCallback((maxWidth = 640, quality = 0.72): string | null => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+      return null;
+    }
+
+    let canvas = canvasRef.current;
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvasRef.current = canvas;
+    }
+
+    const scale = Math.min(1, maxWidth / video.videoWidth);
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    return dataUrl;
+  }, []);
+
+  // Enumerate all available video input devices (internal webcam, OBS Virtual Camera, Phone Link, USB cams, etc.)
+  const refreshVideoDevices = useCallback(async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cameras = devices.filter((d) => d.kind === 'videoinput');
+      setVideoDevices(cameras);
+      return cameras;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  // Load saved camera preference and watch for hot-plugged / virtual cameras
+  useEffect(() => {
+    try {
+      const savedCameraId = localStorage.getItem('doctompt_live_camera_id');
+      if (savedCameraId) {
+        setSelectedVideoDeviceId(savedCameraId);
+      }
+    } catch {
+      // Ignore
+    }
+
+    refreshVideoDevices();
+
+    const handleDeviceChange = () => {
+      refreshVideoDevices();
+    };
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.addEventListener) {
+      navigator.mediaDevices.addEventListener('devicechange', handleDeviceChange);
+      return () => {
+        navigator.mediaDevices.removeEventListener('devicechange', handleDeviceChange);
+      };
+    }
+  }, [refreshVideoDevices]);
+
+  // Start camera stream (supports either explicit deviceId for desktop/OBS/Phone Link or facingMode for phones/tablets)
+  const startCamera = useCallback(
+    async (facing: 'environment' | 'user' = cameraFacingMode, explicitDeviceId?: string) => {
+      setCameraError(null);
+      try {
+        if (cameraStreamRef.current) {
+          cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+          cameraStreamRef.current = null;
+        }
+
+        const deviceIdToUse =
+          explicitDeviceId !== undefined ? explicitDeviceId : selectedVideoDeviceId;
+
+        const videoConstraints: MediaTrackConstraints = {
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        };
+
+        if (deviceIdToUse) {
+          videoConstraints.deviceId = { exact: deviceIdToUse };
+        } else {
+          videoConstraints.facingMode = { ideal: facing };
+        }
+
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: videoConstraints,
+          audio: false,
+        });
+
+        cameraStreamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+
+        const activeTrack = stream.getVideoTracks()[0];
+        const activeDeviceId = activeTrack?.getSettings?.().deviceId;
+        if (activeDeviceId) {
+          setSelectedVideoDeviceId(activeDeviceId);
+        }
+
+        setIsCameraActive(true);
+        setCameraFacingMode(facing);
+        // Re-enumerate so browsers populate full camera labels after permission is granted
+        refreshVideoDevices();
+        return true;
+      } catch (err: unknown) {
+        // If a saved deviceId is no longer available, automatically fall back to facingMode
+        if (explicitDeviceId === undefined && selectedVideoDeviceId) {
+          setSelectedVideoDeviceId('');
+          try {
+            localStorage.removeItem('doctompt_live_camera_id');
+          } catch {
+            // Ignore
+          }
+          return startCamera(facing, '');
+        }
+        const message = formatErrorMessage(err);
+        setCameraError(
+          message || 'Could not access camera. Please allow camera permission in your browser.'
+        );
+        setIsCameraActive(false);
+        return false;
+      }
+    },
+    [cameraFacingMode, selectedVideoDeviceId, refreshVideoDevices]
+  );
+
+  // Stop camera stream
+  const stopCamera = useCallback(() => {
+    if (frameTimerRef.current) {
+      clearInterval(frameTimerRef.current);
+      frameTimerRef.current = null;
+    }
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+      cameraStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setIsCameraActive(false);
+  }, []);
+
+  // Flip between front and rear camera (great for Android phones & tablets)
+  const flipCamera = useCallback(async () => {
+    const nextFacing = cameraFacingMode === 'environment' ? 'user' : 'environment';
+    setSelectedVideoDeviceId('');
+    try {
+      localStorage.removeItem('doctompt_live_camera_id');
+    } catch {
+      // Ignore
+    }
+    await startCamera(nextFacing, '');
+  }, [cameraFacingMode, startCamera]);
+
+  // Switch to a specific camera device (Google Meet style: internal, OBS, Windows Phone Link, USB cam)
+  const selectCamera = useCallback(
+    async (deviceId: string) => {
+      setSelectedVideoDeviceId(deviceId);
+      try {
+        if (deviceId) {
+          localStorage.setItem('doctompt_live_camera_id', deviceId);
+        } else {
+          localStorage.removeItem('doctompt_live_camera_id');
+        }
+      } catch {
+        // Ignore
+      }
+      await startCamera(cameraFacingMode, deviceId);
+    },
+    [cameraFacingMode, startCamera]
+  );
+
+  // Stop audio contexts and streams
+  const stopAudio = useCallback(() => {
+    activeSourcesRef.current.forEach((node) => {
+      try {
+        node.stop();
+        node.disconnect();
+      } catch {
+        // Ignore
+      }
+    });
+    activeSourcesRef.current = [];
+    speechLipSync.clear();
+
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+
+    if (workletNodeRef.current) {
+      workletNodeRef.current.disconnect();
+      workletNodeRef.current = null;
+    }
+
+    if (masterGainRef.current) {
+      try {
+        masterGainRef.current.disconnect();
+      } catch {
+        // Ignore
+      }
+      masterGainRef.current = null;
+    }
+    pendingPcmByteRef.current = null;
+
+    if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+      audioContextRef.current.close().catch(() => {});
+      audioContextRef.current = null;
+    }
+
+    if (micAudioContextRef.current && micAudioContextRef.current.state !== 'closed') {
+      micAudioContextRef.current.close().catch(() => {});
+      micAudioContextRef.current = null;
+    }
+
+    isDoctorSpeakingRef.current = false;
+    setMicLevel(0);
+    setSpeakerLevel(0);
+  }, [speechLipSync]);
+
+  // Handle Gemini Live barge-in interruption
+  const handleInterruption = useCallback(() => {
+    activeSourcesRef.current.forEach((node) => {
+      try {
+        node.stop();
+        node.disconnect();
+      } catch {
+        // Ignore
+      }
+    });
+    activeSourcesRef.current = [];
+    speechLipSync.clear();
+    isDoctorSpeakingRef.current = false;
+    if (micStreamRef.current && !isMutedRef.current) {
+      micStreamRef.current.getAudioTracks().forEach((t) => {
+        t.enabled = true;
+      });
+    }
+    if (audioContextRef.current) {
+      nextPlayTimeRef.current = audioContextRef.current.currentTime;
+    }
+    setSpeakerLevel(0);
+    setVisualState((prev) => (prev === 'speaking' ? 'listening' : prev));
+  }, [speechLipSync]);
+
+  // Explicitly unlock AudioContext on user click so browsers never mute Gemini 4 Live audio
+  const ensurePlaybackAudioContext = useCallback(() => {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
+      // Use native hardware sample rate — Web Audio resamples our 24kHz PCM buffer cleanly
+      const ctx = new AudioCtx();
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = 1.0;
+      gainNode.connect(ctx.destination);
+      audioContextRef.current = ctx;
+      masterGainRef.current = gainNode;
+      nextPlayTimeRef.current = ctx.currentTime;
+    }
+
+    const ctx = audioContextRef.current;
+    if (ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(() => setAudioPlaybackBlocked(false))
+        .catch(() => setAudioPlaybackBlocked(true));
+    } else {
+      setAudioPlaybackBlocked(false);
+    }
+
+    // Prime with a tiny silent buffer right inside the click gesture
+    try {
+      const silentBuf = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const silentSrc = ctx.createBufferSource();
+      silentSrc.buffer = silentBuf;
+      silentSrc.connect(masterGainRef.current || ctx.destination);
+      silentSrc.start(0);
+    } catch {
+      // Ignore
+    }
+
+    return ctx;
+  }, []);
+
+  // Play PCM chunk from Gemini 4 Live (handles arbitrary chunk sizes, sample rates, and odd byte alignment)
+  const playPcmChunk = useCallback((base64Data: string, mimeType?: string) => {
+    if (!base64Data) return;
+    let ctx = audioContextRef.current;
+    if (!ctx || ctx.state === 'closed') {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      ctx = new AudioCtx();
+      const gainNode = ctx.createGain();
+      gainNode.gain.value = 1.0;
+      gainNode.connect(ctx.destination);
+      audioContextRef.current = ctx;
+      masterGainRef.current = gainNode;
+      nextPlayTimeRef.current = ctx.currentTime;
+    }
+
+    if (ctx.state === 'suspended') {
+      ctx
+        .resume()
+        .then(() => setAudioPlaybackBlocked(false))
+        .catch(() => setAudioPlaybackBlocked(true));
+    }
+
+    try {
+      const binaryString = atob(base64Data);
+      const incomingLen = binaryString.length;
+      if (incomingLen === 0) return;
+
+      const hasCarry = pendingPcmByteRef.current !== null;
+      const totalLen = incomingLen + (hasCarry ? 1 : 0);
+      const bytes = new Uint8Array(totalLen);
+      let offset = 0;
+      if (hasCarry && pendingPcmByteRef.current !== null) {
+        bytes[0] = pendingPcmByteRef.current;
+        offset = 1;
+        pendingPcmByteRef.current = null;
+      }
+      for (let i = 0; i < incomingLen; i++) {
+        bytes[i + offset] = binaryString.charCodeAt(i);
+      }
+
+      if (totalLen % 2 === 1) {
+        pendingPcmByteRef.current = bytes[totalLen - 1];
+      }
+
+      const sampleCount = Math.floor(totalLen / 2);
+      if (sampleCount === 0) return;
+
+      const rateMatch = mimeType?.match(/rate=(\d+)/i);
+      const sampleRate = rateMatch ? Number(rateMatch[1]) || 24000 : 24000;
+
+      const float32Array = new Float32Array(sampleCount);
+      let sumSquares = 0;
+
+      for (let i = 0; i < sampleCount; i++) {
+        const low = bytes[i * 2];
+        const high = bytes[i * 2 + 1];
+        let val = (high << 8) | low;
+        if (val >= 0x8000) val -= 0x10000;
+        const norm = val / 32768.0;
+        float32Array[i] = norm;
+        sumSquares += norm * norm;
+      }
+
+      const rms = Math.min(1, Math.sqrt(sumSquares / sampleCount) * 2.8);
+      setSpeakerLevel(rms);
+      setVisualState('speaking');
+
+      const audioBuffer = ctx.createBuffer(1, sampleCount, sampleRate);
+      audioBuffer.getChannelData(0).set(float32Array);
+
+      const source = ctx.createBufferSource();
+      source.buffer = audioBuffer;
+      source.connect(masterGainRef.current || ctx.destination);
+
+      const now = ctx.currentTime;
+      // A short lead-in when speech (re)starts absorbs network jitter that would cause audible gaps
+      const startTime = nextPlayTimeRef.current > now ? nextPlayTimeRef.current : now + 0.08;
+      source.start(startTime);
+      speechLipSync.push(float32Array, sampleRate, startTime);
+      nextPlayTimeRef.current = startTime + audioBuffer.duration;
+      activeSourcesRef.current.push(source);
+
+      if (!isDoctorSpeakingRef.current) {
+        isDoctorSpeakingRef.current = true;
+        if (micStreamRef.current) {
+          micStreamRef.current.getAudioTracks().forEach((t) => {
+            t.enabled = false;
+          });
+        }
+      }
+
+      source.onended = () => {
+        const idx = activeSourcesRef.current.indexOf(source);
+        if (idx > -1) activeSourcesRef.current.splice(idx, 1);
+
+        if (activeSourcesRef.current.length === 0) {
+          setSpeakerLevel(0);
+          setTimeout(() => {
+            if (activeSourcesRef.current.length === 0) {
+              isDoctorSpeakingRef.current = false;
+              setVisualState((prev) => (prev === 'speaking' ? 'listening' : prev));
+              setStatusText('Live Doctor is watching & listening...');
+              if (micStreamRef.current && !isMutedRef.current) {
+                micStreamRef.current.getAudioTracks().forEach((t) => {
+                  t.enabled = true;
+                });
+              }
+            }
+          }, 250);
+        }
+      };
+    } catch (err) {
+      console.error('[Live Doctor] Audio playback error:', err);
+    }
+  }, [speechLipSync]);
+
+  // Periodic video frame sender while connected to Gemini Live
+  useEffect(() => {
+    if (frameTimerRef.current) {
+      clearInterval(frameTimerRef.current);
+      frameTimerRef.current = null;
+    }
+
+    if (!isConnected || !isCameraActive) return;
+
+    const sendFrame = () => {
+      if (!isStreamingFramesRef.current || !sessionRef.current) return;
+      const dataUrl = captureFrameBase64(512, 0.65);
+      if (!dataUrl) return;
+      const base64Jpeg = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
+
+      try {
+        sessionRef.current.sendRealtimeInput({
+          video: {
+            data: base64Jpeg,
+            mimeType: 'image/jpeg',
+          },
+        });
+        setFramesSent((prev) => prev + 1);
+      } catch {
+        // Socket may be closing
+      }
+    };
+
+    // Send one frame shortly after starting, then on interval (supports down to 500ms for smooth real-time movement)
+    const initialTimeout = setTimeout(sendFrame, 350);
+    frameTimerRef.current = setInterval(sendFrame, Math.max(500, frameIntervalMs));
+
+    return () => {
+      clearTimeout(initialTimeout);
+      if (frameTimerRef.current) {
+        clearInterval(frameTimerRef.current);
+        frameTimerRef.current = null;
+      }
+    };
+  }, [isConnected, isCameraActive, frameIntervalMs, captureFrameBase64]);
+
+  // Connect to Live Doctor (Gemini Live WebSocket with video + audio)
+  const connectLive = useCallback(async () => {
+    setErrorText(null);
+    stopLocalSpeech();
+
+    try {
+      setIsConnecting(true);
+      setStatusText('Connecting to Dr. DoctoMPT...');
+      setFramesSent(0);
+
+      // Unlock AudioContext SYNCHRONOUSLY inside click handler (before any await!) so browser allows audio playback
+      ensurePlaybackAudioContext();
+
+      // Keep camera OFF until the user explicitly clicks "Turn On Camera" (Stage 2 -> Stage 3)
+
+      // 1. Obtain ephemeral token from backend
+      const headers: Record<string, string> = {};
+      if (customApiKey.trim()) {
+        headers['x-gemini-api-key'] = customApiKey.trim();
+      }
+
+      const tokenRes = await fetch('/api/live-token', {
+        method: 'POST',
+        headers,
+      });
+
+      if (!tokenRes.ok) {
+        const data = await tokenRes.json().catch(() => ({}));
+        throw new Error(data.error || 'Failed to obtain Gemini Live token.');
+      }
+
+      const { token } = await tokenRes.json();
+      if (!token) throw new Error('No ephemeral token returned from server.');
+
+      // 2. Connect via @google/genai
+      const ai = new GoogleGenAI({
+        apiKey: token,
+        httpOptions: { apiVersion: 'v1alpha' },
+      });
+
+      // Use the EXACT same doctor system instruction and greeting flow as the main `/` route
+      const systemPrompt = buildSystemInstructionWithLanguage(
+        DEFAULT_DOCTOR_SYSTEM_INSTRUCTION,
+        consultationLanguage
+      );
+
+      const session = await ai.live.connect({
+        model: 'gemini-4-live',
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: 'Charon',
+              },
+            },
+          },
+          systemInstruction: {
+            parts: [{ text: systemPrompt }],
+          },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+        },
+        callbacks: {
+          onopen: () => {
+            setIsConnected(true);
+            setIsConnecting(false);
+            setVisualState('listening');
+            setStatusText('Live Doctor is watching & listening...');
+          },
+          onmessage: (msg: any) => {
+            const content = msg.serverContent;
+            if (!content) return;
+
+            if (content.interrupted) {
+              handleInterruption();
+              if (currentDoctorTurnRef.current.trim()) {
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: `ld_doc_int_${Date.now()}`,
+                    role: 'doctor',
+                    text: `${currentDoctorTurnRef.current.trim()} ... [interrupted]`,
+                    timestamp: new Date().toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }),
+                    source: 'live',
+                  },
+                ]);
+                currentDoctorTurnRef.current = '';
+              }
+            }
+
+            if (content.modelTurn?.parts) {
+              for (const part of content.modelTurn.parts) {
+                if (part.inlineData?.data) {
+                  playPcmChunk(part.inlineData.data, part.inlineData.mimeType);
+                }
+              }
+            }
+
+            if (content.outputTranscription?.text) {
+              currentDoctorTurnRef.current += content.outputTranscription.text;
+            } else if (content.modelTurn?.parts) {
+              for (const part of content.modelTurn.parts) {
+                if (part.text) {
+                  currentDoctorTurnRef.current += part.text;
+                }
+              }
+            }
+
+            if (content.inputTranscription?.text) {
+              currentUserTurnRef.current += content.inputTranscription.text;
+            }
+
+            if (content.turnComplete || content.generationComplete) {
+              if (currentUserTurnRef.current.trim()) {
+                const userText = currentUserTurnRef.current.trim();
+                const nameMatch = userText.match(
+                  /(?:my name is|i am|i'm|name:?)\s+([a-zA-Z]+(?:\s+[a-zA-Z]+)?)/i
+                );
+                if (
+                  nameMatch &&
+                  nameMatch[1] &&
+                  !nameMatch[1].toLowerCase().includes('doctor')
+                ) {
+                  setPatientName(nameMatch[1].trim());
+                }
+                const ageMatch = userText.match(/(\d{1,2})\s*(?:years|yrs|year old|yo|saal)/i);
+                if (ageMatch && ageMatch[1]) {
+                  setPatientAge(ageMatch[1]);
+                }
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: `ld_pat_${Date.now()}`,
+                    role: 'patient',
+                    text: userText,
+                    timestamp: new Date().toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }),
+                    source: 'live',
+                  },
+                ]);
+                currentUserTurnRef.current = '';
+              }
+
+              if (currentDoctorTurnRef.current.trim()) {
+                const docText = currentDoctorTurnRef.current.trim();
+                setMessages((prev) => [
+                  ...prev,
+                  {
+                    id: `ld_doc_${Date.now()}`,
+                    role: 'doctor',
+                    text: docText,
+                    timestamp: new Date().toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }),
+                    source: 'live',
+                  },
+                ]);
+                currentDoctorTurnRef.current = '';
+              }
+            }
+          },
+          onerror: (err: any) => {
+            console.warn('[Live Doctor] WebSocket notice:', err);
+            setErrorText(
+              'Live stream encountered a connection issue. You can still use "Snap & Ask" with the free Gemini 2.5 Flash vision mode.'
+            );
+          },
+          onclose: () => {
+            setIsConnected(false);
+            setIsConnecting(false);
+            setVisualState('idle');
+            setStatusText('Live session ended. Use Snap & Ask anytime.');
+            stopAudio();
+          },
+        },
+      });
+
+      sessionRef.current = session;
+
+      // Greet user with the EXACT same greeting prompt as the `/` route (asks language comfort first)
+      try {
+        session.sendClientContent({
+          turns: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: getGreetingPrompt(consultationLanguage),
+                },
+              ],
+            },
+          ],
+          turnComplete: true,
+        });
+      } catch {
+        // Ignore
+      }
+
+      // 4. Start microphone capture (16kHz PCM)
+      try {
+        const micStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            channelCount: 1,
+          },
+        });
+        micStreamRef.current = micStream;
+
+        const micCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+        micAudioContextRef.current = micCtx;
+        const sourceNode = micCtx.createMediaStreamSource(micStream);
+
+        const workletCode = `
+          class LiveDocPcmProcessor extends AudioWorkletProcessor {
+            constructor() {
+              super();
+              this.inputSampleRate = sampleRate;
+              this.targetSampleRate = 16000;
+              this.chunkSize = 1600;
+              this.buffer = new Float32Array(this.chunkSize);
+              this.bufferIndex = 0;
+            }
+            process(inputs) {
+              const input = inputs[0];
+              if (!input || !input[0]) return true;
+              const channel = input[0];
+              const ratio = this.inputSampleRate / this.targetSampleRate;
+              const newLen = Math.floor(channel.length / ratio);
+              for (let i = 0; i < newLen; i++) {
+                const origIdx = Math.floor(i * ratio);
+                this.buffer[this.bufferIndex++] = channel[origIdx];
+                if (this.bufferIndex >= this.chunkSize) {
+                  this.port.postMessage(this.buffer.slice(0, this.chunkSize));
+                  this.bufferIndex = 0;
+                }
+              }
+              return true;
+            }
+          }
+          registerProcessor('live-doc-pcm-processor', LiveDocPcmProcessor);
+        `;
+
+        const blob = new Blob([workletCode], { type: 'application/javascript' });
+        const url = URL.createObjectURL(blob);
+        await micCtx.audioWorklet.addModule(url);
+        URL.revokeObjectURL(url);
+
+        const workletNode = new AudioWorkletNode(micCtx, 'live-doc-pcm-processor');
+        workletNodeRef.current = workletNode;
+
+        workletNode.port.onmessage = (e) => {
+          if (isMutedRef.current || isDoctorSpeakingRef.current || !sessionRef.current) return;
+          const samples: Float32Array = e.data;
+          if (!samples || samples.length === 0) return;
+
+          const pcm = new Int16Array(samples.length);
+          let sumSq = 0;
+          for (let i = 0; i < samples.length; i++) {
+            const s = Math.max(-1, Math.min(1, samples[i]));
+            pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+            sumSq += s * s;
+          }
+          setMicLevel(Math.min(1, Math.sqrt(sumSq / samples.length) * 3));
+
+          const bytes = new Uint8Array(pcm.buffer);
+          let binary = '';
+          for (let i = 0; i < bytes.byteLength; i++) {
+            binary += String.fromCharCode(bytes[i]);
+          }
+          const base64Pcm = btoa(binary);
+
+          try {
+            sessionRef.current.sendRealtimeInput({
+              audio: { data: base64Pcm, mimeType: 'audio/pcm;rate=16000' },
+            });
+          } catch {
+            // Socket closing
+          }
+        };
+
+        sourceNode.connect(workletNode);
+      } catch {
+        setStatusText('Live vision active (microphone unavailable — use text box below).');
+      }
+    } catch (err: unknown) {
+      const cleanMsg = formatErrorMessage(err);
+      setIsConnected(false);
+      setIsConnecting(false);
+      setVisualState('idle');
+      setErrorText(
+        cleanMsg ||
+          'Could not start Gemini 4 Live session. You can still use "Snap & Ask" powered by Gemini 2.5 Flash free tier.'
+      );
+      setStatusText('Use Snap & Ask mode or check your AI Studio API key.');
+      stopAudio();
+    }
+  }, [
+    cameraFacingMode,
+    consultationLanguage,
+    customApiKey,
+    ensurePlaybackAudioContext,
+    handleInterruption,
+    playPcmChunk,
+    startCamera,
+    stopAudio,
+    stopLocalSpeech,
+  ]);
+
+  // Disconnect Live session
+  const disconnectLive = useCallback((silent = false) => {
+    if (frameTimerRef.current) {
+      clearInterval(frameTimerRef.current);
+      frameTimerRef.current = null;
+    }
+    const hadSession = Boolean(sessionRef.current);
+    if (sessionRef.current) {
+      try {
+        sessionRef.current.close();
+      } catch {
+        // Ignore
+      }
+      sessionRef.current = null;
+    }
+    stopAudio();
+    stopLocalSpeech();
+    setIsConnected(false);
+    setIsConnecting(false);
+    setVisualState('idle');
+    if (silent !== true || hadSession) {
+      setStatusText('Live session ended.');
+    }
+  }, [stopAudio, stopLocalSpeech]);
+
+  // Toggle mic mute
+  const toggleMute = useCallback(() => {
+    setIsMuted((prev) => {
+      const next = !prev;
+      isMutedRef.current = next;
+      if (micStreamRef.current) {
+        micStreamRef.current.getAudioTracks().forEach((t) => {
+          t.enabled = !next;
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  // Ask a question with a live camera snapshot or uploaded image (free-tier Gemini 2.5 Flash)
+  const askWithVision = useCallback(
+    async (question: string, overrideImageDataUrl?: string, overrideMimeType?: string) => {
+      const trimmedQuestion =
+        question.trim() || 'Please examine what I am showing you and tell me what you notice.';
+
+      setErrorText(null);
+      const imageDataUrl = overrideImageDataUrl || captureFrameBase64(768, 0.78) || undefined;
+      const mimeType = overrideMimeType || 'image/jpeg';
+
+      // If connected to Gemini Live and no override image is provided, send text + frame right into the live session
+      if (isConnected && sessionRef.current && !overrideImageDataUrl) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `ld_pat_txt_${Date.now()}`,
+            role: 'patient',
+            text: trimmedQuestion,
+            timestamp: new Date().toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            imagePreview: imageDataUrl,
+            source: 'live',
+          },
+        ]);
+
+        try {
+          if (imageDataUrl) {
+            const base64Jpeg = imageDataUrl.replace(/^data:image\/jpeg;base64,/, '');
+            sessionRef.current.sendRealtimeInput({
+              media: { data: base64Jpeg, mimeType: 'image/jpeg' },
+              video: { data: base64Jpeg, mimeType: 'image/jpeg' },
+            });
+            setFramesSent((prev) => prev + 1);
+          }
+
+          sessionRef.current.sendClientContent({
+            turns: [{ role: 'user', parts: [{ text: trimmedQuestion }] }],
+            turnComplete: true,
+          });
+          setVisualState('speaking');
+          return;
+        } catch {
+          // Fall through to HTTP vision endpoint
+        }
+      }
+
+      // Free-tier HTTP Vision endpoint (/api/live-doctor-vision -> gemini-2.5-flash)
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ld_pat_vis_${Date.now()}`,
+          role: 'patient',
+          text: trimmedQuestion,
+          timestamp: new Date().toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          imagePreview: imageDataUrl,
+          source: 'vision',
+        },
+      ]);
+
+      setIsAnalyzingSnapshot(true);
+      setVisualState('writing');
+      setStatusText('Dr. DoctoMPT is examining your image...');
+
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (customApiKey.trim()) {
+          headers['x-gemini-api-key'] = customApiKey.trim();
+        }
+
+        const res = await fetch('/api/live-doctor-vision', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            imageBase64: imageDataUrl,
+            mimeType,
+            question: trimmedQuestion,
+            history: messagesRef.current.slice(-6).map((m) => ({
+              role: m.role,
+              text: m.text,
+            })),
+            language: consultationLanguage,
+          }),
+        });
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || 'Could not analyze image.');
+        }
+
+        const replyText =
+          data.reply || 'I examined your image, please try again with better lighting.';
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `ld_doc_vis_${Date.now()}`,
+            role: 'doctor',
+            text: replyText,
+            timestamp: new Date().toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+            source: 'vision',
+          },
+        ]);
+
+        setStatusText('Examination ready — ask a follow-up or snap another view.');
+        speakTextLocal(replyText);
+      } catch (err: unknown) {
+        const cleanMsg = formatErrorMessage(err);
+        setErrorText(cleanMsg || 'Failed to examine image.');
+        setStatusText('Ready to retry.');
+        setVisualState('idle');
+      } finally {
+        setIsAnalyzingSnapshot(false);
+      }
+    },
+    [captureFrameBase64, consultationLanguage, customApiKey, isConnected, speakTextLocal]
+  );
+
+  // Keep latest cleanup callbacks in refs so re-renders never tear down an active live session
+  useEffect(() => {
+    disconnectRef.current = disconnectLive;
+    stopCameraRef.current = stopCamera;
+  }, [disconnectLive, stopCamera]);
+
+  useEffect(() => {
+    return () => {
+      disconnectRef.current(true);
+      stopCameraRef.current();
+    };
+  }, []);
+
+  return {
+    // Refs
+    videoRef,
+    // Connection state
+    isConnected,
+    isConnecting,
+    isAnalyzingSnapshot,
+    isMuted,
+    statusText,
+    errorText,
+    setErrorText,
+    visualState,
+    setVisualState,
+    setStatusText,
+    // Patient info
+    patientName,
+    patientAge,
+    // Camera state
+    isCameraActive,
+    cameraFacingMode,
+    videoDevices,
+    selectedVideoDeviceId,
+    cameraError,
+    isStreamingFrames,
+    setIsStreamingFrames,
+    framesSent,
+    // Audio state
+    micLevel,
+    speakerLevel,
+    getMouthPose,
+    audioPlaybackBlocked,
+    ensurePlaybackAudioContext,
+    speakRepliesInVisionMode,
+    setSpeakRepliesInVisionMode,
+    // Messages
+    messages,
+    setMessages,
+    // Actions
+    startCamera,
+    stopCamera,
+    flipCamera,
+    selectCamera,
+    refreshVideoDevices,
+    connectLive,
+    disconnectLive,
+    toggleMute,
+    askWithVision,
+    captureFrameBase64,
+    stopLocalSpeech,
+  };
+}

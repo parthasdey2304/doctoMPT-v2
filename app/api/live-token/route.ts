@@ -2,6 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { formatErrorMessage } from '@/lib/error-utils';
 
+export async function GET() {
+  const configured = Boolean(
+    process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY
+  );
+  return NextResponse.json({ configured });
+}
+
 export async function POST(req: NextRequest) {
   try {
     const apiKey =
