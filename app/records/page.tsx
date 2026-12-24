@@ -267,9 +267,9 @@ export default function RecordsPage() {
 
           {/* Top Right Controls: Live Consultation Link + Sun/Moon Theme Toggle + Hamburger Menu */}
           <div className="flex items-center gap-2 sm:gap-2.5">
-            {/* Live Doctor (Real-Time Camera) Link */}
+            {/* Live Doctor (Primary / route) Link */}
             <Link
-              href="/live-doctor"
+              href="/"
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 transition-all cursor-pointer shadow-xs text-xs font-semibold"
               title="Open Live Doctor real-time camera examination"
             >
@@ -277,14 +277,14 @@ export default function RecordsPage() {
               <span className="hidden sm:inline">Live Doctor</span>
             </Link>
 
-            {/* Live Consultation Link */}
+            {/* Classic Voice Consultation (/old-doctor) Link */}
             <Link
-              href="/"
+              href="/old-doctor"
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-teal-200 dark:border-teal-500/30 bg-teal-50/80 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/40 transition-all cursor-pointer shadow-xs text-xs font-semibold"
-              title="Return to Live Doctor Consultation"
+              title="Open Classic Voice Consultation (/old-doctor)"
             >
               <PhoneCall className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-              <span className="hidden sm:inline">Live Consultation</span>
+              <span className="hidden sm:inline">Old Doctor</span>
             </Link>
 
             {/* Sun / Moon Theme Toggle */}
@@ -364,7 +364,7 @@ export default function RecordsPage() {
             </label>
             <div className="space-y-1.5">
               <Link
-                href="/live-doctor"
+                href="/"
                 onClick={() => setIsDrawerOpen(false)}
                 className="w-full p-3 rounded-xl border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/60 dark:bg-emerald-950/30 hover:bg-emerald-100/60 dark:hover:bg-emerald-900/30 text-left transition-colors flex items-center justify-between group cursor-pointer shadow-xs"
               >
@@ -372,10 +372,10 @@ export default function RecordsPage() {
                   <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <div>
                     <span className="font-semibold text-emerald-950 dark:text-emerald-200 block">
-                      Live Doctor (/live-doctor)
+                      Live Doctor (/)
                     </span>
                     <span className="text-[11px] text-emerald-700/80 dark:text-emerald-400/80">
-                      Real-time camera examination with Gemini 4 Live
+                      Real-time camera &amp; voice examination
                     </span>
                   </div>
                 </div>
@@ -385,7 +385,7 @@ export default function RecordsPage() {
               </Link>
 
               <Link
-                href="/"
+                href="/old-doctor"
                 onClick={() => setIsDrawerOpen(false)}
                 className="w-full p-3 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 hover:bg-slate-50 dark:hover:bg-neutral-800 text-left transition-colors flex items-center justify-between group cursor-pointer shadow-xs"
               >
@@ -393,10 +393,10 @@ export default function RecordsPage() {
                   <PhoneCall className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                   <div>
                     <span className="font-semibold text-slate-800 dark:text-neutral-200 block">
-                      Live Voice Consultation
+                      Old Doctor (/old-doctor)
                     </span>
                     <span className="text-[11px] text-slate-500 dark:text-neutral-400">
-                      Real-time interactive session with Dr. DoctoMPT
+                      Classic voice consultation with Dr. DoctoMPT
                     </span>
                   </div>
                 </div>
