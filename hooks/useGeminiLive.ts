@@ -65,8 +65,9 @@ export function useGeminiLive({
   const nextPlayTimeRef = useRef<number>(0);
   const speakerRmsIntervalRef = useRef<any>(null);
 
-  // Buffer for incoming doctor speech transcription
+  // Buffer & active live bubble id for streaming doctor speech transcription ahead of audio
   const currentDoctorTurnRef = useRef<string>('');
+  const currentDoctorMsgIdRef = useRef<string | null>(null);
   const currentUserTurnRef = useRef<string>('');
   const currentSpeechIdRef = useRef<number>(0);
 
@@ -511,40 +512,81 @@ RETURNING PATIENT ACCESS RULE: When a patient identifies themselves (e.g. Alex) 
               handleInterruption();
               if (currentDoctorTurnRef.current.trim()) {
                 const interruptedText = currentDoctorTurnRef.current.trim() + ' ... [interrupted]';
-                setTranscript((prev) => [
-                  ...prev,
-                  {
-                    id: `turn_${Date.now()}_doctor_interrupted`,
-                    role: 'doctor',
-                    text: interruptedText,
-                    timestamp: new Date().toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }),
-                  },
-                ]);
+                const activeId = currentDoctorMsgIdRef.current;
+                setTranscript((prev) => {
+                  if (activeId && prev.some((t) => t.id === activeId)) {
+                    return prev.map((t) =>
+                      t.id === activeId ? { ...t, text: interruptedText } : t
+                    );
+                  }
+                  return [
+                    ...prev,
+                    {
+                      id: activeId || `turn_${Date.now()}_doctor_interrupted`,
+                      role: 'doctor',
+                      text: interruptedText,
+                      timestamp: new Date().toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    },
+                  ];
+                });
                 currentDoctorTurnRef.current = '';
+                currentDoctorMsgIdRef.current = null;
               }
             }
 
-            // Audio output chunks
+            // Stream doctor text into the consultation log FIRST (before scheduling audio playback)
+            let doctorDelta = '';
+            if (content.outputTranscription?.text) {
+              doctorDelta += content.outputTranscription.text;
+            } else if (content.modelTurn?.parts) {
+              for (const part of content.modelTurn.parts) {
+                if (part.text) {
+                  doctorDelta += part.text;
+                }
+              }
+            }
+
+            if (doctorDelta) {
+              currentDoctorTurnRef.current += doctorDelta;
+              const liveText = currentDoctorTurnRef.current.trimStart();
+              if (liveText) {
+                if (!currentDoctorMsgIdRef.current) {
+                  currentDoctorMsgIdRef.current = `turn_${Date.now()}_doctor_live`;
+                }
+                const activeId = currentDoctorMsgIdRef.current;
+                const ts = new Date().toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+                setTranscript((prev) => {
+                  if (prev.some((t) => t.id === activeId)) {
+                    return prev.map((t) =>
+                      t.id === activeId ? { ...t, text: liveText } : t
+                    );
+                  }
+                  return [
+                    ...prev,
+                    {
+                      id: activeId,
+                      role: 'doctor',
+                      text: liveText,
+                      timestamp: ts,
+                    },
+                  ];
+                });
+              }
+            }
+
+            // Audio output chunks (play after transcript text is queued in the log)
             if (content.modelTurn?.parts) {
               for (const part of content.modelTurn.parts) {
                 if (part.inlineData && part.inlineData.data) {
                   if (!isElevenLabs) {
                     playPcmChunk(part.inlineData.data);
                   }
-                }
-              }
-            }
-
-            // Spoken output transcription (Doctor)
-            if (content.outputTranscription?.text) {
-              currentDoctorTurnRef.current += content.outputTranscription.text;
-            } else if (content.modelTurn?.parts) {
-              for (const part of content.modelTurn.parts) {
-                if (part.text) {
-                  currentDoctorTurnRef.current += part.text;
                 }
               }
             }
@@ -604,22 +646,31 @@ RETURNING PATIENT ACCESS RULE: When a patient identifies themselves (e.g. Alex) 
 
               if (currentDoctorTurnRef.current.trim()) {
                 const docTurnText = currentDoctorTurnRef.current.trim();
-                setTranscript((prev) => [
-                  ...prev,
-                  {
-                    id: `turn_${Date.now()}_doctor`,
-                    role: 'doctor',
-                    text: docTurnText,
-                    timestamp: new Date().toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    }),
-                  },
-                ]);
+                const activeId = currentDoctorMsgIdRef.current;
+                setTranscript((prev) => {
+                  if (activeId && prev.some((t) => t.id === activeId)) {
+                    return prev.map((t) =>
+                      t.id === activeId ? { ...t, text: docTurnText } : t
+                    );
+                  }
+                  return [
+                    ...prev,
+                    {
+                      id: activeId || `turn_${Date.now()}_doctor`,
+                      role: 'doctor',
+                      text: docTurnText,
+                      timestamp: new Date().toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    },
+                  ];
+                });
                 if (isElevenLabs) {
                   playElevenLabsSpeech(docTurnText, voiceName);
                 }
                 currentDoctorTurnRef.current = '';
+                currentDoctorMsgIdRef.current = null;
               }
             }
           },
