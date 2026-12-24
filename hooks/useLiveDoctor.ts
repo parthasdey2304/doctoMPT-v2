@@ -163,6 +163,7 @@ export function useLiveDoctor({
   const currentDoctorTurnRef = useRef('');
   const currentDoctorMsgIdRef = useRef<string | null>(null);
   const currentUserTurnRef = useRef('');
+  const currentUserMsgIdRef = useRef<string | null>(null);
 
   // Speak short reply via browser SpeechSynthesis in Snapshot / Vision Q&A mode (drives Three.js mouth level!)
   const speakTextLocal = useCallback(
@@ -980,13 +981,49 @@ export function useLiveDoctor({
               }
             }
 
+            // Stream patient speech immediately and ALWAYS insert BEFORE the active doctor reply
             if (content.inputTranscription?.text) {
               currentUserTurnRef.current += content.inputTranscription.text;
+              const liveUserText = currentUserTurnRef.current.trimStart();
+              if (liveUserText) {
+                if (!currentUserMsgIdRef.current) {
+                  currentUserMsgIdRef.current = `ld_pat_live_${Date.now()}`;
+                }
+                const userId = currentUserMsgIdRef.current;
+                const doctorId = currentDoctorMsgIdRef.current;
+                const ts = new Date().toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+                setMessages((prev) => {
+                  if (prev.some((m) => m.id === userId)) {
+                    return prev.map((m) =>
+                      m.id === userId ? { ...m, text: liveUserText } : m
+                    );
+                  }
+                  const newItem: LiveDoctorMessage = {
+                    id: userId,
+                    role: 'patient',
+                    text: liveUserText,
+                    timestamp: ts,
+                    source: 'live',
+                  };
+                  if (doctorId) {
+                    const docIdx = prev.findIndex((m) => m.id === doctorId);
+                    if (docIdx !== -1) {
+                      return [...prev.slice(0, docIdx), newItem, ...prev.slice(docIdx)];
+                    }
+                  }
+                  return [...prev, newItem];
+                });
+              }
             }
 
             if (content.turnComplete || content.generationComplete) {
               if (currentUserTurnRef.current.trim()) {
                 const userText = currentUserTurnRef.current.trim();
+                const userId = currentUserMsgIdRef.current;
+                const doctorId = currentDoctorMsgIdRef.current;
                 const nameMatch = userText.match(
                   /(?:my name is|i am|i'm|name:?)\s+([a-zA-Z]+(?:\s+[a-zA-Z]+)?)/i
                 );
@@ -1001,10 +1038,14 @@ export function useLiveDoctor({
                 if (ageMatch && ageMatch[1]) {
                   setPatientAge(ageMatch[1]);
                 }
-                setMessages((prev) => [
-                  ...prev,
-                  {
-                    id: `ld_pat_${Date.now()}`,
+                setMessages((prev) => {
+                  if (userId && prev.some((m) => m.id === userId)) {
+                    return prev.map((m) =>
+                      m.id === userId ? { ...m, text: userText } : m
+                    );
+                  }
+                  const newItem: LiveDoctorMessage = {
+                    id: userId || `ld_pat_${Date.now()}`,
                     role: 'patient',
                     text: userText,
                     timestamp: new Date().toLocaleTimeString([], {
@@ -1012,9 +1053,17 @@ export function useLiveDoctor({
                       minute: '2-digit',
                     }),
                     source: 'live',
-                  },
-                ]);
+                  };
+                  if (doctorId) {
+                    const docIdx = prev.findIndex((m) => m.id === doctorId);
+                    if (docIdx !== -1) {
+                      return [...prev.slice(0, docIdx), newItem, ...prev.slice(docIdx)];
+                    }
+                  }
+                  return [...prev, newItem];
+                });
                 currentUserTurnRef.current = '';
+                currentUserMsgIdRef.current = null;
               }
 
               if (currentDoctorTurnRef.current.trim()) {
