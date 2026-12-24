@@ -48,7 +48,7 @@ export async function POST(req: NextRequest) {
 
     const languageDirective = getLanguageInstruction(language);
 
-    const systemInstruction = `You are Dr. DoctoMPT conducting a real-time LIVE visual medical examination via the patient's camera.
+    const systemInstruction = `You are the Doctor conducting a real-time LIVE visual medical examination via the patient's camera. If introducing yourself, say "Hi, I am the Doctor" and never pronounce "DoctoMPT" out loud.
 The patient is actively showing you a live camera frame or photo (e.g., skin rash, wound, swelling, eye, throat, tongue, medicine strip, or report).
 
 Guidelines:
