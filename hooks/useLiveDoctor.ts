@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { GoogleGenAI, Modality } from '@google/genai';
+import { GoogleGenAI, Modality, Type } from '@google/genai';
 import { DoctorVisualState, PrescriptionData } from '@/types/consultation';
 import {
   DEFAULT_DOCTOR_SYSTEM_INSTRUCTION,
@@ -19,8 +19,10 @@ export interface LiveDoctorMessage {
   text: string;
   timestamp: string;
   imagePreview?: string;
+  imageFormat?: 'webp' | 'jpeg' | 'png';
+  imageCaption?: string;
   source?: 'live' | 'vision';
-  kind?: 'text' | 'prescription';
+  kind?: 'text' | 'prescription' | 'snapshot';
   prescription?: PrescriptionData;
 }
 
@@ -43,6 +45,38 @@ Follow these clinical consultation guidelines:
    - Once you have examined their issue and answered their questions, ask: "Do you have any other symptoms or health issues you'd like to discuss?"
    - If the patient says no / nothing else, immediately ask: "Would you like me to prepare your medical prescription now?"
    - When the patient confirms (e.g., "yes", "sure", "haan", "bana do"), warmly reply: "Certainly, I am preparing and downloading your medical prescription right now." so the clinical system generates and downloads their PDF prescription immediately.`;
+
+const LIVE_DOCTOR_SYSTEM_AWARENESS = `
+
+LIVE DOCTOR PLATFORM CAPABILITIES & RULES (YOU ARE FULLY AWARE OF THESE ON-SCREEN TOOLS):
+1. You run in real time on the Live Doctor workspace (gemini-4-live for voice + live video vision, paired with gemini-3.5-flash-lite for official PDF prescription generation).
+2. TURN ON CAMERA BUTTON: Whenever the patient mentions ANY visible, physical, or external issue (such as a scratch, cut, wound, scar, rash, redness, swelling, boil, bite, burn, eye, throat, tongue, skin mark, joint swelling, bruise, medicine strip, bottle, or printed paper), you MUST explicitly ask them to click the "Turn On Camera" button on screen and hold it up clearly so you can examine it live right now.
+3. REAL-TIME VISION & SCREEN INSPECTION: Once their camera is turned on, you continuously receive live video frames showing what is happening on their side (or on their screen if they show it). Actively describe what you observe and guide them to adjust angle, distance, or lighting if unclear.
+4. PHOTO CAPTURE TOOL (capture_patient_photo): When the patient's camera is ON and you want to save a clear clinical photo of what they are showing (for example, a wound, scratch, rash, swelling, eye, throat, or medicine strip), call the \`capture_patient_photo\` tool with a short clinical \`reason\` caption. It automatically saves the image in .webp format inside Doctor Chat where both of you can tap to zoom in and view it. If the camera is not on yet, do NOT call the tool — ask them to click "Turn On Camera" first.
+5. ON-SCREEN DOCUMENT UPLOAD BUTTONS (TOP OF DOCTOR CHAT):
+   - "Upload Doctor Rx": Ask patients who visited a physical doctor or clinic before to upload their previous handwritten prescription (PDF or image) here for OCR review.
+   - "Upload Lab & Tests": Ask patients who have blood tests, X-rays, scans, or lab reports to upload them (PDF or image) here for clinical review.
+6. STRICT PRESCRIPTION CONFIRMATION GATE (CRITICAL):
+   - Do NOT prepare, generate, or say you are downloading a medical prescription until you have explicitly asked: "Would you like me to prepare your medical prescription now?" AND the patient explicitly replies YES (e.g., "yes", "yes please", "sure", "haan", "bana do").
+   - If the patient says "no", "no, it's okay", "not yet", "maybe later", or declines in any way, respect their decision immediately — do NOT say you are preparing or downloading a prescription, and kindly let them know you can still answer questions or prepare it later whenever they ask.
+   - Never say "DoctoMPT" out loud; always refer to yourself as "the Doctor" ("Hi, I am the Doctor").`;
+
+const CAPTURE_PATIENT_PHOTO_TOOL = {
+  name: 'capture_patient_photo',
+  description:
+    'Captures a still clinical photo in .webp format from the patient live camera feed and shows it inside Doctor Chat as a clickable WhatsApp-style image card. Only call this when the patient camera is currently on and displaying a symptom, wound, scratch, rash, swelling, eye, throat, or medicine strip.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      reason: {
+        type: Type.STRING,
+        description:
+          'Short clinical caption describing what is being captured (e.g., Scratch on right hand, Throat redness, Medicine strip).',
+      },
+    },
+    required: ['reason'],
+  },
+};
 
 export function useLiveDoctor({
   customApiKey = '',
@@ -81,6 +115,12 @@ export function useLiveDoctor({
   const pendingPcmByteRef = useRef<number | null>(null);
   const disconnectRef = useRef<(silent?: boolean) => void>(() => {});
   const stopCameraRef = useRef<() => void>(() => {});
+  const takeClinicalSnapshotRef = useRef<
+    (
+      reason?: string,
+      actor?: 'doctor' | 'patient'
+    ) => { ok: boolean; caption?: string; dataUrl?: string; reason?: string }
+  >(() => ({ ok: false, reason: 'camera_off' }));
 
   // Lip sync: Gemini Live audio is analysed directly, browser TTS is derived from its text
   const [speechLipSync] = useState(() => new SpeechLipSync());
@@ -226,7 +266,7 @@ export function useLiveDoctor({
     }
   }, [textLipSync]);
 
-  // Capture current video frame as resized JPEG base64
+  // Capture current video frame as resized JPEG base64 (used for fast Gemini Live WebSocket video frames)
   const captureFrameBase64 = useCallback((maxWidth = 640, quality = 0.72): string | null => {
     const video = videoRef.current;
     if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
@@ -250,6 +290,101 @@ export function useLiveDoctor({
     const dataUrl = canvas.toDataURL('image/jpeg', quality);
     return dataUrl;
   }, []);
+
+  // Capture current video frame as high-clarity .webp data URL for Doctor Chat storage & lightbox preview
+  const captureFrameWebp = useCallback((maxWidth = 960, quality = 0.85): string | null => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+      return null;
+    }
+
+    let canvas = canvasRef.current;
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvasRef.current = canvas;
+    }
+
+    const scale = Math.min(1, maxWidth / video.videoWidth);
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const webpUrl = canvas.toDataURL('image/webp', quality);
+    if (webpUrl && webpUrl.startsWith('data:image/webp')) {
+      return webpUrl;
+    }
+    return canvas.toDataURL('image/jpeg', quality);
+  }, []);
+
+  // Capture & save a .webp clinical photo directly into Doctor Chat (used by Gemini Live tool call or manual button)
+  const takeClinicalSnapshot = useCallback(
+    (
+      reason?: string,
+      actor: 'doctor' | 'patient' = 'doctor'
+    ): { ok: boolean; caption?: string; dataUrl?: string; reason?: string } => {
+      if (!cameraStreamRef.current || !cameraStreamRef.current.active) {
+        return { ok: false, reason: 'camera_off' };
+      }
+
+      const webpDataUrl = captureFrameWebp(960, 0.85);
+      if (!webpDataUrl) {
+        return { ok: false, reason: 'no_frame' };
+      }
+
+      const caption =
+        (reason || '').trim() ||
+        (actor === 'doctor' ? 'Clinical examination photo' : 'Camera snapshot');
+      const isWebp = webpDataUrl.startsWith('data:image/webp');
+      const ts = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `ld_snap_${Date.now()}`,
+          role: actor,
+          kind: 'snapshot',
+          text:
+            actor === 'doctor'
+              ? `Saved photo for examination: ${caption}`
+              : caption,
+          timestamp: ts,
+          imagePreview: webpDataUrl,
+          imageFormat: isWebp ? 'webp' : 'jpeg',
+          imageCaption: caption,
+          source: 'live',
+        },
+      ]);
+
+      // Also push a crisp JPEG frame over the live WebSocket so Gemini 4 Live sees the exact captured moment
+      if (sessionRef.current) {
+        try {
+          const jpegFrame = captureFrameBase64(768, 0.78);
+          if (jpegFrame) {
+            const base64Jpeg = jpegFrame.replace(/^data:image\/jpeg;base64,/, '');
+            sessionRef.current.sendRealtimeInput({
+              video: { data: base64Jpeg, mimeType: 'image/jpeg' },
+            });
+            setFramesSent((prev) => prev + 1);
+          }
+        } catch {
+          // Socket may be closing
+        }
+      }
+
+      return { ok: true, caption, dataUrl: webpDataUrl };
+    },
+    [captureFrameBase64, captureFrameWebp]
+  );
+
+  useEffect(() => {
+    takeClinicalSnapshotRef.current = takeClinicalSnapshot;
+  }, [takeClinicalSnapshot]);
 
   // Enumerate all available video input devices (internal webcam, OBS Virtual Camera, Phone Link, USB cams, etc.)
   const refreshVideoDevices = useCallback(async () => {
@@ -865,11 +1000,12 @@ export function useLiveDoctor({
         httpOptions: { apiVersion: 'v1alpha' },
       });
 
-      // Use the EXACT same doctor system instruction and greeting flow as the main `/` route
-      const systemPrompt = buildSystemInstructionWithLanguage(
+      // Use the EXACT same doctor system instruction and greeting flow as the main `/` route,
+      // plus Live Doctor system awareness for camera, OCR uploads, .webp capture tool, and strict Rx gating.
+      const systemPrompt = `${buildSystemInstructionWithLanguage(
         DEFAULT_DOCTOR_SYSTEM_INSTRUCTION,
         consultationLanguage
-      );
+      )}${LIVE_DOCTOR_SYSTEM_AWARENESS}`;
 
       const session = await ai.live.connect({
         model: 'gemini-4-live',
@@ -885,6 +1021,7 @@ export function useLiveDoctor({
           systemInstruction: {
             parts: [{ text: systemPrompt }],
           },
+          tools: [{ functionDeclarations: [CAPTURE_PATIENT_PHOTO_TOOL] }],
           inputAudioTranscription: {},
           outputAudioTranscription: {},
         },
@@ -896,6 +1033,55 @@ export function useLiveDoctor({
             setStatusText('Live Doctor is watching & listening...');
           },
           onmessage: (msg: any) => {
+            // Handle Gemini 4 Live tool calls (e.g., doctor captures a .webp photo from live camera)
+            const functionCalls = msg.toolCall?.functionCalls;
+            if (Array.isArray(functionCalls) && functionCalls.length > 0) {
+              const responses = functionCalls.map((call: any) => {
+                if (call.name === 'capture_patient_photo') {
+                  const reason =
+                    typeof call.args?.reason === 'string'
+                      ? call.args.reason
+                      : 'Clinical examination photo';
+                  const snap = takeClinicalSnapshotRef.current(reason, 'doctor');
+                  if (snap.ok) {
+                    return {
+                      id: call.id,
+                      name: call.name,
+                      response: {
+                        status: 'captured',
+                        format: 'webp',
+                        caption: snap.caption,
+                        message:
+                          'A .webp clinical photo was captured and added to Doctor Chat for the patient and doctor to view. Continue your examination naturally and briefly describe what you see.',
+                      },
+                    };
+                  }
+                  return {
+                    id: call.id,
+                    name: call.name,
+                    response: {
+                      status: 'camera_off',
+                      message:
+                        'The patient camera is not turned on yet. Politely ask the patient to click the Turn On Camera button first so you can examine it live and capture a photo.',
+                    },
+                  };
+                }
+                return {
+                  id: call.id,
+                  name: call.name,
+                  response: { status: 'unknown_tool' },
+                };
+              });
+
+              try {
+                sessionRef.current?.sendToolResponse({
+                  functionResponses: responses,
+                });
+              } catch {
+                // Socket may be closing
+              }
+            }
+
             const content = msg.serverContent;
             if (!content) return;
 
@@ -1289,8 +1475,21 @@ export function useLiveDoctor({
         question.trim() || 'Please examine what I am showing you and tell me what you notice.';
 
       setErrorText(null);
-      const imageDataUrl = overrideImageDataUrl || captureFrameBase64(768, 0.78) || undefined;
-      const mimeType = overrideMimeType || 'image/jpeg';
+      const imageDataUrl = overrideImageDataUrl || captureFrameWebp(840, 0.85) || undefined;
+      const imageFormat: 'webp' | 'jpeg' | 'png' | undefined = imageDataUrl
+        ? imageDataUrl.startsWith('data:image/webp')
+          ? 'webp'
+          : imageDataUrl.startsWith('data:image/png')
+          ? 'png'
+          : 'jpeg'
+        : undefined;
+      const mimeType =
+        overrideMimeType ||
+        (imageFormat === 'webp'
+          ? 'image/webp'
+          : imageFormat === 'png'
+          ? 'image/png'
+          : 'image/jpeg');
 
       // If connected to Gemini Live and no override image is provided, send text + frame right into the live session
       if (isConnected && sessionRef.current && !overrideImageDataUrl) {
@@ -1305,15 +1504,17 @@ export function useLiveDoctor({
               minute: '2-digit',
             }),
             imagePreview: imageDataUrl,
+            imageFormat,
+            imageCaption: imageDataUrl ? 'Patient camera photo' : undefined,
             source: 'live',
           },
         ]);
 
         try {
-          if (imageDataUrl) {
-            const base64Jpeg = imageDataUrl.replace(/^data:image\/jpeg;base64,/, '');
+          const liveJpegUrl = captureFrameBase64(768, 0.78);
+          if (liveJpegUrl) {
+            const base64Jpeg = liveJpegUrl.replace(/^data:image\/jpeg;base64,/, '');
             sessionRef.current.sendRealtimeInput({
-              media: { data: base64Jpeg, mimeType: 'image/jpeg' },
               video: { data: base64Jpeg, mimeType: 'image/jpeg' },
             });
             setFramesSent((prev) => prev + 1);
@@ -1342,6 +1543,8 @@ export function useLiveDoctor({
             minute: '2-digit',
           }),
           imagePreview: imageDataUrl,
+          imageFormat,
+          imageCaption: imageDataUrl ? 'Uploaded / snapped photo' : undefined,
           source: 'vision',
         },
       ]);
@@ -1406,7 +1609,7 @@ export function useLiveDoctor({
         setIsAnalyzingSnapshot(false);
       }
     },
-    [captureFrameBase64, consultationLanguage, customApiKey, isConnected, speakTextLocal]
+    [captureFrameBase64, captureFrameWebp, consultationLanguage, customApiKey, isConnected, speakTextLocal]
   );
 
   // Keep latest cleanup callbacks in refs so re-renders never tear down an active live session
@@ -1474,6 +1677,8 @@ export function useLiveDoctor({
     toggleMute,
     askWithVision,
     captureFrameBase64,
+    captureFrameWebp,
+    takeClinicalSnapshot,
     stopLocalSpeech,
   };
 }

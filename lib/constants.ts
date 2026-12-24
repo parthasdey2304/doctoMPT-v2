@@ -118,56 +118,110 @@ export function shouldAutoTriggerRx(
   const lastTurn = transcript[transcript.length - 1];
   if (!lastTurn) return false;
 
-  // Case 1: Patient confirmed a doctor's prescription offer
+  const isNegationText = (text: string): boolean => {
+    const cleaned = text
+      .replace(
+        /\b(no\s+other\s+(symptoms?|issues?|problems?|questions?|concerns?|complaints?)|nothing\s+else|no\s+more\s+(symptoms?|issues?|questions?))\b/gi,
+        ''
+      )
+      .trim();
+    return (
+      /\b(no|nope|nah|nahi|nahin|not yet|not now|don'?t|do not|never|skip|wait|hold on|abhi nahi|baad me|later|naa)\b/i.test(
+        cleaned
+      ) || /(नहीं|अभी नहीं|बाद में|मत|না|এখন না|থাক)/i.test(cleaned)
+    );
+  };
+
+  const isPrescriptionOfferQuestion = (text: string): boolean => {
+    if (!/prescr?iption/i.test(text)) return false;
+    // Ignore symptom-wrap-up questions or diagnostic mentions like "add kar raha hoon... other symptoms?"
+    if (/other\s+(symptoms?|health\s+issues?|concerns?|questions?)/i.test(text)) {
+      return false;
+    }
+    const asksToPrepare =
+      /\?/.test(text) ||
+      /\b(would you like|shall i|should i|do you want|want me to|can i prepare|kya main|bana du|banau|kore debo|baniye debo)\b/i.test(
+        text
+      );
+    const mentionsCreating =
+      /\b(prepare|generate|make|create|write|ready|download|bana|banau|kore|baniye|chahiye|dorkar|lagbe)\b/i.test(
+        text
+      );
+    return asksToPrepare && mentionsCreating;
+  };
+
+  const isStrongAffirmation = (text: string): boolean =>
+    /\b(yes|yeah|yep|yup|sure|please do|go ahead|definitely|absolutely|of course|make it|prepare it|download it|generate it|haan|haanji|ha ji|ji haan|bilkul|thik ache|hae|bana do|bana de|bana dijiye|kardo|kar do|ready kar do)\b/i.test(
+      text
+    ) ||
+    /(हाँ|हां|हाँजी|हांजी|बना दो|बना दीजिए|बना दे|कर दो|कर दीजिए|तैयार कर दो|तैयार कर दीजिए|जी हाँ|जी हां|अवश्य|ज़रूर|जरूर|হ্যাঁ|বানিয়ে দিন)/i.test(
+      text
+    );
+
+  // Case 1: Patient explicitly confirmed the immediately preceding doctor's prescription offer
   if (lastTurn.role === 'patient') {
     const patientText = lastTurn.text.trim();
+    if (!patientText) return false;
 
-    // Multilingual affirmation check (English, Hinglish, Benglish, Devanagari Hindi, and Bengali)
-    const isAffirmation =
-      /\b(yes|yeah|yep|sure|please do|please|ok|okay|definitely|make it|download|generate|haan|haanji|ha|ji|theek hai|bilkul|thik ache|hae|bana do|bana de|bana dijiye|jaldi|kardo|kar do|ready kar do)\b/i.test(
+    // Never trigger on a refusal or decline ("No, it's okay.", "Not yet", "Don't generate")
+    const hasNegation = isNegationText(patientText);
+
+    // Case 2: Patient directly requests prescription creation or PDF (unless negated)
+    const isDirectRequest =
+      !hasNegation &&
+      (/(generate|download|prepare|make|create|give me|write)\s+(?:my\s+|the\s+|a\s+)?(?:medical\s+)?(prescr?iption|pdf)/i.test(
         patientText
       ) ||
-      /(हाँ|हां|हाँजी|हांजी|बना दो|बना दीजिए|बना दे|कर दो|कर दीजिए|तैयार कर दो|तैयार कर दीजिए|जल्दी|ठीक है|जी हाँ|जी हां|अवश्य|ज़रूर|जरूर|হ্যাঁ|বানিয়ে দিন|ঠিক আছে|জরুর)/i.test(
-        patientText
-      );
+        /(prescription|pdf|दवा|पर्ची|প্রেসক্রিপশন)\s*(बना|डाउनलोड|दे|तैयार|বানিয়ে)/i.test(
+          patientText
+        ));
+    if (isDirectRequest) return true;
 
-    if (isAffirmation) {
-      // Look back through recent turns for doctor's prescription offer (within last 3 preceding turns)
-      const recentDoctorTurns = transcript
-        .slice(-4, -1)
-        .filter((t) => t.role === 'doctor');
-
-      const offered = recentDoctorTurns.some(
-        (t) =>
-          /prescr?iption/i.test(t.text) &&
-          /(prepare|need|want|ready|like|would you|shall|now|chahiye|bana|dorkar|lagbe|chan|kar do|kardo|banau)/i.test(
-            t.text
-          )
-      );
-
-      if (offered) return true;
+    const prevTurn = transcript[transcript.length - 2];
+    if (prevTurn && prevTurn.role === 'doctor' && isPrescriptionOfferQuestion(prevTurn.text)) {
+      if (isStrongAffirmation(patientText) && !hasNegation) {
+        return true;
+      }
+      // Allow polite "ok/okay/please" ONLY when there is zero negation in the reply
+      if (
+        !hasNegation &&
+        /\b(ok|okay|alright|please|theek hai)\b/i.test(patientText)
+      ) {
+        return true;
+      }
     }
 
-    // Case 2: Patient directly requests prescription creation or PDF
-    const isDirectRequest =
-      /(generate|download|prepare|make|create|give me|need)\s+.*(prescr?iption|pdf)/i.test(
-        patientText
-      ) ||
-      /(prescription|pdf|दवा|पर्ची|প্রেসক্রিপশন)\s*(बना|डाउनलोड|दे|तैयार|বানিয়ে)/i.test(
-        patientText
-      );
-    if (isDirectRequest) return true;
+    return false;
   }
 
-  // Case 3: Doctor confirms prescription is currently being prepared/downloaded
+  // Case 3: Doctor confirms prescription is actively being prepared/downloaded
+  // ONLY allow this when the doctor is NOT asking a question AND the immediately preceding patient turn did NOT decline.
   if (lastTurn.role === 'doctor') {
     const doctorText = lastTurn.text.trim();
+    if (/\?/.test(doctorText) || isPrescriptionOfferQuestion(doctorText)) {
+      return false;
+    }
+
+    const prevPatientTurn = [...transcript.slice(0, -1)]
+      .reverse()
+      .find((t) => t.role === 'patient');
+    if (!prevPatientTurn || isNegationText(prevPatientTurn.text)) {
+      return false;
+    }
+
+    const patientConfirmed =
+      isStrongAffirmation(prevPatientTurn.text) ||
+      /(generate|download|prepare|make|create|give me|write)\s+(?:my\s+|the\s+|a\s+)?(?:medical\s+)?(prescr?iption|pdf)/i.test(
+        prevPatientTurn.text
+      );
+    if (!patientConfirmed) return false;
+
     const isDoctorPreparing =
-      /(preparing|generating|drafting|downloading|will prepare|prepare korchi|prepare kar raha)\s+(your\s+)?(official\s+|medical\s+)?prescr?iption/i.test(
+      /(i am|i'm|we are|now)\s+(preparing|generating|downloading)\s+(?:and\s+downloading\s+)?(?:your\s+)?(?:official\s+|medical\s+)?prescr?iption/i.test(
         doctorText
       ) ||
       (/prescr?iption/i.test(doctorText) &&
-        /(downloading|preparing right now|download right now|downloading your)/i.test(
+        /(preparing and downloading|downloading right now|preparing right now)/i.test(
           doctorText
         ));
 
