@@ -186,9 +186,6 @@ export function LivePrescriptionCard({
               <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
                 Official Prescription (Portrait)
               </h3>
-              <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/50 px-2 py-0.5 rounded-md font-semibold">
-                gemini-3.5-flash-lite
-              </span>
             </div>
             {prescription && (
               <p className="text-[11px] text-slate-500 dark:text-neutral-400 truncate">
@@ -282,8 +279,7 @@ export function LivePrescriptionCard({
               Ready to draft your prescription
             </h4>
             <p className="text-xs text-slate-500 dark:text-neutral-400 mb-5 leading-relaxed">
-              Generated with <span className="font-mono font-semibold">gemini-3.5-flash-lite</span>{' '}
-              in A4 portrait multi-page format and automatically downloaded as a PDF.
+              Generated in A4 portrait multi-page format and automatically downloaded as a PDF.
             </p>
             <button
               type="button"
