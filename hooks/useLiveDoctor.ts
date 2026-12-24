@@ -120,8 +120,14 @@ export function useLiveDoctor({
   const localTtsIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const masterGainRef = useRef<GainNode | null>(null);
   const pendingPcmByteRef = useRef<number | null>(null);
-  const disconnectRef = useRef<(silent?: boolean) => void>(() => {});
+  const disconnectRef = useRef<(silent?: boolean, clearResumption?: boolean) => void>(() => {});
   const stopCameraRef = useRef<() => void>(() => {});
+  const prefetchedTokenRef = useRef<{ token: string; expiresAt: number; apiKey: string } | null>(
+    null
+  );
+  const prefetchInFlightRef = useRef<Promise<string | null> | null>(null);
+  const connectAttemptIdRef = useRef<number>(0);
+  const resumptionHandleRef = useRef<string | null>(null);
   const takeClinicalSnapshotRef = useRef<
     (
       reason?: string,
@@ -968,80 +974,191 @@ export function useLiveDoctor({
     };
   }, [isConnected, isCameraActive, frameIntervalMs, captureFrameBase64]);
 
+  // Prefetch an ephemeral token quietly so Start Conversation / Reconnect avoids the /api/live-token round-trip
+  const prefetchLiveToken = useCallback(async (): Promise<string | null> => {
+    const keySnapshot = customApiKey.trim();
+    const cached = prefetchedTokenRef.current;
+    if (cached && cached.apiKey === keySnapshot && cached.expiresAt > Date.now()) {
+      return cached.token;
+    }
+    if (prefetchInFlightRef.current) {
+      return prefetchInFlightRef.current;
+    }
+
+    const reqPromise = (async () => {
+      try {
+        const headers: Record<string, string> = {};
+        if (keySnapshot) {
+          headers['x-gemini-api-key'] = keySnapshot;
+        }
+        const res = await fetch('/api/live-token', { method: 'POST', headers });
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => ({}));
+        if (!data?.token) return null;
+        // Cache for 90s (well within the server's 2-minute newSessionExpireTime window)
+        prefetchedTokenRef.current = {
+          token: data.token,
+          expiresAt: Date.now() + 90_000,
+          apiKey: keySnapshot,
+        };
+        return data.token as string;
+      } catch {
+        return null;
+      } finally {
+        prefetchInFlightRef.current = null;
+      }
+    })();
+
+    prefetchInFlightRef.current = reqPromise;
+    return reqPromise;
+  }, [customApiKey]);
+
+  // Warm a fresh token on mount and whenever customApiKey changes
+  useEffect(() => {
+    prefetchedTokenRef.current = null;
+    prefetchLiveToken();
+  }, [customApiKey, prefetchLiveToken]);
+
+  // Clear Gemini Live session resumption handle when starting a brand-new consultation
+  const resetSessionResumption = useCallback(() => {
+    resumptionHandleRef.current = null;
+  }, []);
+
   // Connect to Live Doctor (Gemini Live WebSocket with video + audio)
   const connectLive = useCallback(async () => {
+    const attemptId = ++connectAttemptIdRef.current;
     setErrorText(null);
     stopLocalSpeech();
 
+    // Clean up any stale/in-flight socket before starting a new attempt
+    if (sessionRef.current) {
+      try {
+        sessionRef.current.close();
+      } catch {
+        // Ignore
+      }
+      sessionRef.current = null;
+    }
+    stopAudio();
+
     try {
       setIsConnecting(true);
+      setIsConnected(false);
       setStatusText('Connecting to Dr. DoctoMPT...');
       setFramesSent(0);
 
       // Unlock AudioContext SYNCHRONOUSLY inside click handler (before any await!) so browser allows audio playback
       ensurePlaybackAudioContext();
 
-      // Keep camera OFF until the user explicitly clicks "Turn On Camera" (Stage 2 -> Stage 3)
+      // Start microphone permission + AudioWorklet prep IN PARALLEL with token/WebSocket handshake
+      const micSetupPromise = (async () => {
+        try {
+          if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+            return null;
+          }
+          const micStream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+              channelCount: 1,
+            },
+          });
+          if (attemptId !== connectAttemptIdRef.current) {
+            micStream.getTracks().forEach((t) => t.stop());
+            return null;
+          }
+          return micStream;
+        } catch {
+          return null;
+        }
+      })();
 
-      // 1. Obtain ephemeral token from backend
-      const headers: Record<string, string> = {};
-      if (customApiKey.trim()) {
-        headers['x-gemini-api-key'] = customApiKey.trim();
+      // 1. Consume prefetched ephemeral token (0ms when warm) or fetch immediately
+      let token: string | null = null;
+      const keySnapshot = customApiKey.trim();
+      const cached = prefetchedTokenRef.current;
+      if (cached && cached.apiKey === keySnapshot && cached.expiresAt > Date.now()) {
+        token = cached.token;
+        prefetchedTokenRef.current = null;
+      } else {
+        token = await prefetchLiveToken();
+        if (token) prefetchedTokenRef.current = null;
       }
 
-      const tokenRes = await fetch('/api/live-token', {
-        method: 'POST',
-        headers,
-      });
+      if (attemptId !== connectAttemptIdRef.current) return;
 
-      if (!tokenRes.ok) {
-        const data = await tokenRes.json().catch(() => ({}));
-        throw new Error(data.error || 'Failed to obtain Gemini Live token.');
+      if (!token) {
+        const headers: Record<string, string> = {};
+        if (keySnapshot) headers['x-gemini-api-key'] = keySnapshot;
+        const tokenRes = await fetch('/api/live-token', { method: 'POST', headers });
+        if (!tokenRes.ok) {
+          const data = await tokenRes.json().catch(() => ({}));
+          throw new Error(data.error || 'Failed to obtain Gemini Live token.');
+        }
+        const data = await tokenRes.json();
+        token = data.token || null;
       }
 
-      const { token } = await tokenRes.json();
+      if (attemptId !== connectAttemptIdRef.current) return;
       if (!token) throw new Error('No ephemeral token returned from server.');
 
-      // 2. Connect via @google/genai
+      // 2. Connect via @google/genai with timeout guard & session resumption support
       const ai = new GoogleGenAI({
         apiKey: token,
         httpOptions: { apiVersion: 'v1alpha' },
       });
 
-      // Use the EXACT same doctor system instruction and greeting flow as the main `/` route,
-      // plus Live Doctor system awareness for camera, OCR uploads, .webp capture tool, and strict Rx gating.
       const systemPrompt = `${buildSystemInstructionWithLanguage(
         DEFAULT_DOCTOR_SYSTEM_INSTRUCTION,
         consultationLanguage
       )}${LIVE_DOCTOR_SYSTEM_AWARENESS}`;
 
-      const session = await ai.live.connect({
-        model: 'gemini-4-live',
-        config: {
-          responseModalities: [Modality.AUDIO],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName: 'Charon',
+      const existingHandle = resumptionHandleRef.current;
+      const hasPriorConversation = messagesRef.current.length > 0;
+      let resumedSession = false;
+
+      const openSocket = async (client: GoogleGenAI, handle: string | null) => {
+        const connectPromise = client.live.connect({
+          model: 'gemini-4-live',
+          config: {
+            responseModalities: [Modality.AUDIO],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: 'Charon',
+                },
               },
             },
+            systemInstruction: {
+              parts: [{ text: systemPrompt }],
+            },
+            tools: [{ functionDeclarations: [CAPTURE_PATIENT_PHOTO_TOOL] }],
+            sessionResumption: handle ? { handle } : {},
+            inputAudioTranscription: {},
+            outputAudioTranscription: {},
           },
-          systemInstruction: {
-            parts: [{ text: systemPrompt }],
-          },
-          tools: [{ functionDeclarations: [CAPTURE_PATIENT_PHOTO_TOOL] }],
-          inputAudioTranscription: {},
-          outputAudioTranscription: {},
-        },
-        callbacks: {
-          onopen: () => {
-            setIsConnected(true);
-            setIsConnecting(false);
-            setVisualState('listening');
-            setStatusText('Live Doctor is watching & listening...');
-          },
-          onmessage: (msg: any) => {
-            // Handle Gemini 4 Live tool calls (e.g., doctor captures a .webp photo from live camera)
+          callbacks: {
+            onopen: () => {
+              if (attemptId !== connectAttemptIdRef.current) return;
+              setIsConnected(true);
+              setIsConnecting(false);
+              setVisualState('listening');
+              setStatusText(
+                handle
+                  ? 'Reconnected — continuing your consultation...'
+                  : 'Live Doctor is watching & listening...'
+              );
+            },
+            onmessage: (msg: any) => {
+              if (attemptId !== connectAttemptIdRef.current) return;
+
+              // Save Gemini Live session resumption handle for fast, context-preserving reconnects
+              if (msg.sessionResumptionUpdate?.resumable && msg.sessionResumptionUpdate?.newHandle) {
+                resumptionHandleRef.current = msg.sessionResumptionUpdate.newHandle;
+              }
+
+              // Handle Gemini 4 Live tool calls (e.g., doctor captures a .webp photo from live camera)
             const functionCalls = msg.toolCall?.functionCalls;
             if (Array.isArray(functionCalls) && functionCalls.length > 0) {
               const responses = functionCalls.map((call: any) => {
@@ -1290,53 +1407,125 @@ export function useLiveDoctor({
               }
             }
           },
-          onerror: (err: any) => {
-            console.warn('[Live Doctor] WebSocket notice:', err);
-            setErrorText(
-              'Live stream encountered a connection issue. You can still use "Snap & Ask" with the free Gemini 2.5 Flash vision mode.'
-            );
+            onerror: (err: any) => {
+              if (attemptId !== connectAttemptIdRef.current) return;
+              console.warn('[Live Doctor] WebSocket notice:', err);
+              setErrorText(
+                'Live stream encountered a connection issue. You can reconnect or use "Snap & Ask".'
+              );
+            },
+            onclose: () => {
+              if (attemptId !== connectAttemptIdRef.current) return;
+              setIsConnected(false);
+              setIsConnecting(false);
+              setVisualState('idle');
+              setStatusText('Live session ended. Tap Reconnect or use Snap & Ask.');
+              stopAudio();
+              // Pre-warm the next ephemeral token quietly so Reconnect is instant
+              prefetchLiveToken();
+            },
           },
-          onclose: () => {
-            setIsConnected(false);
-            setIsConnecting(false);
-            setVisualState('idle');
-            setStatusText('Live session ended. Use Snap & Ask anytime.');
-            stopAudio();
-          },
-        },
-      });
+        });
+
+        let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(
+            () => reject(new Error('Connection timed out after 10 seconds. Please tap Reconnect.')),
+            10_000
+          );
+        });
+
+        try {
+          return await Promise.race([connectPromise, timeoutPromise]);
+        } finally {
+          if (timeoutHandle) clearTimeout(timeoutHandle);
+        }
+      };
+
+      let session: any;
+      if (existingHandle) {
+        try {
+          session = await openSocket(ai, existingHandle);
+          resumedSession = true;
+        } catch {
+          if (attemptId !== connectAttemptIdRef.current) return;
+          // Stale or expired handle: clear and immediately open a fresh session with a fresh token
+          resumptionHandleRef.current = null;
+          const freshToken = await prefetchLiveToken();
+          if (freshToken) {
+            prefetchedTokenRef.current = null;
+            const retryAi = new GoogleGenAI({
+              apiKey: freshToken,
+              httpOptions: { apiVersion: 'v1alpha' },
+            });
+            session = await openSocket(retryAi, null);
+          } else {
+            throw new Error('Could not obtain a fresh token to reconnect.');
+          }
+        }
+      } else {
+        session = await openSocket(ai, null);
+      }
+
+      if (attemptId !== connectAttemptIdRef.current) {
+        try {
+          session.close();
+        } catch {
+          // Ignore
+        }
+        return;
+      }
 
       sessionRef.current = session;
 
-      // Greet user with the EXACT same greeting prompt as the `/` route (asks language comfort first)
-      try {
-        session.sendClientContent({
-          turns: [
-            {
-              role: 'user',
-              parts: [
+      // Only send a greeting on brand-new sessions; resumed sessions keep full server memory!
+      if (!resumedSession) {
+        try {
+          if (hasPriorConversation) {
+            const recent = messagesRef.current
+              .slice(-8)
+              .map((m) => `${m.role === 'doctor' ? 'Doctor' : 'Patient'}: ${m.text}`)
+              .join('\n');
+            session.sendClientContent({
+              turns: [
                 {
-                  text: getGreetingPrompt(consultationLanguage),
+                  role: 'user',
+                  parts: [
+                    {
+                      text: `Our live audio briefly reconnected. Here is our recent conversation so far — do NOT re-introduce yourself or ask for language/name/age again. Briefly acknowledge we are back online and continue naturally from where we left off:\n${recent}`,
+                    },
+                  ],
                 },
               ],
-            },
-          ],
-          turnComplete: true,
-        });
-      } catch {
-        // Ignore
+              turnComplete: true,
+            });
+          } else {
+            session.sendClientContent({
+              turns: [
+                {
+                  role: 'user',
+                  parts: [{ text: getGreetingPrompt(consultationLanguage) }],
+                },
+              ],
+              turnComplete: true,
+            });
+          }
+        } catch {
+          // Ignore
+        }
       }
 
-      // 4. Start microphone capture (16kHz PCM)
+      // 4. Attach microphone stream that was already requested in parallel
       try {
-        const micStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-            channelCount: 1,
-          },
-        });
+        const micStream = await micSetupPromise;
+        if (attemptId !== connectAttemptIdRef.current) {
+          micStream?.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        if (!micStream) {
+          setStatusText('Live vision active (microphone unavailable — use text box below).');
+          return;
+        }
         micStreamRef.current = micStream;
 
         const micCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
@@ -1416,31 +1605,36 @@ export function useLiveDoctor({
         setStatusText('Live vision active (microphone unavailable — use text box below).');
       }
     } catch (err: unknown) {
+      if (attemptId !== connectAttemptIdRef.current) return;
       const cleanMsg = formatErrorMessage(err);
       setIsConnected(false);
       setIsConnecting(false);
       setVisualState('idle');
       setErrorText(
         cleanMsg ||
-          'Could not start Gemini 4 Live session. You can still use "Snap & Ask" powered by Gemini 2.5 Flash free tier.'
+          'Could not start Live Doctor session. Tap Reconnect or use "Snap & Ask".'
       );
-      setStatusText('Use Snap & Ask mode or check your AI Studio API key.');
+      setStatusText('Connection failed — tap Reconnect to try again.');
       stopAudio();
+      prefetchLiveToken();
     }
   }, [
-    cameraFacingMode,
     consultationLanguage,
     customApiKey,
     ensurePlaybackAudioContext,
     handleInterruption,
     playPcmChunk,
-    startCamera,
+    prefetchLiveToken,
     stopAudio,
     stopLocalSpeech,
   ]);
 
-  // Disconnect Live session
-  const disconnectLive = useCallback((silent = false) => {
+  // Disconnect Live session (and invalidate any in-flight connection attempt)
+  const disconnectLive = useCallback((silent = false, clearResumption = false) => {
+    connectAttemptIdRef.current += 1;
+    if (clearResumption) {
+      resumptionHandleRef.current = null;
+    }
     if (frameTimerRef.current) {
       clearInterval(frameTimerRef.current);
       frameTimerRef.current = null;
@@ -1462,7 +1656,8 @@ export function useLiveDoctor({
     if (silent !== true || hadSession) {
       setStatusText('Live session ended.');
     }
-  }, [stopAudio, stopLocalSpeech]);
+    prefetchLiveToken();
+  }, [prefetchLiveToken, stopAudio, stopLocalSpeech]);
 
   // Toggle mic mute
   const toggleMute = useCallback(() => {
@@ -1684,6 +1879,7 @@ export function useLiveDoctor({
     refreshVideoDevices,
     connectLive,
     disconnectLive,
+    resetSessionResumption,
     toggleMute,
     askWithVision,
     captureFrameBase64,
