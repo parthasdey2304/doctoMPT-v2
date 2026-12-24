@@ -60,9 +60,11 @@ export function useLiveDoctor({
 
   // Camera state
   const [isCameraActive, setIsCameraActive] = useState(false);
-  const [cameraFacingMode, setCameraFacingMode] = useState<'environment' | 'user'>('environment');
+  const [cameraFacingMode, setCameraFacingMode] = useState<'environment' | 'user'>('user');
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedVideoDeviceId, setSelectedVideoDeviceId] = useState<string>('');
+  const [activeCameraLabel, setActiveCameraLabel] = useState<string>('');
+  const [cameraSignalState, setCameraSignalState] = useState<'off' | 'checking' | 'live' | 'blank'>('off');
   const [isStreamingFrames, setIsStreamingFrames] = useState(true);
   const [framesSent, setFramesSent] = useState(0);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -105,8 +107,39 @@ export function useLiveDoctor({
   // DOM & WebRTC/Audio refs
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const signalCheckTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const triedDeviceIdsRef = useRef<Set<string>>(new Set());
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const frameTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Always attach the live MediaStream whenever a <video> node mounts or swaps
+  const attachStreamToVideo = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    if (!el) return;
+    const stream = cameraStreamRef.current;
+    if (stream && stream.active) {
+      if (el.srcObject !== stream) {
+        el.srcObject = stream;
+      }
+      el.muted = true;
+      el.playsInline = true;
+      el.play().catch(() => {});
+    } else if (!stream && el.srcObject) {
+      el.srcObject = null;
+    }
+  }, []);
+
+  const clearSignalTimers = useCallback(() => {
+    signalCheckTimersRef.current.forEach((t) => clearTimeout(t));
+    signalCheckTimersRef.current = [];
+  }, []);
+
+  // Re-attach live stream whenever camera state changes or layout transitions
+  useEffect(() => {
+    if (isCameraActive && videoRef.current && cameraStreamRef.current) {
+      attachStreamToVideo(videoRef.current);
+    }
+  }, [isCameraActive, selectedVideoDeviceId, cameraFacingMode, attachStreamToVideo]);
 
   const sessionRef = useRef<any>(null);
   const micStreamRef = useRef<MediaStream | null>(null);
@@ -232,8 +265,13 @@ export function useLiveDoctor({
     }
   }, []);
 
-  // Load saved camera preference and watch for hot-plugged / virtual cameras
+  // Load saved camera preference, pick laptop default ('user') vs mobile ('environment'), and watch hot-plugs
   useEffect(() => {
+    const isPhoneOrTablet =
+      typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(navigator.userAgent || '');
+    setCameraFacingMode(isPhoneOrTablet ? 'environment' : 'user');
+
     try {
       const savedCameraId = localStorage.getItem('doctompt_live_camera_id');
       if (savedCameraId) {
@@ -256,18 +294,94 @@ export function useLiveDoctor({
     }
   }, [refreshVideoDevices]);
 
-  // Start camera stream (supports either explicit deviceId for desktop/OBS/Phone Link or facingMode for phones/tablets)
+  // Helper: check if the current <video> element is actually outputting visible non-black frames
+  const sampleVideoHasLiveSignal = useCallback((): boolean => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+      return false;
+    }
+    try {
+      const probe = document.createElement('canvas');
+      probe.width = 32;
+      probe.height = 18;
+      const pCtx = probe.getContext('2d', { willReadFrequently: true });
+      if (!pCtx) return true;
+      pCtx.drawImage(video, 0, 0, 32, 18);
+      const data = pCtx.getImageData(0, 0, 32, 18).data;
+      let sum = 0;
+      let min = 255;
+      let max = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const luma = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        sum += luma;
+        if (luma < min) min = luma;
+        if (luma > max) max = luma;
+      }
+      const avg = sum / (32 * 18);
+      return avg > 2.5 || max - min > 6;
+    } catch {
+      return true;
+    }
+  }, []);
+
+  // Helper: pick the best built-in laptop webcam when no explicit device is selected
+  const pickPreferredDesktopCamera = useCallback(
+    (cameras: MediaDeviceInfo[], excludeIds: Set<string>): MediaDeviceInfo | undefined => {
+      const available = cameras.filter((c) => c.deviceId && !excludeIds.has(c.deviceId));
+      if (available.length === 0) return undefined;
+      const isVirtual = (label: string) =>
+        /obs|virtual|snap|manycam|broadcast|droidcam|iriun|phone link|link to windows|camo/i.test(
+          label
+        );
+      const isBuiltIn = (label: string) =>
+        /integrated|internal|built-?in|facetime|webcam|hd camera|hp |dell |lenovo |asus |acer |surface |front/i.test(
+          label
+        );
+
+      return (
+        available.find((c) => isBuiltIn(c.label) && !isVirtual(c.label)) ||
+        available.find((c) => c.label && !isVirtual(c.label)) ||
+        available[0]
+      );
+    },
+    []
+  );
+
+  // Start camera stream (prefers laptop webcam on desktop, re-attaches stream reliably, and verifies live pixels!)
   const startCamera = useCallback(
-    async (facing: 'environment' | 'user' = cameraFacingMode, explicitDeviceId?: string) => {
+    async (
+      facing: 'environment' | 'user' = cameraFacingMode,
+      explicitDeviceId?: string,
+      isAutoFallback = false
+    ): Promise<boolean> => {
       setCameraError(null);
+      clearSignalTimers();
+
+      if (!isAutoFallback) {
+        triedDeviceIdsRef.current.clear();
+      }
+
       try {
         if (cameraStreamRef.current) {
           cameraStreamRef.current.getTracks().forEach((t) => t.stop());
           cameraStreamRef.current = null;
         }
 
-        const deviceIdToUse =
+        const isDesktop =
+          typeof navigator !== 'undefined' &&
+          !/Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(navigator.userAgent || '');
+
+        let deviceIdToUse =
           explicitDeviceId !== undefined ? explicitDeviceId : selectedVideoDeviceId;
+
+        // On desktop, when no explicit device is chosen, prefer the built-in laptop webcam over idle virtual cameras
+        if (isDesktop && !deviceIdToUse && explicitDeviceId === undefined) {
+          const existingCams = await refreshVideoDevices();
+          const preferred = pickPreferredDesktopCamera(existingCams, triedDeviceIdsRef.current);
+          if (preferred?.deviceId) {
+            deviceIdToUse = preferred.deviceId;
+          }
+        }
 
         const videoConstraints: MediaTrackConstraints = {
           width: { ideal: 1280 },
@@ -277,7 +391,7 @@ export function useLiveDoctor({
         if (deviceIdToUse) {
           videoConstraints.deviceId = { exact: deviceIdToUse };
         } else {
-          videoConstraints.facingMode = { ideal: facing };
+          videoConstraints.facingMode = { ideal: isDesktop ? 'user' : facing };
         }
 
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -286,24 +400,63 @@ export function useLiveDoctor({
         });
 
         cameraStreamRef.current = stream;
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => {});
-        }
 
         const activeTrack = stream.getVideoTracks()[0];
-        const activeDeviceId = activeTrack?.getSettings?.().deviceId;
+        const settings = activeTrack?.getSettings?.();
+        const activeDeviceId = settings?.deviceId || deviceIdToUse || '';
+        const label = activeTrack?.label || (isDesktop ? 'Laptop Camera' : 'Camera');
+
         if (activeDeviceId) {
+          triedDeviceIdsRef.current.add(activeDeviceId);
           setSelectedVideoDeviceId(activeDeviceId);
         }
-
+        setActiveCameraLabel(label);
+        setCameraSignalState('checking');
         setIsCameraActive(true);
         setCameraFacingMode(facing);
-        // Re-enumerate so browsers populate full camera labels after permission is granted
-        refreshVideoDevices();
+
+        // Attach stream immediately to current <video> if mounted
+        attachStreamToVideo(videoRef.current);
+
+        // Re-enumerate so browsers populate full device labels after permission is granted
+        const updatedCams = await refreshVideoDevices();
+
+        // Schedule live-pixel verification so we never silently show a black camera box
+        const verifySignal = async (attempt: number) => {
+          if (cameraStreamRef.current !== stream) return;
+          // Ensure playback stays attached after any Stage 2 -> Stage 3 transition
+          attachStreamToVideo(videoRef.current);
+
+          if (sampleVideoHasLiveSignal()) {
+            setCameraSignalState('live');
+            return;
+          }
+
+          if (attempt < 3) {
+            const nextTimer = setTimeout(() => verifySignal(attempt + 1), 650);
+            signalCheckTimersRef.current.push(nextTimer);
+            return;
+          }
+
+          // After ~2s still no visible frame: on desktop automatically try another real camera if available
+          const nextCam = isDesktop
+            ? pickPreferredDesktopCamera(updatedCams, triedDeviceIdsRef.current)
+            : updatedCams.find((c) => c.deviceId && !triedDeviceIdsRef.current.has(c.deviceId));
+
+          if (nextCam?.deviceId && !triedDeviceIdsRef.current.has(nextCam.deviceId)) {
+            await startCamera(facing, nextCam.deviceId, true);
+            return;
+          }
+
+          setCameraSignalState('blank');
+        };
+
+        const firstTimer = setTimeout(() => verifySignal(1), 500);
+        signalCheckTimersRef.current.push(firstTimer);
+
         return true;
       } catch (err: unknown) {
-        // If a saved deviceId is no longer available, automatically fall back to facingMode
+        // If a saved deviceId is no longer available, automatically fall back to default webcam
         if (explicitDeviceId === undefined && selectedVideoDeviceId) {
           setSelectedVideoDeviceId('');
           try {
@@ -311,21 +464,31 @@ export function useLiveDoctor({
           } catch {
             // Ignore
           }
-          return startCamera(facing, '');
+          return startCamera(facing, '', true);
         }
         const message = formatErrorMessage(err);
         setCameraError(
           message || 'Could not access camera. Please allow camera permission in your browser.'
         );
+        setCameraSignalState('off');
         setIsCameraActive(false);
         return false;
       }
     },
-    [cameraFacingMode, selectedVideoDeviceId, refreshVideoDevices]
+    [
+      attachStreamToVideo,
+      cameraFacingMode,
+      clearSignalTimers,
+      pickPreferredDesktopCamera,
+      refreshVideoDevices,
+      sampleVideoHasLiveSignal,
+      selectedVideoDeviceId,
+    ]
   );
 
   // Stop camera stream
   const stopCamera = useCallback(() => {
+    clearSignalTimers();
     if (frameTimerRef.current) {
       clearInterval(frameTimerRef.current);
       frameTimerRef.current = null;
@@ -337,8 +500,30 @@ export function useLiveDoctor({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    setActiveCameraLabel('');
+    setCameraSignalState('off');
     setIsCameraActive(false);
-  }, []);
+  }, [clearSignalTimers]);
+
+  // Cycle directly to the next available camera device (handy when current feed is blank/virtual)
+  const tryNextCamera = useCallback(async () => {
+    const cams = await refreshVideoDevices();
+    if (cams.length <= 1) {
+      await startCamera(cameraFacingMode, '');
+      return;
+    }
+    const currentIdx = cams.findIndex((c) => c.deviceId === selectedVideoDeviceId);
+    const nextCam = cams[(currentIdx + 1) % cams.length];
+    if (nextCam?.deviceId) {
+      setSelectedVideoDeviceId(nextCam.deviceId);
+      try {
+        localStorage.setItem('doctompt_live_camera_id', nextCam.deviceId);
+      } catch {
+        // Ignore
+      }
+      await startCamera(cameraFacingMode, nextCam.deviceId);
+    }
+  }, [cameraFacingMode, refreshVideoDevices, selectedVideoDeviceId, startCamera]);
 
   // Flip between front and rear camera (great for Android phones & tablets)
   const flipCamera = useCallback(async () => {
@@ -1191,6 +1376,7 @@ export function useLiveDoctor({
   return {
     // Refs
     videoRef,
+    attachStreamToVideo,
     // Connection state
     isConnected,
     isConnecting,
@@ -1210,6 +1396,8 @@ export function useLiveDoctor({
     cameraFacingMode,
     videoDevices,
     selectedVideoDeviceId,
+    activeCameraLabel,
+    cameraSignalState,
     cameraError,
     isStreamingFrames,
     setIsStreamingFrames,
@@ -1230,6 +1418,7 @@ export function useLiveDoctor({
     stopCamera,
     flipCamera,
     selectCamera,
+    tryNextCamera,
     refreshVideoDevices,
     connectLive,
     disconnectLive,

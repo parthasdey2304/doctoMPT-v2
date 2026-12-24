@@ -119,6 +119,7 @@ export default function LiveDoctorPage() {
 
   const {
     videoRef,
+    attachStreamToVideo,
     isConnected,
     isConnecting,
     isAnalyzingSnapshot,
@@ -135,6 +136,8 @@ export default function LiveDoctorPage() {
     cameraFacingMode,
     videoDevices,
     selectedVideoDeviceId,
+    activeCameraLabel,
+    cameraSignalState,
     cameraError,
     isStreamingFrames,
     setIsStreamingFrames,
@@ -152,6 +155,7 @@ export default function LiveDoctorPage() {
     stopCamera,
     flipCamera,
     selectCamera,
+    tryNextCamera,
     refreshVideoDevices,
     connectLive,
     disconnectLive,
@@ -1010,15 +1014,17 @@ export default function LiveDoctorPage() {
     </>
   );
 
-  // Single shared <video> node keeps stream uninterrupted
+  // Single shared <video> node keeps stream uninterrupted and ALWAYS re-attaches srcObject on mount
   const sharedCameraVideo = (
     <video
-      ref={videoRef}
+      ref={attachStreamToVideo}
       autoPlay
       playsInline
       muted
       className={`w-full h-full object-cover transition-opacity duration-200 ${
-        !selectedVideoDeviceId && cameraFacingMode === 'user' ? 'scale-x-[-1]' : ''
+        cameraFacingMode === 'user' && !/obs|virtual|phone link|link to windows/i.test(activeCameraLabel)
+          ? 'scale-x-[-1]'
+          : ''
       } ${isCameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
     />
   );
@@ -1427,30 +1433,76 @@ export default function LiveDoctorPage() {
               <div className="relative flex-1 rounded-3xl overflow-hidden border border-slate-200 dark:border-neutral-800 bg-slate-950 shadow-xl min-h-0">
                 <div className="absolute inset-0">{sharedCameraVideo}</div>
 
-                {/* Live Overlay Pills */}
+                {/* Live Overlay Pills — honestly verifies live video signal & shows active camera name */}
                 <div className="absolute top-3.5 left-3.5 right-3.5 z-20 flex items-center justify-between gap-2 pointer-events-none">
-                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/60 backdrop-blur-md text-white text-[11px] font-bold tracking-wide border border-white/15">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/65 backdrop-blur-md text-white text-[11px] font-bold tracking-wide border border-white/15 max-w-[75%]">
                     <span
-                      className={`w-2 h-2 rounded-full ${
-                        isConnected && isStreamingFrames
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        cameraSignalState === 'blank'
+                          ? 'bg-amber-400'
+                          : cameraSignalState === 'checking'
+                          ? 'bg-amber-300 animate-ping'
+                          : isConnected && isStreamingFrames
                           ? 'bg-red-500 animate-pulse'
                           : 'bg-teal-400'
                       }`}
                     />
-                    {isConnected
-                      ? isStreamingFrames
-                        ? 'YOUR CAMERA FEED · LIVE'
-                        : 'STREAM PAUSED'
-                      : 'YOUR CAMERA FEED · READY'}
+                    <span className="truncate">
+                      {cameraSignalState === 'checking'
+                        ? 'CHECKING CAMERA...'
+                        : cameraSignalState === 'blank'
+                        ? `NO SIGNAL · ${activeCameraLabel || 'Camera'}`
+                        : isConnected
+                        ? isStreamingFrames
+                          ? `LIVE · ${activeCameraLabel || 'Your Camera'}`
+                          : 'STREAM PAUSED'
+                        : `READY · ${activeCameraLabel || 'Your Camera'}`}
+                    </span>
                   </span>
-                  {isConnected && (
-                    <span className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-white/90 text-[11px] font-medium border border-white/15">
+                  {isConnected && cameraSignalState === 'live' && (
+                    <span className="px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-md text-white/90 text-[11px] font-medium border border-white/15 shrink-0">
                       {frameIntervalMs < 1000
                         ? `${Math.round(1000 / frameIntervalMs)} fps`
                         : `1 frame / ${(frameIntervalMs / 1000).toFixed(0)}s`}
                     </span>
                   )}
                 </div>
+
+                {/* Diagnostic overlay if active camera outputs no live pixels (blank/virtual/covered) */}
+                {cameraSignalState === 'blank' && (
+                  <div className="absolute inset-0 z-20 flex flex-col items-center justify-center p-6 text-center bg-slate-950/85 backdrop-blur-sm">
+                    <AlertCircle className="w-10 h-10 text-amber-400 mb-3" />
+                    <h3 className="text-base font-bold text-white mb-1">
+                      No live video signal detected
+                    </h3>
+                    <p className="text-xs text-slate-300 max-w-md mb-4 leading-relaxed">
+                      <strong>{activeCameraLabel || 'Selected camera'}</strong> is connected, but
+                      it is sending a blank/black frame. Check if the camera shutter is closed,
+                      another app is using it, or switch to your laptop webcam below.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={tryNextCamera}
+                        className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <SwitchCamera className="w-4 h-4" />
+                        <span>Try Another Camera</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          refreshVideoDevices();
+                          setShowCameraPicker(true);
+                        }}
+                        className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold border border-white/20 cursor-pointer"
+                      >
+                        <Video className="w-4 h-4" />
+                        <span>Choose Camera</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 {/* Focus Reticle when Live Streaming */}
                 {isConnected && isStreamingFrames && (
