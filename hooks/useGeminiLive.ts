@@ -69,6 +69,7 @@ export function useGeminiLive({
   const currentDoctorTurnRef = useRef<string>('');
   const currentDoctorMsgIdRef = useRef<string | null>(null);
   const currentUserTurnRef = useRef<string>('');
+  const currentUserMsgIdRef = useRef<string | null>(null);
   const currentSpeechIdRef = useRef<number>(0);
 
   // Playback decoded AudioBuffer (e.g. from ElevenLabs TTS)
@@ -591,16 +592,44 @@ RETURNING PATIENT ACCESS RULE: When a patient identifies themselves (e.g. Alex) 
               }
             }
 
-            // Spoken input transcription (Patient)
+            // Spoken input transcription (Patient) — stream immediately and ALWAYS place BEFORE the active doctor reply
             if (content.inputTranscription?.text) {
-              const text = content.inputTranscription.text;
-              currentUserTurnRef.current += text;
+              currentUserTurnRef.current += content.inputTranscription.text;
+              const liveUserText = currentUserTurnRef.current.trimStart();
+              if (liveUserText) {
+                if (!currentUserMsgIdRef.current) {
+                  currentUserMsgIdRef.current = `turn_${Date.now()}_patient_live`;
+                }
+                const userId = currentUserMsgIdRef.current;
+                const doctorId = currentDoctorMsgIdRef.current;
+                const ts = new Date().toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+                setTranscript((prev) => {
+                  if (prev.some((t) => t.id === userId)) {
+                    return prev.map((t) =>
+                      t.id === userId ? { ...t, text: liveUserText } : t
+                    );
+                  }
+                  const newItem = { id: userId, role: 'patient' as const, text: liveUserText, timestamp: ts };
+                  if (doctorId) {
+                    const docIdx = prev.findIndex((t) => t.id === doctorId);
+                    if (docIdx !== -1) {
+                      return [...prev.slice(0, docIdx), newItem, ...prev.slice(docIdx)];
+                    }
+                  }
+                  return [...prev, newItem];
+                });
+              }
             }
 
-            // Turn completion — commit transcript
+            // Turn completion — finalize both bubbles cleanly in chronological order (Patient -> Doctor)
             if (content.turnComplete || content.generationComplete) {
               if (currentUserTurnRef.current.trim()) {
                 const userTurnText = currentUserTurnRef.current.trim();
+                const userId = currentUserMsgIdRef.current;
+                const doctorId = currentDoctorMsgIdRef.current;
 
                 // Extract patient name & age if spoken during consultation
                 const nameMatch = userTurnText.match(
@@ -620,6 +649,11 @@ RETURNING PATIENT ACCESS RULE: When a patient identifies themselves (e.g. Alex) 
                 }
 
                 setTranscript((prev) => {
+                  if (userId && prev.some((t) => t.id === userId)) {
+                    return prev.map((t) =>
+                      t.id === userId ? { ...t, text: userTurnText } : t
+                    );
+                  }
                   const last = prev[prev.length - 1];
                   if (last && last.role === 'patient') {
                     const normLast = last.text.trim().toLowerCase();
@@ -628,20 +662,25 @@ RETURNING PATIENT ACCESS RULE: When a patient identifies themselves (e.g. Alex) 
                       return prev;
                     }
                   }
-                  return [
-                    ...prev,
-                    {
-                      id: `turn_${Date.now()}_patient`,
-                      role: 'patient',
-                      text: userTurnText,
-                      timestamp: new Date().toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      }),
-                    },
-                  ];
+                  const newItem = {
+                    id: userId || `turn_${Date.now()}_patient`,
+                    role: 'patient' as const,
+                    text: userTurnText,
+                    timestamp: new Date().toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    }),
+                  };
+                  if (doctorId) {
+                    const docIdx = prev.findIndex((t) => t.id === doctorId);
+                    if (docIdx !== -1) {
+                      return [...prev.slice(0, docIdx), newItem, ...prev.slice(docIdx)];
+                    }
+                  }
+                  return [...prev, newItem];
                 });
                 currentUserTurnRef.current = '';
+                currentUserMsgIdRef.current = null;
               }
 
               if (currentDoctorTurnRef.current.trim()) {
