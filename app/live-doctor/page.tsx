@@ -165,6 +165,7 @@ export default function LiveDoctorPage() {
     refreshVideoDevices,
     connectLive,
     disconnectLive,
+    resetSessionResumption,
     toggleMute,
     askWithVision,
     takeClinicalSnapshot,
@@ -550,7 +551,8 @@ export default function LiveDoctorPage() {
     setShowPrescriptionModal(false);
     setPrescriptionError(null);
     stopCamera();
-    disconnectLive(true);
+    resetSessionResumption();
+    disconnectLive(true, true);
     setHasStartedConversation(false);
     setStatusText('Ready for a new consultation.');
   };
@@ -1512,18 +1514,23 @@ export default function LiveDoctorPage() {
                     <VideoOff className="w-4 h-4" />
                     <span>End</span>
                   </button>
+                ) : isConnecting ? (
+                  <button
+                    type="button"
+                    onClick={() => disconnectLive()}
+                    className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold whitespace-nowrap transition-colors cursor-pointer"
+                    title="Cancel connection attempt"
+                  >
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Cancel</span>
+                  </button>
                 ) : (
                   <button
                     type="button"
                     onClick={connectLive}
-                    disabled={isConnecting}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap transition-colors cursor-pointer"
                   >
-                    {isConnecting ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <PhoneCall className="w-4 h-4" />
-                    )}
+                    <PhoneCall className="w-4 h-4" />
                     <span>Reconnect</span>
                   </button>
                 )}
@@ -1878,6 +1885,15 @@ export default function LiveDoctorPage() {
                       title="End"
                     >
                       <VideoOff className="w-4 h-4" />
+                    </button>
+                  ) : isConnecting ? (
+                    <button
+                      type="button"
+                      onClick={() => disconnectLive()}
+                      className="p-2 rounded-full bg-amber-600 text-white cursor-pointer"
+                      title="Cancel connecting"
+                    >
+                      <Loader2 className="w-4 h-4 animate-spin" />
                     </button>
                   ) : (
                     <button
