@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { LabReportOCR, LabTestItem, LabResultStatus } from '@/types/consultation';
+import { extractTextWithHuggingFaceOcr } from '@/lib/hf-medical-ocr';
 
 export const INDIAN_LAB_REPORT_OCR_SYSTEM_INSTRUCTION = `You are a Senior Chief Clinical Pathologist and Consultant in Laboratory Medicine with over 25 years of diagnostic leadership across premier accredited Indian laboratories (such as Dr Lal PathLabs, SRL / Agilus Diagnostics, Metropolis Healthcare, Apollo Diagnostics, Thyrocare, and hospital pathology departments).
 
@@ -394,13 +395,24 @@ export async function processLabReportWithOcr({
     apiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
 
   let base64Data: string;
+  let binaryBuffer: Buffer;
   if (typeof buffer === 'string') {
     base64Data = buffer.replace(/^data:[^;]+;base64,/, '');
+    binaryBuffer = Buffer.from(base64Data, 'base64');
   } else if (Buffer.isBuffer(buffer)) {
+    binaryBuffer = buffer;
     base64Data = buffer.toString('base64');
   } else {
-    base64Data = Buffer.from(buffer).toString('base64');
+    binaryBuffer = Buffer.from(buffer);
+    base64Data = binaryBuffer.toString('base64');
   }
+
+  // Optional Hugging Face OCR pre-pass for image lab reports
+  const hfExtractedText = await extractTextWithHuggingFaceOcr({
+    buffer: binaryBuffer,
+    mimeType,
+    model: process.env.HF_LAB_OCR_MODEL || process.env.HF_MEDICAL_OCR_MODEL,
+  });
 
   const normalizedMime = (mimeType || 'image/jpeg').toLowerCase();
   const effectiveMime =
@@ -427,7 +439,10 @@ export async function processLabReportWithOcr({
           {
             text:
               'Please perform clinical optical character recognition on this diagnostic laboratory test report / pathology document. ' +
-              'Accurately transcribe all laboratory metadata, patient details, individual test names, observed numerical or qualitative results, units, biological reference intervals, status flags (normal, high, low, critical, abnormal), and provide a coherent clinical pathologist impression.',
+              'Accurately transcribe all laboratory metadata, patient details, individual test names, observed numerical or qualitative results, units, biological reference intervals, status flags (normal, high, low, critical, abnormal), and provide a coherent clinical pathologist impression.' +
+              (hfExtractedText
+                ? `\n\nPre-extracted Hugging Face OCR text (cross-check with the image):\n"""\n${hfExtractedText}\n"""`
+                : ''),
           },
           {
             inlineData: {
