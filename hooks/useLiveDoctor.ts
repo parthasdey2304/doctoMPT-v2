@@ -1013,10 +1013,21 @@ export function useLiveDoctor({
     return reqPromise;
   }, [customApiKey]);
 
-  // Warm a fresh token on mount and whenever customApiKey changes
+  // Warm a fresh token on mount, when customApiKey changes, and whenever the tab returns to foreground
   useEffect(() => {
     prefetchedTokenRef.current = null;
     prefetchLiveToken();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        const cached = prefetchedTokenRef.current;
+        if (!cached || cached.expiresAt <= Date.now()) {
+          prefetchLiveToken();
+        }
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
   }, [customApiKey, prefetchLiveToken]);
 
   // Clear Gemini Live session resumption handle when starting a brand-new consultation
@@ -1118,7 +1129,11 @@ export function useLiveDoctor({
       const hasPriorConversation = messagesRef.current.length > 0;
       let resumedSession = false;
 
-      const openSocket = async (client: GoogleGenAI, handle: string | null) => {
+      const openSocket = async (
+        client: GoogleGenAI,
+        handle: string | null,
+        timeoutMs = 25_000
+      ) => {
         const connectPromise = client.live.connect({
           model: 'gemini-4-live',
           config: {
@@ -1141,13 +1156,11 @@ export function useLiveDoctor({
           callbacks: {
             onopen: () => {
               if (attemptId !== connectAttemptIdRef.current) return;
-              setIsConnected(true);
-              setIsConnecting(false);
-              setVisualState('listening');
+              // TCP/WebSocket is open; final LIVE state flips once setupComplete resolves below
               setStatusText(
                 handle
-                  ? 'Reconnected — continuing your consultation...'
-                  : 'Live Doctor is watching & listening...'
+                  ? 'Resuming your consultation...'
+                  : 'Finalizing connection with Dr. DoctoMPT...'
               );
             },
             onmessage: (msg: any) => {
@@ -1427,13 +1440,33 @@ export function useLiveDoctor({
           },
         });
 
+        let timedOut = false;
         let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
         const timeoutPromise = new Promise<never>((_, reject) => {
-          timeoutHandle = setTimeout(
-            () => reject(new Error('Connection timed out after 10 seconds. Please tap Reconnect.')),
-            10_000
-          );
+          timeoutHandle = setTimeout(() => {
+            timedOut = true;
+            reject(
+              new Error(
+                'Live Doctor is taking longer than expected to respond. Please tap Reconnect.'
+              )
+            );
+          }, timeoutMs);
         });
+
+        // Prevent zombie WebSockets if connectPromise resolves after a timeout/cancel
+        connectPromise
+          .then((lateSession) => {
+            if (timedOut || attemptId !== connectAttemptIdRef.current) {
+              try {
+                lateSession?.close();
+              } catch {
+                // Ignore
+              }
+            }
+          })
+          .catch(() => {
+            // Handled by Promise.race below
+          });
 
         try {
           return await Promise.race([connectPromise, timeoutPromise]);
@@ -1442,29 +1475,53 @@ export function useLiveDoctor({
         }
       };
 
+      const fetchFreshToken = async (): Promise<string | null> => {
+        prefetchedTokenRef.current = null;
+        const headers: Record<string, string> = {};
+        if (keySnapshot) headers['x-gemini-api-key'] = keySnapshot;
+        const res = await fetch('/api/live-token', { method: 'POST', headers });
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => ({}));
+        return data?.token || null;
+      };
+
       let session: any;
       if (existingHandle) {
         try {
-          session = await openSocket(ai, existingHandle);
+          // Fast 6s cap when resuming a handle; if slow or expired, immediately fall back to fresh session
+          session = await openSocket(ai, existingHandle, 6_000);
           resumedSession = true;
         } catch {
           if (attemptId !== connectAttemptIdRef.current) return;
-          // Stale or expired handle: clear and immediately open a fresh session with a fresh token
           resumptionHandleRef.current = null;
-          const freshToken = await prefetchLiveToken();
-          if (freshToken) {
-            prefetchedTokenRef.current = null;
-            const retryAi = new GoogleGenAI({
-              apiKey: freshToken,
-              httpOptions: { apiVersion: 'v1alpha' },
-            });
-            session = await openSocket(retryAi, null);
-          } else {
+          setStatusText('Starting a fresh live session...');
+          const freshToken = await fetchFreshToken();
+          if (attemptId !== connectAttemptIdRef.current) return;
+          if (!freshToken) {
             throw new Error('Could not obtain a fresh token to reconnect.');
           }
+          const retryAi = new GoogleGenAI({
+            apiKey: freshToken,
+            httpOptions: { apiVersion: 'v1alpha' },
+          });
+          session = await openSocket(retryAi, null, 25_000);
         }
       } else {
-        session = await openSocket(ai, null);
+        try {
+          session = await openSocket(ai, null, 20_000);
+        } catch (firstErr) {
+          if (attemptId !== connectAttemptIdRef.current) return;
+          // Auto-retry once with a brand-new token (handles expired prefetched token or transient hiccup)
+          setStatusText('Retrying connection with a fresh session...');
+          const freshToken = await fetchFreshToken();
+          if (attemptId !== connectAttemptIdRef.current) return;
+          if (!freshToken) throw firstErr;
+          const retryAi = new GoogleGenAI({
+            apiKey: freshToken,
+            httpOptions: { apiVersion: 'v1alpha' },
+          });
+          session = await openSocket(retryAi, null, 25_000);
+        }
       }
 
       if (attemptId !== connectAttemptIdRef.current) {
@@ -1477,6 +1534,14 @@ export function useLiveDoctor({
       }
 
       sessionRef.current = session;
+      setIsConnected(true);
+      setIsConnecting(false);
+      setVisualState('listening');
+      setStatusText(
+        resumedSession
+          ? 'Reconnected — continuing your consultation...'
+          : 'Live Doctor is watching & listening...'
+      );
 
       // Only send a greeting on brand-new sessions; resumed sessions keep full server memory!
       if (!resumedSession) {
