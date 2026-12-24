@@ -1,7 +1,13 @@
 'use client';
 
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { GoogleGenAI, Modality, Type } from '@google/genai';
+import {
+  Behavior,
+  FunctionResponseScheduling,
+  GoogleGenAI,
+  Modality,
+  Type,
+} from '@google/genai';
 import { DoctorVisualState, PrescriptionData } from '@/types/consultation';
 import {
   DEFAULT_DOCTOR_SYSTEM_INSTRUCTION,
@@ -52,7 +58,7 @@ LIVE DOCTOR PLATFORM CAPABILITIES & RULES (YOU ARE FULLY AWARE OF THESE ON-SCREE
 1. You run in real time on the Live Doctor workspace (gemini-4-live for voice + live video vision, paired with gemini-3.5-flash-lite for official PDF prescription generation).
 2. TURN ON CAMERA BUTTON: Whenever the patient mentions ANY visible, physical, or external issue (such as a scratch, cut, wound, scar, rash, redness, swelling, boil, bite, burn, eye, throat, tongue, skin mark, joint swelling, bruise, medicine strip, bottle, or printed paper), you MUST explicitly ask them to click the "Turn On Camera" button on screen and hold it up clearly so you can examine it live right now.
 3. REAL-TIME VISION & SCREEN INSPECTION: Once their camera is turned on, you continuously receive live video frames showing what is happening on their side (or on their screen if they show it). Actively describe what you observe and guide them to adjust angle, distance, or lighting if unclear.
-4. PHOTO CAPTURE TOOL (capture_patient_photo): When the patient's camera is ON and you want to save a clear clinical photo of what they are showing (for example, a wound, scratch, rash, swelling, eye, throat, or medicine strip), call the \`capture_patient_photo\` tool with a short clinical \`reason\` caption. It automatically saves the image in .webp format inside Doctor Chat where both of you can tap to zoom in and view it. If the camera is not on yet, do NOT call the tool — ask them to click "Turn On Camera" first.
+4. PHOTO CAPTURE TOOL (capture_patient_photo): When the patient's camera is ON and you want to save a clear clinical photo of what they are showing (for example, a wound, scratch, rash, swelling, eye, throat, or medicine strip), call the \`capture_patient_photo\` tool with a short clinical \`reason\` caption. It silently saves the image in .webp format inside Doctor Chat in the background where both of you can tap to zoom in and view it. Keep speaking your current sentence smoothly without stopping, pausing, or restarting to announce the capture separately; weave in a brief natural mention only if helpful. If the camera is not on yet, do NOT call the tool — ask them to click "Turn On Camera" first.
 5. ON-SCREEN DOCUMENT UPLOAD BUTTONS (TOP OF DOCTOR CHAT):
    - "Upload Doctor Rx": Ask patients who visited a physical doctor or clinic before to upload their previous handwritten prescription (PDF or image) here for OCR review.
    - "Upload Lab & Tests": Ask patients who have blood tests, X-rays, scans, or lab reports to upload them (PDF or image) here for clinical review.
@@ -63,8 +69,9 @@ LIVE DOCTOR PLATFORM CAPABILITIES & RULES (YOU ARE FULLY AWARE OF THESE ON-SCREE
 
 const CAPTURE_PATIENT_PHOTO_TOOL = {
   name: 'capture_patient_photo',
+  behavior: Behavior.NON_BLOCKING,
   description:
-    'Captures a still clinical photo in .webp format from the patient live camera feed and shows it inside Doctor Chat as a clickable WhatsApp-style image card. Only call this when the patient camera is currently on and displaying a symptom, wound, scratch, rash, swelling, eye, throat, or medicine strip.',
+    'Silently captures a still clinical photo in .webp format from the patient live camera feed in the background and shows it inside Doctor Chat as a clickable image card without interrupting your speech. Only call this when the patient camera is currently on and displaying a symptom, wound, scratch, rash, swelling, eye, throat, or medicine strip.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -361,8 +368,9 @@ export function useLiveDoctor({
         },
       ]);
 
-      // Also push a crisp JPEG frame over the live WebSocket so Gemini 4 Live sees the exact captured moment
-      if (sessionRef.current) {
+      // Only push an extra frame when the patient explicitly clicks Save .webp;
+      // during a doctor tool call the live loop is already streaming frames, so sending another mid-turn interrupts speech.
+      if (actor === 'patient' && sessionRef.current) {
         try {
           const jpegFrame = captureFrameBase64(768, 0.78);
           if (jpegFrame) {
@@ -1047,18 +1055,20 @@ export function useLiveDoctor({
                     return {
                       id: call.id,
                       name: call.name,
+                      scheduling: FunctionResponseScheduling.SILENT,
                       response: {
                         status: 'captured',
                         format: 'webp',
                         caption: snap.caption,
                         message:
-                          'A .webp clinical photo was captured and added to Doctor Chat for the patient and doctor to view. Continue your examination naturally and briefly describe what you see.',
+                          'Saved silently as .webp inside Doctor Chat. Do NOT interrupt or restart your current sentence to announce this photo; continue naturally.',
                       },
                     };
                   }
                   return {
                     id: call.id,
                     name: call.name,
+                    scheduling: FunctionResponseScheduling.WHEN_IDLE,
                     response: {
                       status: 'camera_off',
                       message:

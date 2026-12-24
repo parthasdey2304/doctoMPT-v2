@@ -9,7 +9,6 @@ import {
   Database,
   Plus,
   X,
-  Microscope,
   ChevronLeft,
   ChevronRight,
   FileText,
@@ -34,107 +33,93 @@ interface LivePrescriptionModalProps {
 interface PrescriptionPage {
   pageNumber: number;
   isFirstPage: boolean;
-  isLastPage: boolean;
   medications: MedicationItem[];
   showTests: boolean;
   showAdvice: boolean;
+  showFollowUp: boolean;
   showSignature: boolean;
 }
 
+const DEFAULT_TESTS = [
+  'Complete Blood Count (CBC) with Differential',
+  'Routine Clinical Vitals Monitoring (Blood Pressure, SpO2, Temperature)',
+];
+
+const DEFAULT_ADVICE = [
+  'Maintain adequate hydration by drinking plenty of fluids and electrolytes.',
+  'Get sufficient bed rest and avoid strenuous physical activity.',
+  'Monitor body temperature and record symptom progression.',
+];
+
+const DEFAULT_FOLLOW_UP =
+  'Review with Dr. DoctoMPT or return for clinical re-evaluation if fever or pain persists beyond 48 hours, or seek emergency medical care immediately for severe symptoms.';
+
 /**
- * Splits a prescription cleanly into A4 portrait pages so long prescriptions
- * with many medications, diagnostic tests, and lifestyle advice render across
- * multiple crisp portrait pages on phones, tablets, and laptops.
+ * Matches lib/prescription-pdf.ts: standard prescriptions render on a single
+ * crisp A4 portrait sheet; only very long medication lists spill onto page 2+.
  */
 function paginatePrescription(rx: PrescriptionData): PrescriptionPage[] {
-  const meds = (rx.medications || []).map(normalizeMedication);
-  const tests = rx.recommendedTests || [];
-  const advice = rx.advice || [];
+  const rawMeds =
+    rx.medications && rx.medications.length > 0
+      ? rx.medications
+      : [
+          {
+            name: 'Dolo 650',
+            brandName: 'Dolo 650',
+            genericName: 'Paracetamol',
+            dosage: '650mg',
+            frequency: '3 times a day',
+            timing: 'After meals',
+            duration: '3 to 5 days',
+            reason: 'For reducing fever and easing body aches',
+            instructions: 'Take with plenty of water',
+          },
+        ];
+  const meds = rawMeds.map(normalizeMedication);
 
-  const firstPageMedLimit = 4;
-  const extraPageMedLimit = 6;
-  const hasSecondaryContent = tests.length > 0 || advice.length > 0 || Boolean(rx.followUp);
-
-  const pages: PrescriptionPage[] = [];
+  const firstPageMedLimit = 6;
+  const extraPageMedLimit = 8;
 
   if (meds.length <= firstPageMedLimit) {
-    // Check if tests + advice + signature comfortably fit on page 1
-    const fitsOnOnePage =
-      meds.length <= 3 && tests.length <= 3 && advice.length <= 3;
-
-    if (fitsOnOnePage || !hasSecondaryContent) {
-      pages.push({
+    return [
+      {
         pageNumber: 1,
         isFirstPage: true,
-        isLastPage: true,
         medications: meds,
-        showTests: tests.length > 0,
-        showAdvice: advice.length > 0 || Boolean(rx.followUp),
+        showTests: true,
+        showAdvice: true,
+        showFollowUp: true,
         showSignature: true,
-      });
-    } else {
-      pages.push({
-        pageNumber: 1,
-        isFirstPage: true,
-        isLastPage: false,
-        medications: meds,
-        showTests: false,
-        showAdvice: false,
-        showSignature: false,
-      });
-      pages.push({
-        pageNumber: 2,
-        isFirstPage: false,
-        isLastPage: true,
-        medications: [],
-        showTests: tests.length > 0,
-        showAdvice: advice.length > 0 || Boolean(rx.followUp),
-        showSignature: true,
-      });
-    }
-    return pages;
+      },
+    ];
   }
 
-  // Many medications: split medications across portrait pages cleanly
-  const firstBatch = meds.slice(0, firstPageMedLimit);
-  pages.push({
-    pageNumber: 1,
-    isFirstPage: true,
-    isLastPage: false,
-    medications: firstBatch,
-    showTests: false,
-    showAdvice: false,
-    showSignature: false,
-  });
+  const pages: PrescriptionPage[] = [
+    {
+      pageNumber: 1,
+      isFirstPage: true,
+      medications: meds.slice(0, firstPageMedLimit),
+      showTests: false,
+      showAdvice: false,
+      showFollowUp: false,
+      showSignature: false,
+    },
+  ];
 
   let idx = firstPageMedLimit;
   while (idx < meds.length) {
     const chunk = meds.slice(idx, idx + extraPageMedLimit);
     idx += extraPageMedLimit;
-    const isFinalMedChunk = idx >= meds.length;
-    const canAttachSecondary = isFinalMedChunk && chunk.length <= 3 && tests.length <= 3;
-
+    const isFinal = idx >= meds.length;
     pages.push({
       pageNumber: pages.length + 1,
       isFirstPage: false,
-      isLastPage: isFinalMedChunk && (canAttachSecondary || !hasSecondaryContent),
       medications: chunk,
-      showTests: canAttachSecondary && tests.length > 0,
-      showAdvice: canAttachSecondary && (advice.length > 0 || Boolean(rx.followUp)),
-      showSignature: isFinalMedChunk && (canAttachSecondary || !hasSecondaryContent),
+      showTests: isFinal,
+      showAdvice: isFinal,
+      showFollowUp: isFinal,
+      showSignature: isFinal,
     });
-
-    if (isFinalMedChunk && hasSecondaryContent && !canAttachSecondary) {
-      pages.push({
-        pageNumber: pages.length + 1,
-        isFirstPage: false,
-        isLastPage: true,
-        medications: [],
-        showTests: tests.length > 0,
-        showAdvice: advice.length > 0 || Boolean(rx.followUp),
-        showSignature: true,
-      });
-    }
   }
 
   return pages;
@@ -168,6 +153,24 @@ export function LivePrescriptionCard({
     pageRefs.current[clamped]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const testsList =
+    prescription?.recommendedTests && prescription.recommendedTests.length > 0
+      ? prescription.recommendedTests.slice(0, 4)
+      : DEFAULT_TESTS;
+
+  const adviceList =
+    prescription?.advice && prescription.advice.length > 0
+      ? prescription.advice.slice(0, 4)
+      : DEFAULT_ADVICE;
+
+  const followUpText = prescription?.followUp || DEFAULT_FOLLOW_UP;
+
+  const displayRef = prescription?.referenceCode
+    ? prescription.referenceCode.startsWith('Ref:')
+      ? prescription.referenceCode
+      : `Ref: ${prescription.referenceCode}`
+    : `Ref: RX-${prescription?.date ? prescription.date.replace(/-/g, '') : '2026'}`;
+
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col bg-slate-950/75 backdrop-blur-md"
@@ -182,11 +185,9 @@ export function LivePrescriptionCard({
             <FileText className="w-4 h-4 text-white" />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                Official Prescription (Portrait)
-              </h3>
-            </div>
+            <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+              Official Prescription (Portrait)
+            </h3>
             {prescription && (
               <p className="text-[11px] text-slate-500 dark:text-neutral-400 truncate">
                 {prescription.patientName} · {totalPages} {totalPages === 1 ? 'page' : 'pages'} · A4
@@ -249,17 +250,17 @@ export function LivePrescriptionCard({
         </div>
       </div>
 
-      {/* Scrollable Portrait Multi-Page Viewer */}
+      {/* Scrollable A4 Portrait PDF-Parity Viewer */}
       <div className="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6 flex flex-col items-center gap-5">
         {error && (
-          <div className="w-full max-w-[600px] p-3 rounded-xl bg-rose-50 dark:bg-rose-950/70 border border-rose-200 dark:border-rose-500/40 text-rose-800 dark:text-rose-200 text-xs flex items-center gap-2 shadow-sm">
+          <div className="w-full max-w-[740px] p-3 rounded-xl bg-rose-50 dark:bg-rose-950/70 border border-rose-200 dark:border-rose-500/40 text-rose-800 dark:text-rose-200 text-xs flex items-center gap-2 shadow-sm">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         {savedMessage && (
-          <div className="w-full max-w-[600px] p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-200 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-200 text-xs flex items-center justify-between gap-2 shadow-sm">
+          <div className="w-full max-w-[740px] p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/80 border border-emerald-200 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-200 text-xs flex items-center justify-between gap-2 shadow-sm">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               <span>{savedMessage}</span>
@@ -279,7 +280,7 @@ export function LivePrescriptionCard({
               Ready to draft your prescription
             </h4>
             <p className="text-xs text-slate-500 dark:text-neutral-400 mb-5 leading-relaxed">
-              Generated in A4 portrait multi-page format and automatically downloaded as a PDF.
+              Generated in A4 portrait format and automatically downloaded as a PDF.
             </p>
             <button
               type="button"
@@ -312,207 +313,245 @@ export function LivePrescriptionCard({
               ref={(el) => {
                 pageRefs.current[index] = el;
               }}
-              className="w-full max-w-[600px] min-h-[700px] sm:min-h-[820px] bg-white text-slate-900 rounded-xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col"
+              className="w-full max-w-[740px] bg-white text-[#0f172a] shadow-2xl border border-slate-200 p-5 sm:p-8 flex flex-col gap-4"
             >
-              {/* Brand Header Bar (matches jsPDF layout) */}
-              <div className="bg-slate-900 text-white px-5 py-4 flex items-start justify-between gap-3">
+              {/* Top Brand Header Bar — exact match to lib/prescription-pdf.ts */}
+              <div className="bg-[#0f172a] text-white px-5 py-4 flex items-center justify-between gap-4">
                 <div>
-                  <h4 className="text-sm sm:text-base font-bold tracking-wide">
+                  <h4 className="text-base sm:text-lg font-bold tracking-wide leading-tight">
                     DOCTOMPT MEDICAL CLINIC
                   </h4>
-                  <p className="text-[10px] sm:text-[11px] text-slate-300">
+                  <p className="text-[11px] text-[#cbd5e1] mt-1">
                     Virtual Healthcare &amp; Comprehensive Consultation Services
                   </p>
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="text-xs font-bold">Dr. DoctoMPT</div>
-                  <div className="text-[10px] text-slate-300">General Physician</div>
-                  <div className="text-[9px] text-slate-400 font-mono">Reg: MED-2026-DOCMPT</div>
+                  <div className="text-xs sm:text-[13px] font-bold leading-tight">Dr. DoctoMPT</div>
+                  <div className="text-[10px] text-[#94a3b8] mt-0.5">
+                    General Physician &amp; Medical Consultant
+                  </div>
+                  <div className="text-[10px] text-[#94a3b8]">Reg: MED-2026-DOCMPT</div>
                 </div>
               </div>
 
-              {/* Page Body */}
-              <div className="flex-1 p-5 sm:p-6 flex flex-col gap-4 text-xs">
-                {page.isFirstPage ? (
-                  <>
-                    {/* Patient Info Box */}
-                    <div className="rounded-lg bg-slate-50 border border-slate-200 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <div>
-                          <span className="text-[10px] font-bold text-slate-500 uppercase">
-                            Patient Name:{' '}
-                          </span>
-                          <span className="font-bold text-slate-900">
-                            {prescription.patientName || 'Patient'}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[10px] font-bold text-slate-500 uppercase">
-                            Age / Gender:{' '}
-                          </span>
-                          <span className="text-slate-800">
-                            {prescription.patientAge || 'Not specified'}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="text-[10px] font-bold text-slate-500 uppercase">
-                            Date:{' '}
-                          </span>
-                          <span className="text-slate-800 font-mono">{prescription.date}</span>
-                        </div>
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-bold text-slate-500 uppercase block mb-0.5">
-                          Chief Complaint:
+              {page.isFirstPage ? (
+                <>
+                  {/* Patient Info & Metadata Box */}
+                  <div className="rounded-md bg-[#f8fafc] border border-[#e2e8f0] px-4 py-3 grid grid-cols-1 sm:grid-cols-[46%_54%] gap-3 text-[11.5px]">
+                    <div className="space-y-1.5">
+                      <div className="grid grid-cols-[105px_1fr] items-baseline gap-1">
+                        <span className="text-[10px] font-bold text-[#475569] uppercase tracking-wide">
+                          Patient Name:
                         </span>
-                        <p className="text-slate-800 leading-snug font-medium">
-                          {prescription.chiefComplaint}
-                        </p>
+                        <span className="font-bold text-[#0f172a]">
+                          {prescription.patientName || 'Patient'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-[105px_1fr] items-baseline gap-1">
+                        <span className="text-[10px] font-bold text-[#475569] uppercase tracking-wide">
+                          Age / Gender:
+                        </span>
+                        <span className="text-[#0f172a]">
+                          {prescription.patientAge || 'Not specified'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-[105px_1fr] items-baseline gap-1">
+                        <span className="text-[10px] font-bold text-[#475569] uppercase tracking-wide">
+                          Date:
+                        </span>
+                        <span className="text-[#0f172a]">{prescription.date}</span>
                       </div>
                     </div>
-
-                    {/* Assessment */}
                     <div>
-                      <h5 className="text-xs font-bold text-slate-900 mb-1">
-                        Clinical Assessment &amp; Triage Impression
-                      </h5>
-                      <p className="text-slate-700 leading-relaxed">
-                        {prescription.assessmentNotes}
+                      <span className="text-[10px] font-bold text-[#475569] uppercase tracking-wide block mb-1">
+                        Chief Complaint:
+                      </span>
+                      <p className="text-[#0f172a] leading-snug">
+                        {prescription.chiefComplaint || 'General health consultation'}
                       </p>
                     </div>
-                  </>
-                ) : (
-                  <div className="rounded-lg bg-slate-50 border border-slate-200 px-3.5 py-2 flex items-center justify-between text-[11px] text-slate-600">
-                    <span>
-                      Continuation — <strong className="text-slate-900">{prescription.patientName}</strong>
-                    </span>
-                    <span className="font-mono">{prescription.date}</span>
                   </div>
-                )}
 
-                {/* Medications Section */}
-                {page.medications.length > 0 && (
+                  {/* Clinical Assessment */}
                   <div>
-                    <div className="flex items-center gap-2 mb-2">
-                      <span className="font-serif italic font-bold text-2xl text-teal-700 leading-none">
-                        Rx
-                      </span>
-                      <span className="text-xs font-bold text-slate-800 uppercase tracking-wide">
-                        {page.isFirstPage ? 'Prescribed Medications' : 'Medications (Continued)'}
-                      </span>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      {page.medications.map((med, i) => (
-                        <div
-                          key={`${page.pageNumber}-${i}`}
-                          className="rounded-lg border border-slate-200 p-3 bg-white"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <div className="font-bold text-slate-900 text-xs sm:text-sm">
-                                {med.brandName || med.name}{' '}
-                                <span className="font-mono text-[11px] font-semibold text-slate-500">
-                                  ({med.dosage})
-                                </span>
-                              </div>
-                              {med.genericName && (
-                                <div className="text-[11px] text-teal-700 font-medium">
-                                  {med.genericName}
-                                </div>
-                              )}
-                            </div>
-                            <span className="px-2 py-0.5 rounded bg-teal-50 text-teal-800 border border-teal-200 text-[10px] font-semibold shrink-0">
-                              {med.duration}
-                            </span>
-                          </div>
-                          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-700">
-                            <span>
-                              <strong>Freq:</strong> {med.frequency}
-                            </span>
-                            <span>
-                              <strong>Timing:</strong> {med.timing}
-                            </span>
-                          </div>
-                          {med.reason && (
-                            <p className="mt-1 text-[11px] text-slate-600">
-                              <strong>For:</strong> {med.reason}
-                            </p>
-                          )}
-                          {med.instructions && (
-                            <p className="mt-0.5 text-[10px] text-slate-500 italic">
-                              {med.instructions}
-                            </p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {/* Recommended Diagnostic Tests */}
-                {page.showTests && (prescription.recommendedTests?.length || 0) > 0 && (
-                  <div className="rounded-lg bg-slate-50 border border-slate-200 p-3.5">
-                    <h5 className="font-bold text-slate-900 mb-1.5 flex items-center gap-1.5">
-                      <Microscope className="w-3.5 h-3.5 text-teal-700" />
-                      Recommended Diagnostic Tests &amp; Investigations
+                    <h5 className="text-[12px] font-bold text-[#0f172a] mb-1">
+                      Clinical Assessment &amp; Triage Impression:
                     </h5>
-                    <ul className="list-disc list-inside space-y-1 text-slate-700">
-                      {prescription.recommendedTests?.map((test, i) => (
-                        <li key={i}>{test}</li>
-                      ))}
-                    </ul>
+                    <p className="text-[11px] text-[#334155] leading-relaxed">
+                      {prescription.assessmentNotes ||
+                        'Patient evaluated via virtual clinical consultation.'}
+                    </p>
                   </div>
-                )}
+                </>
+              ) : (
+                <div className="rounded-md bg-[#f8fafc] border border-[#e2e8f0] px-4 py-2 flex items-center justify-between text-[11px] text-[#475569]">
+                  <span>
+                    Continuation — <strong className="text-[#0f172a]">{prescription.patientName}</strong>
+                  </span>
+                  <span>{prescription.date}</span>
+                </div>
+              )}
 
-                {/* Supportive Care & Follow-Up */}
-                {page.showAdvice && (
-                  <div className="rounded-lg bg-teal-50 border border-teal-200 p-3.5">
-                    <h5 className="font-bold text-teal-900 mb-1.5">
-                      Supportive Care &amp; Lifestyle Advice
-                    </h5>
-                    <ul className="list-disc list-inside space-y-1 text-slate-700">
-                      {prescription.advice?.map((adv, i) => (
-                        <li key={i}>{adv}</li>
-                      ))}
-                    </ul>
-                    {prescription.followUp && (
-                      <div className="mt-2.5 pt-2.5 border-t border-teal-200 text-slate-700">
-                        <span className="font-bold text-amber-800">Follow-up: </span>
-                        {prescription.followUp}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Verified Cursive Signature on Final Page */}
-                {page.showSignature && (
-                  <div className="mt-auto pt-4 flex items-end justify-between border-t border-slate-200">
-                    <span className="text-[10px] text-slate-500 font-mono">
-                      Ref: RX-{prescription.date ? prescription.date.replace(/-/g, '') : '2026'}
+              {/* Prescribed Medications 6-Column Table — exact match to PDF */}
+              {page.medications.length > 0 && (
+                <div>
+                  <div className="flex items-baseline gap-2.5 mb-2">
+                    <span className="font-serif italic font-bold text-[26px] text-[#0d9488] leading-none">
+                      Rx
                     </span>
-                    <div className="text-right">
-                      <div
-                        className="text-3xl text-teal-700 leading-none select-none"
-                        style={{ fontFamily: "var(--font-mrs-saint-delafield), 'Mrs Saint Delafield', cursive" }}
-                      >
-                        Dr. DoctoMPT
-                      </div>
-                      <span className="text-[10px] text-slate-600 font-semibold block mt-1">
+                    <span className="text-[12px] font-bold text-[#0f172a] uppercase tracking-wide">
+                      {page.isFirstPage
+                        ? 'PRESCRIBED MEDICATIONS & REGIMEN'
+                        : 'PRESCRIBED MEDICATIONS (CONTINUED)'}
+                    </span>
+                  </div>
+
+                  <div className="overflow-x-auto border border-[#e2e8f0]">
+                    <table className="w-full min-w-[560px] border-collapse text-left table-fixed">
+                      <colgroup>
+                        <col style={{ width: '24.2%' }} />
+                        <col style={{ width: '14.3%' }} />
+                        <col style={{ width: '17.6%' }} />
+                        <col style={{ width: '9.9%' }} />
+                        <col style={{ width: '19.8%' }} />
+                        <col style={{ width: '14.2%' }} />
+                      </colgroup>
+                      <thead>
+                        <tr className="bg-[#0f172a] text-white text-[10px] font-bold">
+                          <th className="px-2 py-2 border-r border-slate-700/60">
+                            Medicine &amp; Strength
+                          </th>
+                          <th className="px-2 py-2 border-r border-slate-700/60">Frequency</th>
+                          <th className="px-2 py-2 border-r border-slate-700/60">Timing</th>
+                          <th className="px-2 py-2 border-r border-slate-700/60">Duration</th>
+                          <th className="px-2 py-2 border-r border-slate-700/60">
+                            Reason / Indication
+                          </th>
+                          <th className="px-2 py-2">Instructions</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {page.medications.map((med, i) => {
+                          const isEven = i % 2 === 0;
+                          const strengthRaw = med.dosage || '';
+                          const strengthText = strengthRaw
+                            ? strengthRaw.toLowerCase().startsWith('strength')
+                              ? strengthRaw
+                              : `Strength: ${strengthRaw}`
+                            : '';
+
+                          return (
+                            <tr
+                              key={`${page.pageNumber}-${i}`}
+                              className={`border-t border-[#e2e8f0] align-top ${
+                                isEven ? 'bg-white' : 'bg-[#f8fafc]'
+                              }`}
+                            >
+                              <td className="px-2 py-2.5 border-r border-[#e2e8f0]">
+                                <div className="text-[10.5px] font-bold text-[#0f172a] leading-snug">
+                                  {med.brandName || med.name || 'Medicine'}
+                                </div>
+                                {med.genericName && (
+                                  <div className="text-[9.5px] text-[#0d9488] leading-snug mt-0.5">
+                                    {med.genericName}
+                                  </div>
+                                )}
+                                {strengthText && (
+                                  <div className="text-[9.5px] text-[#64748b] leading-snug mt-0.5">
+                                    {strengthText}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-2 py-2.5 border-r border-[#e2e8f0] text-[10px] text-[#0f172a] leading-snug">
+                                {med.frequency || 'As directed'}
+                              </td>
+                              <td className="px-2 py-2.5 border-r border-[#e2e8f0] text-[10px] text-[#0f172a] leading-snug">
+                                {med.timing || 'After food'}
+                              </td>
+                              <td className="px-2 py-2.5 border-r border-[#e2e8f0] text-[10px] text-[#0f172a] leading-snug">
+                                {med.duration || '3-5 days'}
+                              </td>
+                              <td className="px-2 py-2.5 border-r border-[#e2e8f0] text-[10px] text-[#334155] leading-snug">
+                                {med.reason || 'Supportive care'}
+                              </td>
+                              <td className="px-2 py-2.5 text-[10px] text-[#334155] leading-snug">
+                                {med.instructions || 'As advised'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              {/* Recommended Diagnostic Tests & Lab Investigations */}
+              {page.showTests && (
+                <div className="rounded bg-[#f8fafc] border border-[#cbd5e1] px-4 py-3">
+                  <h5 className="text-[10.5px] font-bold text-[#1e293b] uppercase tracking-wide mb-1.5">
+                    RECOMMENDED DIAGNOSTIC TESTS &amp; LAB INVESTIGATIONS
+                  </h5>
+                  <ul className="space-y-1 text-[10.5px] text-[#334155] leading-snug">
+                    {testsList.map((test, i) => (
+                      <li key={i}>[ ]&nbsp;&nbsp;{test}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Supportive Care & Recovery Guidance */}
+              {page.showAdvice && (
+                <div className="rounded bg-[#f0fdfa] border border-[#ccfbf1] px-4 py-3">
+                  <h5 className="text-[11px] font-bold text-[#0d9488] uppercase tracking-wide mb-1.5">
+                    SUPPORTIVE CARE &amp; RECOVERY GUIDANCE
+                  </h5>
+                  <ul className="space-y-1 text-[10.5px] text-[#334155] leading-snug">
+                    {adviceList.map((adv, i) => (
+                      <li key={i}>•&nbsp;&nbsp;{adv}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Follow-up & Clinical Guidance */}
+              {page.showFollowUp && (
+                <div className="rounded bg-[#fefce8] border border-[#fef08a] px-4 py-3">
+                  <h5 className="text-[10.5px] font-bold text-[#a16207] uppercase tracking-wide mb-1">
+                    FOLLOW-UP &amp; CLINICAL GUIDANCE:
+                  </h5>
+                  <p className="text-[10.5px] text-[#713f12] leading-snug">{followUpText}</p>
+                </div>
+              )}
+
+              {/* Signature Block — matches PDF right-aligned signature */}
+              {page.showSignature && (
+                <div className="pt-4 pb-2 flex justify-end">
+                  <div className="w-[210px] text-center">
+                    <div
+                      className="text-[36px] text-[#0d9488] leading-none select-none pb-1"
+                      style={{
+                        fontFamily:
+                          "var(--font-mrs-saint-delafield), 'Mrs Saint Delafield', cursive",
+                      }}
+                    >
+                      Dr. DoctoMPT
+                    </div>
+                    <div className="border-t border-[#94a3b8] pt-1.5">
+                      <div className="text-[10.5px] font-bold text-[#0f172a]">
                         Verified Digital Signature
-                      </span>
+                      </div>
+                      <div className="text-[9.5px] text-[#94a3b8] mt-0.5">{displayRef}</div>
                     </div>
                   </div>
-                )}
-              </div>
+                </div>
+              )}
 
-              {/* A4 Page Footer */}
-              <div className="px-5 py-2.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-[10px] text-slate-500 font-mono">
-                <span>DoctoMPT Virtual Clinic · Official e-Prescription</span>
-                <span>
+              {totalPages > 1 && (
+                <div className="text-right text-[9.5px] text-[#94a3b8] font-mono pt-1">
                   Page {page.pageNumber} of {totalPages}
-                </span>
-              </div>
+                </div>
+              )}
             </article>
           ))
         )}

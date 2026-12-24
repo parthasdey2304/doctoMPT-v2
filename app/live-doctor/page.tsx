@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
@@ -617,6 +617,22 @@ export default function LiveDoctorPage() {
   const isDoctorListening = visualState === 'listening';
 
 
+  // Live caption text showing what the doctor is saying in real time on phone screens
+  const latestDoctorCaption = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role === 'doctor' && m.kind !== 'snapshot' && m.kind !== 'prescription' && m.text.trim()) {
+        return m.text.trim();
+      }
+    }
+    return '';
+  }, [messages]);
+
+  const mobileCaptionEndRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    mobileCaptionEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [latestDoctorCaption]);
+
   // Reusable clean conversation stream (NO language pills!)
   const renderConversationMessages = (endRef: React.RefObject<HTMLDivElement | null>) => (
     <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
@@ -704,9 +720,9 @@ export default function LiveDoctorPage() {
               className={`flex flex-col ${msg.role === 'patient' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[90%] rounded-2xl text-xs leading-relaxed shadow-xs overflow-hidden ${
-                  msg.imagePreview ? 'p-1.5' : 'px-3 py-2'
-                } ${
+                className={`${
+                  msg.imagePreview ? 'w-full max-w-[260px] p-1.5' : 'max-w-[90%] px-3 py-2'
+                } rounded-2xl text-xs leading-relaxed shadow-xs overflow-hidden ${
                   msg.role === 'patient'
                     ? 'bg-teal-600 text-white rounded-br-sm'
                     : msg.kind === 'snapshot'
@@ -718,7 +734,7 @@ export default function LiveDoctorPage() {
                   const fmt = msg.imageFormat || (msg.imagePreview.startsWith('data:image/webp') ? 'webp' : 'jpeg');
                   const caption = msg.imageCaption || (msg.role === 'doctor' ? 'Clinical examination photo' : 'Camera photo');
                   return (
-                    <div className="relative group rounded-xl overflow-hidden mb-1.5 bg-slate-950/60">
+                    <div className="relative group w-full rounded-xl overflow-hidden mb-1.5 bg-slate-900">
                       <button
                         type="button"
                         onClick={() =>
@@ -735,7 +751,7 @@ export default function LiveDoctorPage() {
                         <img
                           src={msg.imagePreview}
                           alt={caption}
-                          className="w-full max-w-[230px] aspect-[4/3] object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                          className="block w-full aspect-[4/3] object-cover transition-transform duration-200 group-hover:scale-[1.02]"
                         />
                         <div className="absolute inset-0 bg-black/0 group-hover:bg-black/25 transition-colors flex items-center justify-center">
                           <span className="opacity-0 group-hover:opacity-100 transition-opacity px-2.5 py-1 rounded-full bg-black/65 text-white text-[10px] font-semibold backdrop-blur-sm">
@@ -1787,6 +1803,29 @@ export default function LiveDoctorPage() {
                 />
                 <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
                 {renderDoctorOverlayBadges()}
+
+                {/* Real-time doctor speech caption box on top of the doctor (phone screen) */}
+                {latestDoctorCaption && (
+                  <div className="absolute top-14 inset-x-3 z-20 pointer-events-auto">
+                    <div className="rounded-2xl bg-slate-950/72 backdrop-blur-xl border border-white/20 shadow-[0_12px_32px_rgba(0,0,0,0.35)] px-3.5 py-2.5 max-h-32 overflow-y-auto">
+                      <div className="flex items-center gap-1.5 mb-1">
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            isDoctorSpeaking ? 'bg-emerald-400 animate-pulse' : 'bg-teal-400'
+                          }`}
+                        />
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                          {isDoctorSpeaking ? 'Doctor is speaking' : 'Doctor said'}
+                        </span>
+                      </div>
+                      <p className="text-xs leading-relaxed text-white/95 font-medium">
+                        {latestDoctorCaption}
+                      </p>
+                      <div ref={mobileCaptionEndRef} />
+                    </div>
+                  </div>
+                )}
+
                 <div className="absolute bottom-20 left-5 right-5 pointer-events-none">
                   <h2 className="text-lg font-bold text-white drop-shadow-md">Dr. DoctoMPT, AI MBBS</h2>
                   <p className="text-xs text-white/80 drop-shadow-sm">{statusText}</p>
@@ -1839,6 +1878,28 @@ export default function LiveDoctorPage() {
               <div className="absolute inset-0 flex flex-col p-3 gap-2.5">
                 <div className="relative flex-1 rounded-3xl overflow-hidden border border-neutral-800 bg-slate-950 shadow-xl">
                   <div className="absolute inset-0">{sharedCameraVideo}</div>
+
+                  {/* Real-time doctor speech caption box on top of mobile camera view */}
+                  {latestDoctorCaption && (
+                    <div className="absolute top-3 inset-x-3 z-20 pointer-events-auto">
+                      <div className="rounded-2xl bg-slate-950/75 backdrop-blur-xl border border-white/20 shadow-xl px-3 py-2 max-h-24 overflow-y-auto">
+                        <div className="flex items-center gap-1.5 mb-0.5">
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              isDoctorSpeaking ? 'bg-emerald-400 animate-pulse' : 'bg-teal-400'
+                            }`}
+                          />
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-emerald-300">
+                            {isDoctorSpeaking ? 'Doctor is speaking' : 'Doctor said'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-snug text-white/95 font-medium">
+                          {latestDoctorCaption}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
                   <div
                     className={`absolute bottom-3.5 right-3.5 z-20 w-24 aspect-[3/4] rounded-2xl overflow-hidden border-2 shadow-xl bg-slate-900 pointer-events-none ${
                       isDoctorSpeaking ? 'border-emerald-400' : 'border-white/40'
