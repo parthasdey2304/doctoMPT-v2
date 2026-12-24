@@ -1323,12 +1323,15 @@ export default function LiveDoctorPage() {
             {renderDoctorOverlayBadges()}
 
             {/* Floating minimal Start Conversation dock */}
-            <div className="absolute bottom-7 sm:bottom-10 inset-x-4 flex flex-col items-center text-center gap-3 z-10">
-              <div>
-                <h2 className="text-xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-md">
+            <div className="absolute bottom-7 sm:bottom-10 inset-x-4 flex flex-col items-center text-center gap-3.5 z-10">
+              <div className="relative overflow-hidden px-6 py-3.5 sm:px-8 sm:py-4 rounded-[26px] bg-gradient-to-b from-slate-900/38 via-slate-950/46 to-slate-950/56 backdrop-blur-2xl backdrop-saturate-[180%] border border-white/25 shadow-[0_18px_48px_rgba(0,0,0,0.36),0_4px_14px_rgba(0,0,0,0.2),inset_0_1px_0_rgba(255,255,255,0.42),inset_0_-1px_0_rgba(255,255,255,0.08)]">
+                {/* Subtle Xiaomi HyperOS flagship specular glass highlight */}
+                <div className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/60 to-transparent" />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/14 via-transparent to-transparent" />
+                <h2 className="relative text-xl sm:text-3xl font-bold text-white tracking-tight drop-shadow-[0_1px_8px_rgba(0,0,0,0.35)]">
                   Dr. DoctoMPT, AI MBBS
                 </h2>
-                <p className="text-xs sm:text-sm text-white/80 drop-shadow-sm">
+                <p className="relative text-xs sm:text-sm text-white/90 mt-0.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.3)]">
                   General Medicine · Real-Time Video &amp; Voice Consultation
                 </p>
               </div>
