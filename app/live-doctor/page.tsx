@@ -84,12 +84,12 @@ export default function LiveDoctorPage() {
   const [showOcrModal, setShowOcrModal] = useState(false);
   const [questionInput, setQuestionInput] = useState('');
 
-  // Inline OCR bar state (directly below Doctor Examination Log header, matching /)
-  const [inlineOcrTab, setInlineOcrTab] = useState<'prescription' | 'lab'>('prescription');
-  const [isScanningInlineOcr, setIsScanningInlineOcr] = useState(false);
+  // Inline OCR bar state (directly below Doctor Chat header — 2 two-line upload buttons)
+  const [scanningOcrTarget, setScanningOcrTarget] = useState<'prescription' | 'lab' | null>(null);
   const [inlineOcrError, setInlineOcrError] = useState<string | null>(null);
   const [scannedRxCount, setScannedRxCount] = useState(0);
   const [scannedLabCount, setScannedLabCount] = useState(0);
+  const inlineOcrTargetRef = useRef<'prescription' | 'lab'>('prescription');
   const inlineOcrInputRef = useRef<HTMLInputElement | null>(null);
 
   // Tracks whether the conversation stage has begun (Stage 1 -> Stage 2 -> Stage 3)
@@ -447,31 +447,38 @@ export default function LiveDoctorPage() {
     askWithVision(summary);
   };
 
+  const triggerDirectOcrUpload = (target: 'prescription' | 'lab') => {
+    inlineOcrTargetRef.current = target;
+    setInlineOcrError(null);
+    inlineOcrInputRef.current?.click();
+  };
+
   const handleInlineOcrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = '';
+    const target = inlineOcrTargetRef.current;
     setInlineOcrError(null);
-    setIsScanningInlineOcr(true);
+    setScanningOcrTarget(target);
     try {
       const formData = new FormData();
       formData.append('file', file);
       const headers: Record<string, string> = {};
       if (apiKey.trim()) headers['x-gemini-api-key'] = apiKey.trim();
       const endpoint =
-        inlineOcrTab === 'prescription' ? '/api/ocr-prescription' : '/api/ocr-lab-report';
+        target === 'prescription' ? '/api/ocr-prescription' : '/api/ocr-lab-report';
       const res = await fetch(endpoint, { method: 'POST', headers, body: formData });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not process document.');
-      if (inlineOcrTab === 'prescription' && data.prescription) {
+      if (target === 'prescription' && data.prescription) {
         handlePrescriptionScanned(data.prescription);
-      } else if (inlineOcrTab === 'lab' && data.labReport) {
+      } else if (target === 'lab' && data.labReport) {
         handleLabReportScanned(data.labReport);
       }
     } catch (err: unknown) {
       setInlineOcrError(err instanceof Error ? err.message : 'OCR scan failed.');
     } finally {
-      setIsScanningInlineOcr(false);
+      setScanningOcrTarget(null);
     }
   };
 
@@ -571,7 +578,7 @@ export default function LiveDoctorPage() {
       {messages.length === 0 ? (
         <div className="h-full flex flex-col items-center justify-center text-center py-6 px-3">
           <p className="text-xs font-semibold text-slate-700 dark:text-neutral-200 mb-1">
-            Doctor Examination Log
+            Doctor Chat
           </p>
           <p className="text-[11px] text-slate-500 dark:text-neutral-400 max-w-[260px] mb-3.5 leading-relaxed">
             Speak naturally with Dr. DoctoMPT or turn on your camera whenever you want to show
@@ -731,7 +738,7 @@ export default function LiveDoctorPage() {
     </form>
   );
 
-  // Reusable Doctor Log header with LEFT-SIDE Back button + TOP OCR Upload Bar below it (matching /)
+  // Reusable Doctor Chat header with LEFT-SIDE Back button + EXACTLY 2 two-line upload buttons below it
   const renderLogHeader = (isMobileOverlay = false) => (
     <div className="shrink-0">
       <div className="px-3.5 py-3 border-b border-slate-200 dark:border-neutral-800 flex items-center justify-between gap-2">
@@ -746,15 +753,15 @@ export default function LiveDoctorPage() {
               }
             }}
             className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 dark:hover:bg-neutral-700 text-slate-700 dark:text-neutral-200 text-[11px] font-semibold transition-colors cursor-pointer shrink-0"
-            title="Hide Doctor Examination Log"
-            aria-label="Back — hide Doctor Examination Log"
+            title="Hide Doctor Chat"
+            aria-label="Back — hide Doctor Chat"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span className="hidden xl:inline">Back</span>
           </button>
           <Stethoscope className="hidden sm:block w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
           <h2 className="text-xs font-bold tracking-tight truncate">
-            Doctor Examination Log
+            Doctor Chat
           </h2>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -804,7 +811,7 @@ export default function LiveDoctorPage() {
               type="button"
               onClick={() => setShowMobileLogs(false)}
               className="p-1.5 rounded-lg bg-slate-100 dark:bg-neutral-800 hover:bg-slate-200 dark:hover:bg-neutral-700 text-slate-700 dark:text-neutral-200 cursor-pointer"
-              aria-label="Close Doctor Examination Log"
+              aria-label="Close Doctor Chat"
             >
               <X className="w-4 h-4" />
             </button>
@@ -812,75 +819,57 @@ export default function LiveDoctorPage() {
         </div>
       </div>
 
-      {/* Inline Upload Prescription / Lab Reports OCR bar (mirrors / route right under header) */}
-      <div className="px-3 py-2.5 border-b border-slate-200 dark:border-neutral-800 bg-slate-50/80 dark:bg-neutral-950/60 space-y-2">
-        <div className="flex items-center gap-1.5">
+      {/* Exactly 2 two-line upload buttons (PDF or any image: JPG, JPEG, PNG, SVG, WEBP, HEIC/HEIF/HIEM, etc.) */}
+      <div className="px-3 py-2.5 border-b border-slate-200 dark:border-neutral-800 bg-slate-50/80 dark:bg-neutral-950/60 space-y-1.5">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => {
-              setInlineOcrTab('prescription');
-              setInlineOcrError(null);
-            }}
-            className={`flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
-              inlineOcrTab === 'prescription'
-                ? 'bg-teal-600 text-white border-teal-600'
-                : 'bg-white dark:bg-neutral-900 border-slate-200 dark:border-neutral-700 text-slate-700 dark:text-neutral-300'
-            }`}
+            onClick={() => triggerDirectOcrUpload('prescription')}
+            disabled={scanningOcrTarget !== null}
+            className="min-h-[54px] px-2.5 py-2 rounded-xl border border-teal-500/40 bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold leading-tight transition-all cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2 text-left shadow-xs"
+            title="Upload Doctor Prescription (PDF or Image)"
           >
-            <FileText className="w-3 h-3" />
-            <span>Physical Doctor Rx</span>
-            {scannedRxCount > 0 && (
-              <span className="px-1 rounded bg-white/25 text-[9px]">{scannedRxCount}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setInlineOcrTab('lab');
-              setInlineOcrError(null);
-            }}
-            className={`flex-1 flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
-              inlineOcrTab === 'lab'
-                ? 'bg-teal-600 text-white border-teal-600'
-                : 'bg-white dark:bg-neutral-900 border-slate-200 dark:border-neutral-700 text-slate-700 dark:text-neutral-300'
-            }`}
-          >
-            <FlaskConical className="w-3 h-3" />
-            <span>Lab &amp; Tests OCR</span>
-            {scannedLabCount > 0 && (
-              <span className="px-1 rounded bg-white/25 text-[9px]">{scannedLabCount}</span>
-            )}
-          </button>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => inlineOcrInputRef.current?.click()}
-            disabled={isScanningInlineOcr}
-            className="flex-1 flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-teal-500/40 bg-white dark:bg-neutral-900 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-teal-800 dark:text-teal-200 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60"
-            title="Upload handwritten prescription or lab report (PDF / Image) for Hugging Face + Clinical OCR"
-          >
-            {isScanningInlineOcr ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            {scanningOcrTarget === 'prescription' ? (
+              <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
             ) : (
-              <Upload className="w-3.5 h-3.5" />
+              <FileText className="w-4 h-4 shrink-0" />
             )}
-            <span>
-              {isScanningInlineOcr
-                ? 'Reading OCR...'
-                : inlineOcrTab === 'prescription'
-                ? 'Upload Rx (PDF / Image)'
-                : 'Upload Lab (PDF / Image)'}
+            <span className="leading-tight">
+              {scanningOcrTarget === 'prescription' ? (
+                'Reading...'
+              ) : (
+                <>
+                  Upload Doctor
+                  <br />
+                  Prescription{scannedRxCount > 0 ? ` (${scannedRxCount})` : ''}
+                </>
+              )}
             </span>
           </button>
+
           <button
             type="button"
-            onClick={() => setShowOcrModal(true)}
-            className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 text-slate-600 dark:text-neutral-300 text-[11px] font-semibold transition-colors cursor-pointer"
-            title="Open full OCR details modal"
+            onClick={() => triggerDirectOcrUpload('lab')}
+            disabled={scanningOcrTarget !== null}
+            className="min-h-[54px] px-2.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-teal-50 dark:hover:bg-teal-950/40 hover:border-teal-500/40 text-slate-800 dark:text-neutral-100 text-[11px] font-bold leading-tight transition-all cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2 text-left shadow-xs"
+            title="Upload Lab and Tests (PDF or Image)"
           >
-            Details
+            {scanningOcrTarget === 'lab' ? (
+              <Loader2 className="w-4 h-4 shrink-0 animate-spin text-teal-600 dark:text-teal-400" />
+            ) : (
+              <FlaskConical className="w-4 h-4 shrink-0 text-teal-600 dark:text-teal-400" />
+            )}
+            <span className="leading-tight">
+              {scanningOcrTarget === 'lab' ? (
+                'Reading...'
+              ) : (
+                <>
+                  Upload Lab
+                  <br />
+                  and Tests{scannedLabCount > 0 ? ` (${scannedLabCount})` : ''}
+                </>
+              )}
+            </span>
           </button>
         </div>
 
@@ -1044,11 +1033,11 @@ export default function LiveDoctorPage() {
         className="hidden"
         onChange={handleFileUpload}
       />
-      {/* Hidden inline OCR upload input (accepts images & multi-page PDFs) */}
+      {/* Hidden inline OCR upload input (accepts PDF & all image formats: JPG, JPEG, PNG, SVG, WEBP, HEIC/HEIF/HIEM, etc.) */}
       <input
         ref={inlineOcrInputRef}
         type="file"
-        accept="image/*,application/pdf"
+        accept="application/pdf,.pdf,image/*,.jpg,.jpeg,.png,.svg,.webp,.heic,.heif,.hiem,.avif,.bmp,.tiff,.tif"
         className="hidden"
         onChange={handleInlineOcrUpload}
       />
@@ -1099,10 +1088,10 @@ export default function LiveDoctorPage() {
                 className={`${
                   showDesktopLogs ? 'lg:hidden' : 'inline-flex'
                 } relative flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-200 text-xs font-semibold cursor-pointer`}
-                title="Show Doctor Examination Log"
+                title="Show Doctor Chat"
               >
                 <MessageSquareText className="w-3.5 h-3.5" />
-                <span>Logs</span>
+                <span>Chat</span>
                 {messages.length > 0 && (
                   <span className="px-1.5 rounded-full bg-teal-600 text-white text-[10px] font-bold">
                     {messages.length}
@@ -1181,8 +1170,8 @@ export default function LiveDoctorPage() {
           3-STAGE PROGRESSIVE WORKSPACE
           ===================================================================== */}
       <main className="flex-1 min-h-0 w-full relative overflow-hidden">
-        {/* Keep camera <video> element mounted invisibly until Stage 3 so stream never drops */}
-        {uiStage !== 'camera' && (
+        {/* Keep camera <video> element mounted invisibly only when the desktop/mobile Camera Stage is not mounted */}
+        {(uiStage === 'landing' || (uiStage === 'conversation' && isMobileViewport)) && (
           <div className="hidden" aria-hidden="true">
             {sharedCameraVideo}
           </div>
@@ -1245,31 +1234,84 @@ export default function LiveDoctorPage() {
           </div>
         )}
 
-        {/* STAGE 2: ACTIVE CONVERSATION (Doctor ~70% left, Examination Log ~30% pops in right; Camera OFF) */}
-        {uiStage === 'conversation' && (
-          <div className="absolute inset-0 flex flex-col lg:flex-row bg-slate-50 dark:bg-[#09090b]">
-            {/* Left (~70% on desktop, full screen on phone): Large Animated 3D Doctor */}
-            <div className="relative flex-1 lg:flex-[7] min-h-0 bg-slate-950 overflow-hidden animate-live-stage">
+        {/* UNIFIED STAGES 2 & 3 (Simultaneous 60fps morph when clicking Turn On Camera!) */}
+        {uiStage !== 'landing' && !isMobileViewport && (
+          <div
+            className="absolute inset-0 bg-slate-50 dark:bg-[#09090b] overflow-hidden"
+            style={
+              {
+                '--doc-col': 'clamp(320px, 31vw, 420px)',
+                '--doc-h': 'calc(var(--doc-col) * 9 / 16)',
+              } as React.CSSProperties
+            }
+          >
+            {/* 1. DOCTOR PANEL: Big Left (Stage 2) -> Shrinks keeping 16:9 aspect ratio to Top-Left (Stage 3) */}
+            <div
+              className={`absolute overflow-hidden bg-slate-950 shadow-xl will-change-[left,top,width,height,border-radius] transition-[left,top,width,height,border-radius,border-color,box-shadow] duration-[520ms] ease-[cubic-bezier(0.22,1,0.36,1)] z-20 ${
+                isCameraActive
+                  ? isDoctorSpeaking
+                    ? 'border border-emerald-400 ring-2 ring-emerald-500/40'
+                    : 'border border-slate-200 dark:border-neutral-800'
+                  : 'border-0'
+              }`}
+              style={
+                isCameraActive
+                  ? {
+                      left: '20px',
+                      top: '16px',
+                      width: 'var(--doc-col)',
+                      height: 'var(--doc-h)',
+                      borderRadius: '24px',
+                    }
+                  : {
+                      left: '0px',
+                      top: '0px',
+                      width: showDesktopLogs ? 'calc(100% - var(--doc-col))' : '100%',
+                      height: '100%',
+                      borderRadius: '0px',
+                    }
+              }
+            >
               <ThreeDoctorAvatar
-                variant={isMobileViewport ? 'phone' : 'desktop'}
+                variant="desktop"
                 getMouthPose={getMouthPose}
                 isListening={isDoctorListening}
                 gyroTilt={gyroTilt}
               />
 
-              <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
+              <div
+                className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none transition-[height] duration-[520ms] ${
+                  isCameraActive ? 'h-20' : 'h-36'
+                }`}
+              />
               {renderDoctorOverlayBadges()}
 
               {/* Doctor Label & Status */}
-              <div className="absolute bottom-20 sm:bottom-24 left-5 right-5 pointer-events-none">
-                <h2 className="text-lg sm:text-xl font-bold text-white drop-shadow-md">
+              <div
+                className={`absolute left-4 right-4 pointer-events-none transition-[bottom] duration-[520ms] ${
+                  isCameraActive ? 'bottom-3' : 'bottom-20 sm:bottom-24 left-5 right-5'
+                }`}
+              >
+                <h2
+                  className={`font-bold text-white drop-shadow-md leading-tight transition-all duration-[520ms] ${
+                    isCameraActive ? 'text-sm' : 'text-lg sm:text-xl'
+                  }`}
+                >
                   Dr. DoctoMPT, MD
                 </h2>
-                <p className="text-xs text-white/80 drop-shadow-sm">{statusText}</p>
+                <p className="text-[11px] text-white/80 drop-shadow-sm leading-tight truncate">
+                  {isCameraActive ? 'General Medicine · Attending Physician' : statusText}
+                </p>
               </div>
 
-              {/* Floating Conversation Controls Dock */}
-              <div className="absolute bottom-4 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-2 rounded-full bg-black/65 backdrop-blur-xl border border-white/15 shadow-2xl max-w-[calc(100%-1.5rem)] overflow-x-auto no-scrollbar">
+              {/* Stage 2 Floating Conversation Controls Dock (fades away once Camera turns on) */}
+              <div
+                className={`absolute bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-2 rounded-full bg-black/65 backdrop-blur-xl border border-white/15 shadow-2xl max-w-[calc(100%-1.5rem)] overflow-x-auto no-scrollbar transition-all duration-300 ${
+                  isCameraActive
+                    ? 'opacity-0 translate-y-4 pointer-events-none'
+                    : 'opacity-100 translate-y-0 pointer-events-auto'
+                }`}
+              >
                 <button
                   type="button"
                   onClick={() => startCamera(cameraFacingMode)}
@@ -1279,22 +1321,12 @@ export default function LiveDoctorPage() {
                   <span>Turn On Camera</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setShowOcrModal(true)}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
-                  title="Upload previous doctor prescription or lab test report"
-                >
-                  <Paperclip className="w-4 h-4" />
-                  <span className="hidden sm:inline">Past Rx / Lab</span>
-                </button>
-
                 {audioPlaybackBlocked && (
                   <button
                     type="button"
                     onClick={ensurePlaybackAudioContext}
                     className="flex items-center gap-1.5 px-3 py-2 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer animate-pulse"
-                    title="Click to enable Dr. DoctoMPT voice audio"
+                    title="Click to enable doctor voice audio"
                   >
                     <Volume2 className="w-4 h-4" />
                     <span>Enable Audio</span>
@@ -1324,7 +1356,7 @@ export default function LiveDoctorPage() {
                     title="End Conversation"
                   >
                     <VideoOff className="w-4 h-4" />
-                    <span className="hidden sm:inline">End</span>
+                    <span>End</span>
                   </button>
                 ) : (
                   <button
@@ -1338,64 +1370,60 @@ export default function LiveDoctorPage() {
                     ) : (
                       <PhoneCall className="w-4 h-4" />
                     )}
-                    <span className="hidden sm:inline">Reconnect</span>
+                    <span>Reconnect</span>
                   </button>
                 )}
               </div>
             </div>
 
-            {/* Right (~30% on desktop): Animated Doctor Examination Log (hidden cleanly when user clicks Back) */}
-            {showDesktopLogs && (
-              <aside className="hidden lg:flex lg:flex-[3] lg:min-w-[320px] lg:max-w-[440px] flex-col bg-white dark:bg-[#0c0c0f] border-l border-slate-200 dark:border-neutral-800 shadow-2xl animate-live-log-in min-h-0">
-                {renderLogHeader(false)}
-                {renderConversationMessages(desktopMessagesEndRef)}
-                {renderComposer()}
-              </aside>
-            )}
-          </div>
-        )}
-
-        {/* STAGE 3: ACTIVE CAMERA SPLIT-SCREEN (matches exact previous telehealth layout!) */}
-        {uiStage === 'camera' && (
-          <div className="absolute inset-0 max-w-[1440px] mx-auto px-3 sm:px-6 py-3 sm:py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-0 animate-live-stage">
-            {/* Desktop Left Column (4 cols): 3D Doctor (top) + Examination Log (bottom) */}
-            <aside className="hidden lg:flex lg:col-span-4 flex-col gap-4 min-h-0">
-              <div
-                className={`relative rounded-3xl overflow-hidden border bg-slate-900 aspect-video shrink-0 shadow-lg transition-all duration-300 ${
-                  isDoctorSpeaking
-                    ? 'border-emerald-400 ring-2 ring-emerald-500/40'
-                    : 'border-slate-200 dark:border-neutral-800'
-                }`}
-              >
-                {!isMobileViewport && (
-                  <ThreeDoctorAvatar
-                    variant="desktop"
-                    getMouthPose={getMouthPose}
-                    isListening={isDoctorListening}
-                    gyroTilt={gyroTilt}
-                  />
-                )}
-                <div className="absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent pointer-events-none" />
-                {renderDoctorOverlayBadges()}
-                <div className="absolute bottom-3 left-3.5 right-3.5 pointer-events-none">
-                  <h2 className="text-sm font-bold text-white leading-tight">Dr. DoctoMPT, MD</h2>
-                  <p className="text-[11px] text-white/80 leading-tight">
-                    General Medicine · Attending Physician
-                  </p>
-                </div>
-              </div>
-
-              {showDesktopLogs && (
-                <section className="flex-1 flex flex-col rounded-3xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#0c0c0f] shadow-sm overflow-hidden min-h-0 animate-live-log-in">
-                  {renderLogHeader(false)}
-                  {renderConversationMessages(desktopMessagesEndRef)}
-                  {renderComposer()}
-                </section>
-              )}
+            {/* 2. DOCTOR CHAT PANEL: Right (Stage 2) -> Simultaneously glides to Left beneath Doctor (Stage 3)! */}
+            <aside
+              className={`absolute flex flex-col bg-white dark:bg-[#0c0c0f] overflow-hidden min-h-0 will-change-[left,top,width,height,border-radius,opacity] transition-[left,top,width,height,border-radius,opacity,transform] duration-[520ms] ease-[cubic-bezier(0.22,1,0.36,1)] z-30 ${
+                isCameraActive
+                  ? 'border border-slate-200 dark:border-neutral-800 shadow-sm'
+                  : 'border-l border-slate-200 dark:border-neutral-800 shadow-2xl'
+              } ${
+                showDesktopLogs
+                  ? 'opacity-100 translate-x-0 pointer-events-auto'
+                  : 'opacity-0 -translate-x-8 pointer-events-none'
+              }`}
+              style={
+                isCameraActive
+                  ? {
+                      left: '20px',
+                      top: 'calc(16px + var(--doc-h) + 16px)',
+                      width: 'var(--doc-col)',
+                      height: 'calc(100% - 32px - var(--doc-h) - 16px)',
+                      borderRadius: '24px',
+                    }
+                  : {
+                      left: 'calc(100% - var(--doc-col))',
+                      top: '0px',
+                      width: 'var(--doc-col)',
+                      height: '100%',
+                      borderRadius: '0px',
+                    }
+              }
+            >
+              {renderLogHeader(false)}
+              {renderConversationMessages(desktopMessagesEndRef)}
+              {renderComposer()}
             </aside>
 
-            {/* Right Column (8 cols on desktop / Full stage on phone): BIG LIVE CAMERA FEED */}
-            <section className="lg:col-span-8 flex flex-col gap-3 min-h-0">
+            {/* 3. RIGHT CAMERA STAGE: Smoothly fades & scales in simultaneously when Camera turns on */}
+            <section
+              className={`absolute flex flex-col gap-3 min-h-0 transition-[opacity,transform] duration-[520ms] ease-[cubic-bezier(0.22,1,0.36,1)] z-10 ${
+                isCameraActive
+                  ? 'opacity-100 scale-100 pointer-events-auto'
+                  : 'opacity-0 scale-95 pointer-events-none'
+              }`}
+              style={{
+                left: 'calc(20px + var(--doc-col) + 16px)',
+                right: '20px',
+                top: '16px',
+                bottom: '16px',
+              }}
+            >
               <div className="relative flex-1 rounded-3xl overflow-hidden border border-slate-200 dark:border-neutral-800 bg-slate-950 shadow-xl min-h-0">
                 <div className="absolute inset-0">{sharedCameraVideo}</div>
 
@@ -1457,25 +1485,6 @@ export default function LiveDoctorPage() {
                     </div>
                   </div>
                 )}
-
-                {/* PiP 3D Doctor on Phone */}
-                {isMobileViewport && (
-                  <div
-                    className={`absolute bottom-3.5 right-3.5 z-20 w-24 aspect-[3/4] rounded-2xl overflow-hidden border-2 shadow-xl bg-slate-900 pointer-events-none ${
-                      isDoctorSpeaking ? 'border-emerald-400' : 'border-white/40'
-                    }`}
-                  >
-                    <ThreeDoctorAvatar
-                      variant="phone"
-                      getMouthPose={getMouthPose}
-                      isListening={isDoctorListening}
-                      gyroTilt={gyroTilt}
-                    />
-                    <span className="absolute bottom-1 left-1 right-1 text-center px-1 py-0.5 rounded bg-black/70 text-[9px] font-semibold text-white truncate">
-                      Dr. DoctoMPT
-                    </span>
-                  </div>
-                )}
               </div>
 
               {/* Camera Controls Bar */}
@@ -1517,28 +1526,17 @@ export default function LiveDoctorPage() {
                     ) : (
                       <Camera className="w-4 h-4" />
                     )}
-                    <span className="hidden sm:inline">Snap &amp; Ask</span>
-                    <span className="sm:hidden">Snap</span>
+                    <span>Snap &amp; Ask</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={isAnalyzingSnapshot}
-                    className="hidden sm:flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
                   >
                     <Upload className="w-4 h-4" />
                     <span>Upload</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowOcrModal(true)}
-                    className="hidden md:flex items-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
-                    title="Upload previous doctor prescription or lab test report"
-                  >
-                    <Paperclip className="w-4 h-4" />
-                    <span>Past Rx / Lab</span>
                   </button>
                 </div>
 
@@ -1561,7 +1559,7 @@ export default function LiveDoctorPage() {
                       <button
                         type="button"
                         onClick={() => setIsStreamingFrames((prev) => !prev)}
-                        className="hidden sm:inline-flex p-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 cursor-pointer"
+                        className="inline-flex p-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 cursor-pointer"
                         title={isStreamingFrames ? 'Pause frame stream' : 'Resume frame stream'}
                       >
                         {isStreamingFrames ? (
@@ -1573,18 +1571,15 @@ export default function LiveDoctorPage() {
                     </>
                   )}
 
-                  <div className="hidden sm:block">{renderCameraSourcePicker()}</div>
+                  {renderCameraSourcePicker()}
 
                   <button
                     type="button"
                     onClick={flipCamera}
-                    className="flex items-center gap-1 px-2.5 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+                    className="p-2.5 rounded-xl border border-slate-200 dark:border-neutral-700 bg-slate-50 dark:bg-neutral-800 hover:bg-slate-100 cursor-pointer"
                     title="Flip front / rear camera"
                   >
                     <SwitchCamera className="w-4 h-4" />
-                    <span className="sm:hidden">
-                      {cameraFacingMode === 'environment' ? 'Rear' : 'Front'}
-                    </span>
                   </button>
 
                   <button
@@ -1598,6 +1593,137 @@ export default function LiveDoctorPage() {
                 </div>
               </div>
             </section>
+          </div>
+        )}
+
+        {/* MOBILE / TABLET (<1024px) STAGES 2 & 3 */}
+        {uiStage !== 'landing' && isMobileViewport && (
+          <div className="absolute inset-0 bg-slate-950 animate-live-stage">
+            {!isCameraActive ? (
+              <>
+                <ThreeDoctorAvatar
+                  variant="phone"
+                  getMouthPose={getMouthPose}
+                  isListening={isDoctorListening}
+                  gyroTilt={gyroTilt}
+                />
+                <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/80 via-black/30 to-transparent pointer-events-none" />
+                {renderDoctorOverlayBadges()}
+                <div className="absolute bottom-20 left-5 right-5 pointer-events-none">
+                  <h2 className="text-lg font-bold text-white drop-shadow-md">Dr. DoctoMPT, MD</h2>
+                  <p className="text-xs text-white/80 drop-shadow-sm">{statusText}</p>
+                </div>
+                <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-2 rounded-full bg-black/65 backdrop-blur-xl border border-white/15 shadow-2xl">
+                  <button
+                    type="button"
+                    onClick={() => startCamera(cameraFacingMode)}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" />
+                    <span>Turn On Camera</span>
+                  </button>
+                  {isConnected && (
+                    <button
+                      type="button"
+                      onClick={toggleMute}
+                      className={`p-2 rounded-full border cursor-pointer ${
+                        isMuted
+                          ? 'bg-red-600 border-red-400 text-white'
+                          : 'bg-white/15 border-white/20 text-white'
+                      }`}
+                      title={isMuted ? 'Unmute Mic' : 'Mute Mic'}
+                    >
+                      {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                    </button>
+                  )}
+                  {isConnected ? (
+                    <button
+                      type="button"
+                      onClick={() => disconnectLive()}
+                      className="p-2 rounded-full bg-red-600 text-white cursor-pointer"
+                      title="End"
+                    >
+                      <VideoOff className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={connectLive}
+                      className="p-2 rounded-full bg-emerald-600 text-white cursor-pointer"
+                      title="Reconnect"
+                    >
+                      <PhoneCall className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="absolute inset-0 flex flex-col p-3 gap-2.5">
+                <div className="relative flex-1 rounded-3xl overflow-hidden border border-neutral-800 bg-slate-950 shadow-xl">
+                  <div className="absolute inset-0">{sharedCameraVideo}</div>
+                  <div
+                    className={`absolute bottom-3.5 right-3.5 z-20 w-24 aspect-[3/4] rounded-2xl overflow-hidden border-2 shadow-xl bg-slate-900 pointer-events-none ${
+                      isDoctorSpeaking ? 'border-emerald-400' : 'border-white/40'
+                    }`}
+                  >
+                    <ThreeDoctorAvatar
+                      variant="phone"
+                      getMouthPose={getMouthPose}
+                      isListening={isDoctorListening}
+                      gyroTilt={gyroTilt}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-2xl border border-neutral-800 bg-white dark:bg-neutral-900 shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    {!isConnected ? (
+                      <button
+                        type="button"
+                        onClick={connectLive}
+                        className="flex items-center gap-1 px-3 py-2 rounded-xl bg-teal-600 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <Video className="w-4 h-4" />
+                        <span>Live</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => disconnectLive()}
+                        className="flex items-center gap-1 px-3 py-2 rounded-xl bg-red-600 text-white text-xs font-bold cursor-pointer"
+                      >
+                        <VideoOff className="w-4 h-4" />
+                        <span>End</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleSnapAndShow}
+                      className="flex items-center gap-1 px-3 py-2 rounded-xl border border-teal-500/40 bg-teal-50 dark:bg-teal-950/40 text-teal-800 dark:text-teal-200 text-xs font-semibold cursor-pointer"
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>Snap</span>
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={flipCamera}
+                      className="flex items-center gap-1 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 text-xs font-semibold cursor-pointer"
+                    >
+                      <SwitchCamera className="w-4 h-4" />
+                      <span>{cameraFacingMode === 'environment' ? 'Rear' : 'Front'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopCamera}
+                      className="p-2 rounded-xl border border-slate-200 dark:border-neutral-700 cursor-pointer"
+                    >
+                      <CameraOff className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>
