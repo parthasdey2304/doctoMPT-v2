@@ -1200,17 +1200,8 @@ export default function LiveDoctorPage() {
       {/* CLEAN TOP NAVBAR */}
       <header className="sticky top-0 z-30 shrink-0 border-b border-slate-200/80 dark:border-neutral-800/80 bg-white/90 dark:bg-[#09090b]/90 backdrop-blur-md">
         <div className="max-w-[1600px] mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2">
-          {/* Left: Back & Brand */}
+          {/* Left: Brand */}
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <Link
-              href="/old-doctor"
-              className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 text-xs font-semibold transition-colors shrink-0"
-              title="Open Classic Voice Consultation (/old-doctor)"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-              <span className="hidden sm:inline">Old Doctor</span>
-            </Link>
-
             <div className="flex items-center gap-2 min-w-0">
               <div className="hidden min-[420px]:flex w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-teal-600 to-emerald-500 items-center justify-center shadow-md shadow-teal-500/20 shrink-0">
                 <Eye className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
@@ -1250,6 +1241,15 @@ export default function LiveDoctorPage() {
                 )}
               </button>
             )}
+
+            <Link
+              href="/old-doctor"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-teal-200 dark:border-teal-500/30 bg-teal-50/80 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/40 transition-all cursor-pointer shadow-xs text-xs font-semibold"
+              title="Open Classic Voice Consultation (/old-doctor)"
+            >
+              <Stethoscope className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <span className="hidden sm:inline">Old Doctor</span>
+            </Link>
 
             <button
               type="button"
