@@ -7,8 +7,12 @@ const SUPPORTED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/jpg',
   'image/png',
+  'image/svg+xml',
   'image/webp',
   'image/heic',
+  'image/heif',
+  'image/hiem',
+  'image/avif',
   'image/bmp',
   'image/tiff',
 ]);
@@ -53,15 +57,17 @@ export async function POST(req: NextRequest) {
 
       // Handle PDF or image detection by extension if type is missing or generic octet-stream
       if (mimeType === 'application/octet-stream' || !mimeType) {
-        if (fileName.toLowerCase().endsWith('.pdf')) {
-          mimeType = 'application/pdf';
-        } else if (fileName.toLowerCase().match(/\.(jpe?g)$/)) {
-          mimeType = 'image/jpeg';
-        } else if (fileName.toLowerCase().endsWith('.png')) {
-          mimeType = 'image/png';
-        } else if (fileName.toLowerCase().endsWith('.webp')) {
-          mimeType = 'image/webp';
-        }
+        const lowerName = fileName.toLowerCase();
+        if (lowerName.endsWith('.pdf')) mimeType = 'application/pdf';
+        else if (lowerName.match(/\.(jpe?g)$/)) mimeType = 'image/jpeg';
+        else if (lowerName.endsWith('.png')) mimeType = 'image/png';
+        else if (lowerName.endsWith('.svg')) mimeType = 'image/svg+xml';
+        else if (lowerName.endsWith('.webp')) mimeType = 'image/webp';
+        else if (lowerName.endsWith('.heic')) mimeType = 'image/heic';
+        else if (lowerName.endsWith('.heif') || lowerName.endsWith('.hiem')) mimeType = 'image/heif';
+        else if (lowerName.endsWith('.avif')) mimeType = 'image/avif';
+        else if (lowerName.endsWith('.bmp')) mimeType = 'image/bmp';
+        else if (lowerName.match(/\.(tiff?)$/)) mimeType = 'image/tiff';
       }
     } else if (contentType.includes('application/json')) {
       const body = await req.json();
