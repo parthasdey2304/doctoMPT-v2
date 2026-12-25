@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { MouthPose } from '@/lib/lip-sync';
 import type { DoctorRig3D } from './DoctorRig3D';
 import type { RoomCode } from './doctors-config';
+import type { GazeTarget } from './gaze-callout';
 import { FACADE_Z, RECEPTION_ZONE, ROOMS, contains, type HospitalRoom, type Vec2 } from './hospital-layout';
 
 export type StaffTarget = { kind: 'reception' } | { kind: 'doctor'; room: HospitalRoom };
@@ -10,6 +11,8 @@ interface StaffMember {
   target: StaffTarget;
   rig: DoctorRig3D;
   ring: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
+  restYaw: number;
+  faceTimer: number;
 }
 
 /** Room doors open at 1.9 m, so anyone in reach outside the room already has an open doorway. */
@@ -36,7 +39,7 @@ export class StaffCast {
       ring.position.set(rig.object.position.x, rig.object.position.y + RING_Y, rig.object.position.z);
       ring.visible = false;
       parent.add(ring);
-      return { target, rig, ring };
+      return { target, rig, ring, restYaw: rig.object.rotation.y, faceTimer: 0 };
     };
     this.reception = member(receptionist, { kind: 'reception' }, RECEPTION_ZONE.accent);
     this.members = [
@@ -77,10 +80,36 @@ export class StaffCast {
     return raycaster.intersectObject(candidate.rig.hitTarget, false).length > 0 ? candidate.target : null;
   }
 
+  /** Smoothly turns the given staff member around to face the player for `duration` seconds. */
+  facePlayer(gazeTarget: GazeTarget, duration = 5.5): void {
+    const member =
+      gazeTarget.kind === 'reception'
+        ? this.reception
+        : this.members.find(
+            ({ target }) => target.kind === 'doctor' && target.room.code === gazeTarget.roomCode,
+          );
+    if (member) member.faceTimer = duration;
+  }
+
   /** `viewer` is the camera position, so eye contact holds when the player sits down. */
   update(dt: number, seconds: number, viewer: THREE.Vector3): void {
     const fade = 1 - Math.exp(-dt * 10);
-    for (const { target, rig, ring } of this.members) {
+    for (const member of this.members) {
+      const { target, rig, ring } = member;
+      if (member.faceTimer > 0) {
+        member.faceTimer = Math.max(0, member.faceTimer - dt);
+        const goalYaw = Math.atan2(viewer.x - rig.object.position.x, viewer.z - rig.object.position.z);
+        const diff = Math.atan2(Math.sin(goalYaw - rig.object.rotation.y), Math.cos(goalYaw - rig.object.rotation.y));
+        rig.object.rotation.y += diff * (1 - Math.exp(-dt * 9));
+      } else {
+        const diff = Math.atan2(
+          Math.sin(member.restYaw - rig.object.rotation.y),
+          Math.cos(member.restYaw - rig.object.rotation.y),
+        );
+        if (Math.abs(diff) > 0.002) {
+          rig.object.rotation.y += diff * (1 - Math.exp(-dt * 3.5));
+        }
+      }
       rig.update(dt, seconds, viewer);
       const strength = target === this.hovered ? 0.7 : target === this.nearby ? 0.35 : 0;
       ring.material.opacity += (strength - ring.material.opacity) * fade;
