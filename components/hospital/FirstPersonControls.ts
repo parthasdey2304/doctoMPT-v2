@@ -139,8 +139,14 @@ export class FirstPersonControls {
     this.setLookActive(false);
   }
 
+  /** True on touch/phone screens where mouse pointer-lock look mode must stay disabled. */
+  private isPhoneLike(): boolean {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth < 768 || window.matchMedia('(pointer: coarse)').matches;
+  }
+
   enterLookMode(): void {
-    if (!this.enabled) return;
+    if (!this.enabled || this.isPhoneLike()) return;
     if (typeof this.element.requestPointerLock === 'function') {
       try {
         const result = this.element.requestPointerLock() as unknown as Promise<void> | undefined;
@@ -302,6 +308,15 @@ export class FirstPersonControls {
 
     if (event.button !== 0) return;
 
+    // Phone/touch screens do NOT use desktop mouse-look toggle mode
+    if (this.isPhoneLike()) {
+      const ndc = this.toNdc(event);
+      if (!this.options.onPrimaryClick?.(ndc)) {
+        this.options.onSelect(ndc);
+      }
+      return;
+    }
+
     // Left-click toggles Valorant-style mouse-look mode ON <-> OFF (shows pointer)
     if (this.lookActive) {
       event.preventDefault();
@@ -365,7 +380,7 @@ export class FirstPersonControls {
   };
 
   private readonly onMouseMove = (event: MouseEvent) => {
-    if (!this.enabled) return;
+    if (!this.enabled || this.isPhoneLike()) return;
 
     if (document.pointerLockElement === this.element) {
       // Valorant FPS look: moving mouse right turns right (-yaw), moving up tilts up (-pitch)
