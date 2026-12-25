@@ -155,11 +155,33 @@ export function addMonitor(
   box(m.black, 0.38, 0.012, 0.12, 0, y, 0.24);
 }
 
-/** Dark trousers/skirt under a waist-up photo cutout, so staff never float when seen from the side. */
-export function addStaffLowerBody(
-  batch: StaticBatch, m: HospitalMaterials, x: number, z: number, height: number,
+/** Ergonomic swivel chair: cushioned seat, curved mesh back, armrests and a five-star castor base. Faces local +Z. */
+export function addOfficeChair(
+  batch: StaticBatch, m: HospitalMaterials, x: number, z: number, rotY: number,
 ): void {
-  batch.add(m.black, new THREE.CylinderGeometry(0.16, 0.13, height, 16), x, height / 2, z);
+  const box = localBoxes(batch, x, z, rotY);
+  box(m.fabricGrey, 0.5, 0.09, 0.48, 0, 0.44, 0.02, 0.04);
+  box(m.fabricGrey, 0.44, 0.34, 0.06, 0, 0.6, -0.24, 0.028);
+  box(m.fabricGrey, 0.38, 0.26, 0.05, 0, 0.92, -0.265, 0.024);
+  const cos = Math.cos(rotY);
+  const sin = Math.sin(rotY);
+  const rod = (geometry: THREE.BufferGeometry, lx: number, y: number, lz: number) => {
+    batch.add(m.black, geometry, x + lx * cos + lz * sin, y, z - lx * sin + lz * cos, { rotY });
+  };
+  rod(new THREE.CapsuleGeometry(0.02, 0.56, 4, 12), 0, 0.76, -0.285);
+  for (const side of [-1, 1]) {
+    rod(new THREE.CapsuleGeometry(0.015, 0.18, 4, 10), side * 0.265, 0.57, 0);
+    rod(new THREE.CapsuleGeometry(0.026, 0.2, 4, 12).rotateX(Math.PI / 2), side * 0.265, 0.68, 0.03);
+  }
+  batch.add(m.steel, new THREE.CylinderGeometry(0.028, 0.028, 0.34, 16), x, 0.27, z);
+  batch.add(m.black, new THREE.CylinderGeometry(0.05, 0.06, 0.06, 20), x, 0.1, z);
+  const castor = new THREE.SphereGeometry(0.028, 12, 8);
+  for (let i = 0; i < 5; i += 1) {
+    const angle = rotY + (i * Math.PI * 2) / 5;
+    const spoke = new THREE.CapsuleGeometry(0.018, 0.24, 4, 10).rotateX(Math.PI / 2);
+    batch.add(m.black, spoke, x + Math.sin(angle) * 0.15, 0.085, z + Math.cos(angle) * 0.15, { rotY: angle });
+    batch.add(m.black, castor, x + Math.sin(angle) * 0.28, 0.05, z + Math.cos(angle) * 0.28);
+  }
 }
 
 export function addTree(batch: StaticBatch, m: HospitalMaterials, x: number, z: number, scale: number): void {

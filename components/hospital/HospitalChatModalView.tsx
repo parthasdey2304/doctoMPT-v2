@@ -20,6 +20,7 @@ import {
   ConsultationLanguage,
 } from '@/lib/constants';
 import type { LiveDoctorMessage } from '@/hooks/useLiveDoctor';
+import type { DoctorVisualState } from '@/types/consultation';
 import type { HospitalDoctor } from './doctors-config';
 import type { PatientIntake } from './ReceptionModal';
 
@@ -34,7 +35,7 @@ interface HospitalChatModalViewProps {
   isMuted: boolean;
   isDictating: boolean;
   isCameraActive: boolean;
-  visualState: 'idle' | 'listening' | 'speaking' | 'thinking';
+  visualState: DoctorVisualState;
   statusText: string;
   errorText: string | null;
   audioPlaybackBlocked: boolean;

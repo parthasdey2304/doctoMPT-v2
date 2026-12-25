@@ -1,11 +1,10 @@
 import * as THREE from 'three';
-import { RECEPTIONIST_AVATAR_URL } from './doctors-config';
+import { DoctorRig3D } from './DoctorRig3D';
 import { FURNITURE, LOBBY_CEILING, LOUNGE_RUGS, RECEPTION, WALL_COLLIDERS, WING_CEILING } from './hospital-layout';
-import { addFurniture, addMonitor, addStaffLowerBody } from './furniture';
-import { SIGN_FONT, StaticBatch, cutoutMesh, fitText, signMesh, type HospitalMaterials } from './scene-kit';
+import { addFurniture, addMonitor, addOfficeChair } from './furniture';
+import { SIGN_FONT, StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
 
 const flat = { cast: false };
-const STAFF_BASE_Y = 0.58;
 
 /** Horizontal slab bounded by two concentric arcs, bulging towards +Z with its front edge at `frontZ`. */
 function arcBand(radius: number, thickness: number, halfAngle: number, height: number): THREE.BufferGeometry {
@@ -49,7 +48,7 @@ function addReceptionDesk(batch: StaticBatch, m: HospitalMaterials): void {
     batch.box(m.oakPlain, 0.62, 0.05, 2.66, side * 2.9, 1.0, 5.72);
     addMonitor(batch, m, side * 1.25, 0.76, 6.62, Math.PI);
   }
-  addStaffLowerBody(batch, m, RECEPTION.receptionist.x, RECEPTION.receptionist.z, STAFF_BASE_Y);
+  addOfficeChair(batch, m, RECEPTION.receptionist.x + 0.95, RECEPTION.receptionist.z - 0.55, -0.3);
 
   // Small vase of greenery on the counter.
   batch.add(m.steel, new THREE.CylinderGeometry(0.06, 0.045, 0.2, 16), -2.05, 1.15, 7.12);
@@ -146,11 +145,7 @@ function addSideWalls(batch: StaticBatch, m: HospitalMaterials): void {
   }
 }
 
-export function buildLobby(
-  parent: THREE.Object3D,
-  loader: THREE.TextureLoader,
-  m: HospitalMaterials,
-): { receptionist: THREE.Mesh } {
+export function buildLobby(parent: THREE.Object3D, m: HospitalMaterials): { receptionist: DoctorRig3D } {
   const batch = new StaticBatch();
 
   // One continuous terrazzo slab runs under the lobby, corridor and both wings.
@@ -181,9 +176,8 @@ export function buildLobby(
   addFurniture(batch, m, FURNITURE);
   batch.flush(parent);
 
-  // The photo's cut edge sits below the work surface, out of sight from the patient side.
-  const receptionist = cutoutMesh(loader, RECEPTIONIST_AVATAR_URL, 1.1);
-  receptionist.position.set(RECEPTION.receptionist.x, STAFF_BASE_Y, RECEPTION.receptionist.z);
-  parent.add(receptionist);
+  const receptionist = new DoctorRig3D('reception', 0);
+  receptionist.object.position.set(RECEPTION.receptionist.x, 0, RECEPTION.receptionist.z);
+  parent.add(receptionist.object);
   return { receptionist };
 }

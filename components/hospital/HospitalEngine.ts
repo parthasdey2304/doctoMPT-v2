@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import type { MouthPose } from '@/lib/lip-sync';
 import {
   CAMERA_ARRIVAL, CAMERA_START, ENTRANCE, ENTRANCE_DOOR_COLLIDER, EYE_HEIGHT, ROOMS, STATIC_COLLIDERS, zoneAt,
   type Collider, type HospitalRoom, type TriggerZone, type Vec2,
 } from './hospital-layout';
-import { CameraGlide, SEAT_SECONDS, STAND_SECONDS, doctorFace, seatPath, standPath } from './ConsultationCamera';
+import { CameraGlide, SEAT_SECONDS, STAND_SECONDS, seatPath, standPath } from './ConsultationCamera';
 import type { HospitalDoctor, RoomCode } from './doctors-config';
 import { FirstPersonControls, type MoveKey } from './FirstPersonControls';
 import { FloorGuidePath } from './FloorGuidePath';
@@ -32,6 +33,9 @@ export interface HospitalCallbacks {
   onError: () => void;
   onPhase: (phase: HospitalPhase) => void;
   onZone: (zone: TriggerZone | null) => void;
+  /** The player has just walked into, or out of, a specialist room. */
+  onEnterRoom?: (doctor: HospitalDoctor) => void;
+  onLeaveRoom?: (roomCode: RoomCode) => void;
   onDoorHover: (hovering: boolean) => void;
   /** The entrance camera glide has just finished in front of reception. */
   onArrive: () => void;
@@ -72,6 +76,7 @@ export class HospitalEngine {
   private readonly anchor = new THREE.Vector3();
   private phase: HospitalPhase = 'outside';
   private zone: TriggerZone | null = null;
+  private activeRoom: HospitalRoom | null = null;
   private walk: Walk | null = null;
   private glide: CameraGlide | null = null;
   private consultingRoom: HospitalRoom | null = null;
@@ -104,8 +109,8 @@ export class HospitalEngine {
 
     addLights(this.scene);
     buildExterior(this.scene, materials);
-    const { receptionist } = buildLobby(this.scene, loader, materials);
-    const { doors, doctors } = buildClinicWings(this.scene, loader, materials);
+    const { receptionist } = buildLobby(this.scene, materials);
+    const { doors, doctors } = buildClinicWings(this.scene, materials);
     this.roomDoors = doors;
     this.staff = new StaffCast(this.scene, receptionist, doctors);
     this.entrance = new SlidingGlassDoor(materials);
@@ -117,7 +122,7 @@ export class HospitalEngine {
     this.controls.position.z = CAMERA_START.position.z;
     this.controls.lookAt(toVector(CAMERA_START.position), toVector(CAMERA_START.target));
 
-    // Only static geometry casts shadows, so the map is rendered once and reused.
+    // The map is rendered once and reused: moving doors cast nothing and the staff barely leave their rest pose.
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
 
@@ -164,6 +169,20 @@ export class HospitalEngine {
     else this.guide.clear();
   }
 
+  /** Live lip-sync; safe to call every frame. The mouth closes by itself once poses stop arriving. */
+  setDoctorMouthPose(roomCode: RoomCode, pose: MouthPose): void {
+    this.staff.setDoctorMouthPose(roomCode, pose);
+  }
+
+  setReceptionistMouthPose(pose: MouthPose): void {
+    this.staff.setReceptionistMouthPose(pose);
+  }
+
+  /** Room the player is standing in, or null anywhere else. */
+  getActiveRoomCode(): RoomCode | null {
+    return this.activeRoom?.code ?? null;
+  }
+
   /** Talks to whoever is within reach; bound to the E key. */
   interact(): void {
     if (this.isIdle && this.staff.nearby) this.engage(this.staff.nearby);
@@ -175,7 +194,7 @@ export class HospitalEngine {
     if (!room || this.phase !== 'inside' || this.walk || this.consultingRoom) return;
     this.consultingRoom = room;
     const path = seatPath(room, this.controls.position, this.controls.eyeY);
-    this.glide = new CameraGlide(this.controls, path, doctorFace(room), SEAT_SECONDS, () => {
+    this.glide = new CameraGlide(this.controls, path, this.faceOf(room), SEAT_SECONDS, () => {
       this.callbacks.onOpenConsultation(room.doctor);
     });
     this.syncControls();
@@ -186,7 +205,7 @@ export class HospitalEngine {
     const room = this.consultingRoom;
     if (!room) return;
     const path = standPath(room, this.camera.position, this.controls.eyeY);
-    this.glide = new CameraGlide(this.controls, path, doctorFace(room), STAND_SECONDS, () => {
+    this.glide = new CameraGlide(this.controls, path, this.faceOf(room), STAND_SECONDS, () => {
       this.consultingRoom = null;
       this.syncControls();
     });
@@ -203,6 +222,7 @@ export class HospitalEngine {
     this.resizeObserver.disconnect();
     this.controls.dispose();
     this.guide.clear();
+    this.staff.dispose();
     disposeScene(this.scene);
     this.environment.dispose();
     this.renderer.dispose();
@@ -241,7 +261,7 @@ export class HospitalEngine {
     else if (this.phase === 'inside' && player.z > ENTRANCE.z + 0.6) this.setPhase('outside');
     this.updateZone(player);
     this.updateHover();
-    this.staff.update(dt, time / 1000, player);
+    this.staff.update(dt, time / 1000, this.camera.position);
     this.renderer.render(this.scene, this.camera);
     this.callbacks.onFrame({
       player,
@@ -292,6 +312,11 @@ export class HospitalEngine {
 
   private syncControls(): void {
     this.controls.setEnabled(this.isIdle);
+  }
+
+  /** Face of the room's doctor, which both consultation glides keep in frame. */
+  private faceOf(room: HospitalRoom): THREE.Vector3 {
+    return this.staff.doctorRig(room.code)?.facePosition() ?? new THREE.Vector3(room.doctorSpot.x, 1.6, room.doctorSpot.z);
   }
 
   private engage(target: StaffTarget): void {
@@ -348,6 +373,12 @@ export class HospitalEngine {
     if (zone === this.zone) return;
     this.zone = zone;
     this.callbacks.onZone(zone);
+    const room = ROOMS.find(({ code }) => code === zone?.id) ?? null;
+    if (room === this.activeRoom) return;
+    const left = this.activeRoom;
+    this.activeRoom = room;
+    if (left) this.callbacks.onLeaveRoom?.(left.code);
+    if (room) this.callbacks.onEnterRoom?.(room.doctor);
   }
 
   private setPhase(phase: HospitalPhase): void {

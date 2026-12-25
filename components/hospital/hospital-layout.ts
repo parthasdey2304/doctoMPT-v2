@@ -84,6 +84,8 @@ export interface HospitalRoom {
   door: Vec2;
   desk: Vec2;
   doctorSpot: Vec2;
+  /** The doctor's own chair, pushed back beside them while they stand. */
+  officeChair: Vec2;
   chairs: Vec2[];
   couch: Vec2;
 }
@@ -115,6 +117,7 @@ function makeRoom(doctor: HospitalDoctor): HospitalRoom {
     door: { x: side * ROOM_GLASS_X, z },
     desk: { x: deskX, z },
     doctorSpot: { x: deskX - facing * 0.8, z },
+    officeChair: { x: deskX - facing * 1.35, z: z + 0.8 },
     chairs: [
       { x: deskX + facing * 1.15, z: z - 0.5 },
       { x: deskX + facing * 1.15, z: z + 0.5 },
@@ -223,6 +226,7 @@ export const FURNITURE_COLLIDERS: readonly Collider[] = [
   ...ROOMS.flatMap((r) => [
     around(`${r.code}-desk`, r.desk, 0.8, 1.9, 0.76),
     around(`${r.code}-doctor`, r.doctorSpot, 0.5, 0.6, 1.7),
+    around(`${r.code}-office-chair`, r.officeChair, 0.6, 0.6, 1.1),
     around(`${r.code}-couch`, r.couch, 0.75, 1.95, 0.7),
     ...r.chairs.map((c, i) => around(`${r.code}-chair-${i}`, c, 0.5, 0.5, 0.85)),
   ]),
