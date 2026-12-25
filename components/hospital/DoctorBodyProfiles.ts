@@ -154,6 +154,18 @@ export const CHARACTER_LOOKS: Record<StaffId, CharacterLook> = {
     trousers: '#2a2833', pose: 'relaxed',
     face: { width: 0.97, jaw: 0.93, chin: 1, cheek: 1.2, nose: 0.92, brow: 0.45 },
   },
+  '301': {
+    gender: 'male', role: 'doctor', skin: '#b57d52', lips: '#8f5446', eyes: '#382214',
+    hair: '#181311', hairStyle: 'sidePart', glasses: true, top: 'shirtTie', topColor: '#b7dec2',
+    tieColor: '#14532d', trousers: '#272c34', pose: 'open',
+    face: { width: 1.01, jaw: 1.02, chin: 1.05, cheek: 1.05, nose: 0.98, brow: 0.95 },
+  },
+  '302': {
+    gender: 'female', role: 'doctor', skin: '#be8a63', lips: '#9e5350', eyes: '#3e2918',
+    hair: '#15100f', hairStyle: 'lowBun', glasses: true, top: 'blouse', topColor: '#0e7490',
+    trousers: '#1e293b', pose: 'attentive',
+    face: { width: 0.96, jaw: 0.9, chin: 0.9, cheek: 1.15, nose: 0.87, brow: 0.4 },
+  },
   reception: {
     gender: 'female', role: 'receptionist', skin: '#c8946d', lips: '#b05a57', eyes: '#352014',
     hair: '#191210', hairStyle: 'highBun', top: 'blouse', topColor: '#f3f5f6',

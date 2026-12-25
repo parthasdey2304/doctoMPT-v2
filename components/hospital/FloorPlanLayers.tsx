@@ -2,7 +2,8 @@ import type { Ref } from 'react';
 import type { RoomCode } from './doctors-config';
 import { guideRoute } from './FloorGuidePath';
 import {
-  CORRIDOR, FURNITURE_COLLIDERS, LOBBY, PLAZA, RECEPTION, ROOMS, WALL_COLLIDERS, type Rect,
+  CORRIDOR, FIRST_FLOOR_ROOMS, FIRST_FLOOR_WALL_COLLIDERS, FURNITURE_COLLIDERS,
+  GROUND_ROOMS, LOBBY, PLAZA, RECEPTION, ROOMS, STAIRCASE, STAIRWELL, WALL_COLLIDERS, type Rect,
 } from './hospital-layout';
 
 export const box = (r: Rect) => ({ x: r.minX, y: r.minZ, width: r.maxX - r.minX, height: r.maxZ - r.minZ });
@@ -31,13 +32,64 @@ export const LIGHT_PLAN: PlanTheme = {
 };
 
 /** Floors, room zones, furniture and walls in world meters: SVG x is world X, SVG y is world Z, north is up. */
-export function PlanBase({ theme, activeRoom }: { theme: PlanTheme; activeRoom: string | null }) {
+export function PlanBase({ theme, activeRoom, floor = 0 }: { theme: PlanTheme; activeRoom: string | null; floor?: 0 | 1 }) {
+  if (floor === 1) {
+    return (
+      <>
+        {/* Subtle dimmed lobby outline below the first-floor balcony */}
+        <rect {...box({ ...LOBBY, minZ: 2.8 })} fill={theme.plaza} fillOpacity={0.5} />
+        <rect {...box({ ...CORRIDOR, minX: -6.5, maxX: 6.5, maxZ: 2.8 })} fill={theme.floor} />
+        {/* Stairwell opening with clean step lines and down arrow */}
+        <rect {...box(STAIRWELL)} fill={theme.plaza} stroke="#14b8a6" strokeWidth={0.3} />
+        {Array.from({ length: 7 }, (_, i) => {
+          const z = STAIRCASE.endZ + ((i + 1) * (STAIRCASE.startZ - STAIRCASE.endZ)) / 8;
+          return <line key={i} x1={STAIRCASE.minX} y1={z} x2={STAIRCASE.maxX} y2={z} stroke={theme.wall} strokeOpacity={0.45} strokeWidth={0.18} />;
+        })}
+        <text
+          x={0} y={(STAIRCASE.startZ + STAIRCASE.endZ) / 2}
+          fontSize={1.85} fontWeight={800} textAnchor="middle" dominantBaseline="central"
+          fill="#2dd4bf"
+        >
+          ↓ G
+        </text>
+        {FIRST_FLOOR_ROOMS.map((room) => (
+          <g key={room.code}>
+            <rect {...box(room.bounds)} fill={theme.floor} />
+            <rect
+              {...box(room.bounds)}
+              fill={room.doctor.accent}
+              fillOpacity={activeRoom === room.code ? theme.roomOpacity * 1.8 : theme.roomOpacity}
+            />
+          </g>
+        ))}
+        {FIRST_FLOOR_WALL_COLLIDERS.map((c) => (
+          c.kind === 'wall' || c.kind === 'wood' || c.kind === 'glass'
+            ? <rect key={c.id} {...box(c)} fill={theme[c.kind]} />
+            : null
+        ))}
+      </>
+    );
+  }
+
   return (
     <>
       <rect {...box(PLAZA)} fill={theme.plaza} />
       <rect {...box({ ...LOBBY, minZ: 2.8 })} fill={theme.floor} />
       <rect {...box({ ...CORRIDOR, minX: -6.5, maxX: 6.5, maxZ: 2.8 })} fill={theme.floor} />
-      {ROOMS.map((room) => (
+      {/* Central staircase leading up to First Floor */}
+      <rect {...box(STAIRWELL)} fill={theme.plaza} stroke="#14b8a6" strokeWidth={0.3} />
+      {Array.from({ length: 7 }, (_, i) => {
+        const z = STAIRCASE.endZ + ((i + 1) * (STAIRCASE.startZ - STAIRCASE.endZ)) / 8;
+        return <line key={i} x1={STAIRCASE.minX} y1={z} x2={STAIRCASE.maxX} y2={z} stroke={theme.wall} strokeOpacity={0.55} strokeWidth={0.18} />;
+      })}
+      <text
+        x={0} y={(STAIRCASE.startZ + STAIRCASE.endZ) / 2}
+        fontSize={1.75} fontWeight={800} textAnchor="middle" dominantBaseline="central"
+        fill="#2dd4bf"
+      >
+        1F ↑
+      </text>
+      {GROUND_ROOMS.map((room) => (
         <g key={room.code}>
           <rect {...box(room.bounds)} fill={theme.floor} />
           <rect
@@ -60,11 +112,28 @@ export function PlanBase({ theme, activeRoom }: { theme: PlanTheme; activeRoom: 
   );
 }
 
-/** The same polyline the 3D floor path follows, ending in a pulsing beacon. */
-export function PlanRoute({ waypoint, theme, width }: { waypoint: RoomCode | null; theme: PlanTheme; width: number }) {
+/** Waypoint beacon on the active floor (or highlighting the staircase when the target is on another floor). */
+export function PlanRoute({ waypoint, theme, width, floor = 0 }: { waypoint: RoomCode | null; theme: PlanTheme; width: number; floor?: 0 | 1 }) {
   const room = ROOMS.find(({ code }) => code === waypoint);
   if (!room) return null;
-  const route = guideRoute(room);
+  if (room.floor !== floor) {
+    const stairTarget = floor === 0 ? { x: 0, z: STAIRCASE.startZ } : { x: 0, z: STAIRCASE.endZ };
+    return (
+      <g>
+        <circle
+          cx={stairTarget.x} cy={stairTarget.z} r={width * 3.4} fill="none" stroke="#facc15" strokeWidth={width * 0.75}
+          className="origin-center animate-ping [transform-box:fill-box] motion-reduce:animate-none"
+        />
+        <circle
+          cx={stairTarget.x} cy={stairTarget.z} r={width * 1.6} fill="#facc15"
+          stroke={theme.casing} strokeWidth={width * 0.45}
+        />
+      </g>
+    );
+  }
+  const route = room.floor === 0
+    ? guideRoute(room)
+    : [{ x: 0, z: STAIRCASE.endZ }, { x: 0, z: -10.6 }, { x: room.side * 4.3, z: -10.6 }, { x: room.side * 4.3, z: room.door.z }, room.door];
   const end = route[route.length - 1];
   const line = {
     points: route.map((p) => `${p.x.toFixed(2)},${p.z.toFixed(2)}`).join(' '),

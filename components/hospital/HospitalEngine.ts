@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { MouthPose } from '@/lib/lip-sync';
 import {
-  CAMERA_ARRIVAL, CAMERA_START, ENTRANCE, ENTRANCE_DOOR_COLLIDER, EYE_HEIGHT, ROOMS, STATIC_COLLIDERS, zoneAt,
+  CAMERA_ARRIVAL, CAMERA_START, ENTRANCE, ENTRANCE_DOOR_COLLIDER, EYE_HEIGHT,
+  FIRST_FLOOR_COLLIDERS, FIRST_FLOOR_Y, ROOMS, STAIRCASE, STAIR_RAMP_COLLIDERS, STATIC_COLLIDERS,
+  onStairFootprint, stairElevationAt, zoneAt,
   type Collider, type HospitalRoom, type TriggerZone, type Vec2,
 } from './hospital-layout';
 import { CameraGlide, SEAT_SECONDS, STAND_SECONDS, seatPath, standPath } from './ConsultationCamera';
@@ -12,8 +14,9 @@ import { FloorGuidePath } from './FloorGuidePath';
 import { SlidingGlassDoor } from './SlidingGlassDoor';
 import { StaffCast, type StaffTarget } from './StaffCast';
 import { VisitorCrowd } from './VisitorCrowd';
-import { buildClinicWings, type RoomDoor } from './build-clinic-wings';
+import { buildClinicWings, type FloorPerson, type RoomDoor } from './build-clinic-wings';
 import { buildExterior } from './build-exterior';
+import { buildFirstFloor } from './build-first-floor';
 import { addLights } from './build-lights';
 import { buildLobby } from './build-lobby';
 import { createMaterials, disposeScene } from './scene-kit';
@@ -22,6 +25,8 @@ export type HospitalPhase = 'outside' | 'entering' | 'inside';
 
 export interface HospitalFrame {
   player: Vec2;
+  floor: 0 | 1;
+  floorY: number;
   yaw: number;
   visitors: readonly Vec2[];
   /** Door centre in CSS pixels, or null when it is behind the camera. */
@@ -77,6 +82,8 @@ export class HospitalEngine {
   private readonly resizeObserver: ResizeObserver;
   private readonly anchor = new THREE.Vector3();
   private phase: HospitalPhase = 'outside';
+  private floor: 0 | 1 = 0;
+  private onStairs = false;
   private zone: TriggerZone | null = null;
   private activeRoom: HospitalRoom | null = null;
   private walk: Walk | null = null;
@@ -112,9 +119,10 @@ export class HospitalEngine {
     addLights(this.scene);
     buildExterior(this.scene, materials);
     const { receptionist } = buildLobby(this.scene, materials);
-    const { doors, doctors } = buildClinicWings(this.scene, materials);
-    this.roomDoors = doors;
-    this.staff = new StaffCast(this.scene, receptionist, doctors);
+    const groundWing = buildClinicWings(this.scene, materials);
+    const firstFloor = buildFirstFloor(this.scene, materials);
+    this.roomDoors = [...groundWing.doors, ...firstFloor.doors];
+    this.staff = new StaffCast(this.scene, receptionist, [...groundWing.doctors, ...firstFloor.doctors]);
     this.entrance = new SlidingGlassDoor(materials);
     this.scene.add(this.entrance.group);
     this.crowd = new VisitorCrowd(this.scene);
@@ -263,33 +271,81 @@ export class HospitalEngine {
     else if (this.glide) this.advanceGlide(this.glide, dt);
     else if (!this.consultingRoom) {
       this.controls.update(dt, this.activeColliders());
+      this.updateElevation(this.controls.position);
       this.controls.applyTo(this.camera);
     }
     const player = this.controls.position;
-    this.crowd.update(dt, player);
-    const people = [player, ...this.crowd.visitors];
-    this.entrance.update(dt, people);
-    for (const door of this.roomDoors) door.update(dt, people);
+    this.crowd.update(dt, this.floor === 0 ? player : { x: 999, z: 999 });
+    const groundPeople = this.floor === 0 && !this.onStairs ? [player, ...this.crowd.visitors] : this.crowd.visitors;
+    this.entrance.update(dt, groundPeople);
+    const player3D: FloorPerson = { x: player.x, z: player.z, y: this.controls.floorY };
+    const doorPeople: FloorPerson[] = [player3D, ...this.crowd.visitors];
+    for (const door of this.roomDoors) door.update(dt, doorPeople);
     this.guide.update(dt, time / 1000);
 
-    if (this.phase === 'outside' && player.z < ENTRANCE.z - 0.6) this.setPhase('inside');
-    else if (this.phase === 'inside' && player.z > ENTRANCE.z + 0.6) this.setPhase('outside');
+    if (this.floor === 0) {
+      if (this.phase === 'outside' && player.z < ENTRANCE.z - 0.6) this.setPhase('inside');
+      else if (this.phase === 'inside' && player.z > ENTRANCE.z + 0.6) this.setPhase('outside');
+    }
     this.updateZone(player);
     this.updateHover();
     this.staff.update(dt, time / 1000, this.camera.position);
     this.renderer.render(this.scene, this.camera);
     this.callbacks.onFrame({
       player,
+      floor: this.floor,
+      floorY: this.controls.floorY,
       yaw: this.controls.yaw,
       visitors: this.crowd.visitors,
       doorAnchor: this.projectDoor(),
     });
   };
 
+  private updateElevation(p: Vec2): void {
+    const insideRamp = onStairFootprint(p);
+    if (!this.onStairs) {
+      if (insideRamp) {
+        const enteringFromBottom = this.floor === 0 && p.z <= STAIRCASE.startZ + 0.08 && p.z >= STAIRCASE.startZ - 0.9;
+        const enteringFromTop = this.floor === 1 && p.z >= STAIRCASE.endZ - 0.08 && p.z <= STAIRCASE.endZ + 0.9;
+        if (enteringFromBottom || enteringFromTop) {
+          this.onStairs = true;
+        }
+      }
+    }
+    if (this.onStairs) {
+      if (p.z > STAIRCASE.startZ + 0.08) {
+        this.onStairs = false;
+        this.floor = 0;
+        this.controls.floorY = 0;
+      } else if (p.z < STAIRCASE.endZ - 0.08) {
+        this.onStairs = false;
+        this.floor = 1;
+        this.controls.floorY = FIRST_FLOOR_Y;
+      } else {
+        this.controls.floorY = stairElevationAt(p);
+        this.floor = this.controls.floorY >= FIRST_FLOOR_Y * 0.55 ? 1 : 0;
+      }
+    } else {
+      this.controls.floorY = this.floor === 1 ? FIRST_FLOOR_Y : 0;
+    }
+  }
+
   private activeColliders(): Collider[] {
+    if (this.onStairs) {
+      return [...STAIR_RAMP_COLLIDERS];
+    }
+    if (this.floor === 1) {
+      const colliders = [...FIRST_FLOOR_COLLIDERS];
+      for (const door of this.roomDoors) {
+        if (door.collider.floor === 1 && !door.isPassable) colliders.push(door.collider);
+      }
+      return colliders;
+    }
     const colliders = [...STATIC_COLLIDERS];
     if (!this.entrance.isPassable) colliders.push(ENTRANCE_DOOR_COLLIDER);
-    for (const door of this.roomDoors) if (!door.isPassable) colliders.push(door.collider);
+    for (const door of this.roomDoors) {
+      if ((door.collider.floor ?? 0) === 0 && !door.isPassable) colliders.push(door.collider);
+    }
     return colliders;
   }
 
@@ -348,7 +404,7 @@ export class HospitalEngine {
   private readonly handleClick = (ndc: THREE.Vector2) => {
     if (!this.isIdle) return;
     this.raycaster.setFromCamera(ndc, this.camera);
-    const target = this.staff.pick(this.controls.position, this.raycaster);
+    const target = this.staff.pick(this.controls.position, this.controls.floorY, this.raycaster);
     if (target) this.engage(target);
     else if (!this.hitsEntrance(ndc)) return;
     else if (this.phase === 'outside') this.enter();
@@ -356,9 +412,9 @@ export class HospitalEngine {
   };
 
   private updateHover(): void {
-    const { pointer, position } = this.controls;
+    const { pointer, position, floorY } = this.controls;
     if (pointer) this.raycaster.setFromCamera(pointer, this.camera);
-    this.staff.aim(position, pointer && this.raycaster, this.isIdle);
+    this.staff.aim(position, floorY, pointer && this.raycaster, this.isIdle);
     const { hovered, nearby } = this.staff;
     const target = hovered ?? nearby;
     if (target !== this.staffTarget) {
@@ -384,7 +440,7 @@ export class HospitalEngine {
   }
 
   private updateZone(player: Vec2): void {
-    const zone = zoneAt(player);
+    const zone = zoneAt(player, this.controls.floorY);
     if (zone === this.zone) return;
     this.zone = zone;
     this.callbacks.onZone(zone);

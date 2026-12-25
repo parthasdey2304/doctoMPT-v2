@@ -7,13 +7,13 @@ export const STAND_SECONDS = 0.6;
 const SEATED_EYE_HEIGHT = 1.32;
 
 /** Doctor's face, which the camera settles on. */
-export function doctorFace({ doctorSpot }: HospitalRoom): THREE.Vector3 {
-  return new THREE.Vector3(doctorSpot.x, 1.3, doctorSpot.z);
+export function doctorFace({ doctorSpot, floorY }: HospitalRoom): THREE.Vector3 {
+  return new THREE.Vector3(doctorSpot.x, floorY + 1.3, doctorSpot.z);
 }
 
 /** Path from the player to the patient's side of the desk, using the doorway and walking round the desk. */
 export function seatPath(room: HospitalRoom, from: Vec2, eyeY: number): THREE.Vector3[] {
-  const { desk, door, facing, bounds } = room;
+  const { desk, door, facing, bounds, floorY } = room;
   const points = [new THREE.Vector3(from.x, eyeY, from.z)];
   if (!contains(bounds, from)) {
     if (Math.abs(from.z - door.z) > 0.45) points.push(new THREE.Vector3(door.x + facing * 0.4, eyeY, door.z));
@@ -22,7 +22,7 @@ export function seatPath(room: HospitalRoom, from: Vec2, eyeY: number): THREE.Ve
     const around = from.z < desk.z ? -1.5 : 1.5;
     points.push(new THREE.Vector3(desk.x + facing * 0.5, eyeY, desk.z + around));
   }
-  points.push(new THREE.Vector3(desk.x + facing * 1.05, SEATED_EYE_HEIGHT, desk.z));
+  points.push(new THREE.Vector3(desk.x + facing * 1.05, floorY + SEATED_EYE_HEIGHT, desk.z));
   return points;
 }
 
@@ -66,7 +66,7 @@ export class CameraGlide {
     this.controls.yaw = this.from.yaw + this.turn * eased;
     this.controls.pitch = THREE.MathUtils.lerp(this.from.pitch, this.endPitch, eased);
     this.controls.applyTo(camera);
-    camera.position.y = Math.min(position.y, EYE_HEIGHT + 0.02);
+    camera.position.y = Math.min(position.y, this.controls.floorY + EYE_HEIGHT + 0.02);
     return t >= 1;
   }
 }

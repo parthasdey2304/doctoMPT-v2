@@ -25,7 +25,7 @@ import {
   buildReceptionistInstruction,
   resolveHospitalDoctorVoice,
 } from './hospital-consultation-helpers';
-import { RECEPTION, ROOMS, type TriggerZone, type Vec2 } from './hospital-layout';
+import { RECEPTION, ROOMS, STAIRCASE, type TriggerZone, type Vec2 } from './hospital-layout';
 import { InRoomLiveBar } from './InRoomLiveBar';
 import type { PatientIntake } from './ReceptionModal';
 import type { StaffTarget } from './StaffCast';
@@ -47,7 +47,7 @@ const LivePrescriptionCard = dynamic(
 
 type ActiveSpeaker = 'none' | 'reception' | HospitalDoctor;
 
-const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203'];
+const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203', '301', '302'];
 
 const WALK_IN: PatientIntake = {
   name: 'Guest Patient',
@@ -86,11 +86,13 @@ export default function HospitalExperience() {
   const patientIntakeRef = useRef<PatientIntake | null>(null);
   const isConnectedRef = useRef(false);
   const waypointRef = useRef<RoomCode | null>(null);
+  const playerFloorRef = useRef<0 | 1>(0);
   // Tracks a room where the user explicitly tapped End so we don't instantly auto-re-dial until they leave and re-enter
   const endedRoomRef = useRef<RoomCode | null>(null);
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [phase, setPhase] = useState<HospitalPhase>('outside');
+  const [playerFloor, setPlayerFloor] = useState<0 | 1>(0);
   const [zone, setZone] = useState<TriggerZone | null>(null);
   const [doorHover, setDoorHover] = useState(false);
   const [isLookActive, setIsLookActive] = useState(false);
@@ -547,7 +549,11 @@ export default function HospitalExperience() {
   }, [handleGenerateRx]);
 
   const handleFrame = useCallback((frame: HospitalFrame) => {
-    const { player, yaw, visitors, doorAnchor } = frame;
+    const { player, floor, floorY, yaw, visitors, doorAnchor } = frame;
+    if (floor !== playerFloorRef.current) {
+      playerFloorRef.current = floor;
+      setPlayerFloor(floor);
+    }
     placeMarker(playerRef.current, clampToRadar(player), yaw);
     const activeWp = waypointRef.current;
     const slotEl = arrowSlotRef.current;
@@ -555,12 +561,20 @@ export default function HospitalExperience() {
     if (activeWp && slotEl && rotEl) {
       const targetRoom = ROOMS.find((r) => r.code === activeWp);
       if (targetRoom) {
+        // When on a different floor than the destination, guide via the central staircase first!
+        const crossFloor = targetRoom.floor !== floor;
+        const aimX = crossFloor ? 0 : targetRoom.door.x;
+        const aimZ = crossFloor
+          ? floor === 0
+            ? STAIRCASE.startZ
+            : STAIRCASE.endZ
+          : targetRoom.door.z;
         const fx = -Math.sin(yaw);
         const fz = -Math.cos(yaw);
         const rx = Math.cos(yaw);
         const rz = -Math.sin(yaw);
-        const dx = targetRoom.door.x - player.x;
-        const dz = targetRoom.door.z - player.z;
+        const dx = aimX - player.x;
+        const dz = aimZ - player.z;
         const dist = Math.hypot(dx, dz);
         const fwd = dx * fx + dz * fz;
         const right = dx * rx + dz * rz;
@@ -575,7 +589,10 @@ export default function HospitalExperience() {
         slotEl.style.left = `${(50 + lateral * 38).toFixed(1)}%`;
         rotEl.style.transform = `rotate(${deg.toFixed(1)}deg)`;
         if (arrowDistRef.current) {
-          arrowDistRef.current.textContent = `${Math.max(0, Math.round(dist))}m`;
+          const rounded = Math.max(0, Math.round(dist));
+          arrowDistRef.current.textContent = crossFloor
+            ? `Stairs ${targetRoom.floor === 1 ? '↑ 1F' : '↓ G'} · ${rounded}m`
+            : `${rounded}m`;
         }
       }
     }
@@ -601,7 +618,7 @@ export default function HospitalExperience() {
         player.x - RECEPTION.receptionist.x,
         player.z - RECEPTION.receptionist.z
       );
-      if (dist > 4.6) {
+      if (floorY > 1.8 || dist > 4.6) {
         silenceRef.current(false);
         const wp = waypointRef.current;
         if (wp) prewarmDoctorRef.current(wp);
@@ -615,6 +632,7 @@ export default function HospitalExperience() {
       const room = ROOMS.find((r) => r.code === currentSpeaker.roomCode);
       if (room) {
         const outsideBounds =
+          Math.abs(floorY - room.floorY) > 1.8 ||
           player.x < room.bounds.minX - 0.15 ||
           player.x > room.bounds.maxX + 0.15 ||
           player.z < room.bounds.minZ - 0.15 ||
@@ -840,6 +858,7 @@ export default function HospitalExperience() {
             <HospitalMinimap
               zone={zone}
               waypoint={waypoint}
+              floor={playerFloor}
               expanded={mapExpanded}
               playerRef={playerRef}
               visitorsRef={visitorsRef}

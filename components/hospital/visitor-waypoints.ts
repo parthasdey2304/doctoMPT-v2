@@ -1,4 +1,4 @@
-import { ROOMS, type Vec2 } from './hospital-layout';
+import { GROUND_ROOMS, type Vec2 } from './hospital-layout';
 
 export type WaypointRole = 'outside' | 'transit' | 'reception' | 'lounge' | 'room';
 
@@ -34,16 +34,18 @@ const SEEDS: Seed[] = [
   ['pass-e', 5, 4.2, 'transit', ['lobby-e', 'hall-1-e']],
 ];
 
-const hallSeeds: Seed[] = ROOMS.flatMap((room): Seed[] => {
+const hallSeeds: Seed[] = GROUND_ROOMS.flatMap((room): Seed[] => {
   const row = Number(room.code[2]);
   const tag = room.side === -1 ? 'w' : 'e';
   const other = room.side === -1 ? 'e' : 'w';
   const hall = `hall-${row}-${tag}`;
-  const links = [`hall-${row}-${other}`, `door-${room.code}`];
+  // Row 2 flanks the central staircase (X in [-2.1, 2.1], Z in [-9.0, -2.5]), so no cross-link there.
+  const links = row === 2 ? [`door-${room.code}`] : [`hall-${row}-${other}`, `door-${room.code}`];
   links.push(row === 1 ? `pass-${tag}` : `hall-${row - 1}-${tag}`);
   if (row < 3) links.push(`hall-${row + 1}-${tag}`);
+  const laneX = row === 2 ? room.side * 3.4 : room.side * 2.8;
   return [
-    [hall, room.side * 2.6, room.door.z, 'transit', links],
+    [hall, laneX, room.door.z, 'transit', links],
     [`door-${room.code}`, room.side * 4.9, room.door.z - 1.2, 'room', [hall], room.door],
   ];
 });
