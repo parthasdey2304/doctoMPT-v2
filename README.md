@@ -1,222 +1,232 @@
-# DoctoMPT - Dr. DoctoMPT Medical Consultation & Prescription Platform
+# DoctoMPT — Real-Time AI Doctor & Interactive 3D Hospital Platform
 
-A production-grade, low-latency Medical Consultation & AI Doctor platform featuring a **Next.js (App Router, TypeScript, Bun)** frontend deployed on Vercel and a dedicated **AWS EC2 Backend** powered by **LangGraph**, **Gemini 3.5 Flash LITE**, **Gemini 3.8 Flash LIVE**, **Neo4j Hybrid GraphRAG**, and **Live Indian Pharmacy Tools (Tata 1mg & PharmEasy)**.
+**DoctoMPT** is a full-stack virtual healthcare consultation platform built with **Next.js 16 (App Router, Turbopack, TypeScript)**, **Bun**, **Three.js**, **Gemini 4 Live**, **Gemini 3.5 Flash Lite**, **Hugging Face Medical OCR**, and **Firebase Cloud Firestore** — deployed live at **[https://doctompt-v2.vercel.app](https://doctompt-v2.vercel.app)**.
+
+It combines two primary consultation experiences in one web app:
+1. **`/` — Live Doctor:** Real-time bidirectional voice + live camera consultation with **Dr. DoctoMPT, AI MBBS**, prescription/lab report OCR ingestion, automatic A4 portrait PDF prescription generation, and persistent consultation history.
+2. **`/hospital` — Interactive 3D Medical Center:** A walkable two-floor **Three.js** American medical center with motorized dual-sliding glass doors, a live AI Receptionist for voice triage and routing, **8 specialist chambers** (Ground & First Floor), animated visitors, real-time lip-sync, and seamless in-room Gemini 4 Live consultations.
 
 ---
 
-## 🏗 End-to-End System Architecture
+## 📸 Screenshots
+
+### Interactive 3D Hospital (`/hospital`)
+
+**Exterior Glass Plaza & Motorized Dual-Sliding Entrance**
+![DoctoMPT Medical Center 3D Exterior Entrance](./public/screenshots/hospital-entrance.png)
+
+**Interior Lobby & Live AI Reception Desk**
+![DoctoMPT Medical Center 3D Reception Lobby](./public/screenshots/hospital-reception.png)
+
+### Live Doctor Consultation (`/`)
+![Dr. DoctoMPT Live Doctor Home Screen](./public/screenshots/live-doctor-home.png)
+
+---
+
+## 🧭 Application Routes
+
+| Route | Purpose |
+| :--- | :--- |
+| **`/`** | **Live Doctor (Default Home):** Real-time `gemini-4-live` voice + webcam consultation with **Dr. DoctoMPT, AI MBBS**, live word-by-word captions, WebP camera snapshots inline in chat, OCR uploads for physical prescriptions and lab reports, A4 portrait PDF prescription export, and automatic Firestore saving. |
+| **`/hospital`** | **3D Interactive Hospital:** Walkable two-story Three.js medical center with automatic glass doors, live voice Receptionist triage, 8 specialist consultation rooms across Ground & First Floors, animated crowd, circular minimap with `G`/`1F` floor toggle, yellow directional arrow navigation, and instant in-room Gemini 4 Live consultations. |
+| **`/live-doctor`** | Direct alias for the Live Doctor consultation workspace. |
+| **`/old-doctor`** | Legacy consultation route powered by `gemini-3.8-live` and the original doctor interface. |
+| **`/records`** | **Medical Records & History:** Browse saved consultations from Firebase Cloud Firestore, view generated prescriptions and captured WebP clinical images, and resume previous patient conversations with memory retained across reconnects. |
+
+---
+
+## 🏥 Interactive 3D Hospital (`/hospital`)
+
+Built with **Three.js (`^0.188.0`)** and modular scene builders under `components/hospital/`, sharing a single coordinate source of truth (`hospital-layout.ts`) across 3D geometry, collision detection, NPC routing, and the 2D minimap.
+
+### Highlights
+- **Motorized Dual-Sliding Glass Entrance (`SlidingGlassDoor.ts`):** Overhead aluminum drive header, motion sensor LED, frosted safety stripes, and automatic dual-leaf opening triggered by both animated visitors and player clicks. Clicking `"Click Glass Entrance to Enter Hospital"` smoothly glides the camera through the atrium right up to the Reception Desk.
+- **Two-Floor Layout & Central Staircase (`build-first-floor.ts`):** Ground Floor (`Y = 0m`) plaza, lobby, lounge sofas, framed medical knowledge posters (*Daily Health & Wellness Guide* and *Emergency & First Aid Awareness*), and 6 specialist wings, connected by an **18-step terrazzo-and-oak staircase** to the First Floor (`Y = 3.65m`) gallery and 2 additional specialist rooms.
+- **Articulated 3D Staff & Living Crowd (`DoctorRig3D.ts`, `StaffCast.ts`, `VisitorCrowd.ts`):**
+  - Sculpted male and female base bodies (`DoctorBodyProfiles.ts`, `rig-*.ts`) with clothing, blinking, subtle breathing, eye tracking, and **60 FPS real-time lip-sync** driven directly by Gemini audio.
+  - **13 animated visitors** walking both floors via the staircase, lounging on lobby sofas, and visiting non-reserved doctor chambers while keeping the Reception-assigned room and whichever room the player is inside strictly exclusive.
+  - Continuous ramp elevation (`visitorStairY`) prevents sunken ankles on step nosings, nearest-face cheek-wall bounds keep ground walkers outside the staircase underside, and a 2-pass symmetric separation solver prevents overlapping walkers.
+- **Live Voice Receptionist & Binary Voice Lock:**
+  - Gemini 4 Live pre-connects in silent standby and wakes automatically when you reach Reception or walk inside a doctor's chamber — and smoothly returns to silent muted standby when you step away.
+  - Receptionist collects name, age, optional gender, and symptoms (via voice or the `[E]` check-in modal), then invokes `route_patient_to_doctor` to set your active room waypoint and reserve that chamber.
+  - **Strict binary voice mapping:** All male doctors use **`Charon`**; the Receptionist and all female doctors use **`Aoede`**.
+- **Navigation & Controls:**
+  - **Desktop / Laptop:** `W A S D` / Arrow keys walk · `Space` jump · `Left-Click` toggles Valorant-style look mode · `Right-Click` selects doors/staff · `E` opens chat/check-in form · compact on-screen directional pad.
+  - **Phone / Tablet:** Dual-circle PUBG/BGMI-style virtual joystick (`MobileJoystick.tsx`), full-width compact bottom voice bar, vertical `3:4` expandable live camera PiP with front/rear camera switching, and 1-line live captions.
+  - **Minimap & Wayfinding:** Expandable top-left circular minimap (`HospitalMinimap.tsx`) with `G` / `1F` floor toggle plus a 60 FPS animated top-center **yellow directional arrow** that tracks cross-floor stair routes and updates left/center/right/behind dynamically as you turn.
+- **In-Character Boundary Reaction (`gaze-callout.ts`):** For male patients (default; disabled if patient selects `Female` at Reception check-in or mentions it verbally), sustained gazing (`>1.2s`) at a female doctor's or Receptionist's chest or lower torso/back triggers an immediate alert toast, smooth turn-to-face reaction with eye contact (`5.5s`), and a firm in-character live voice reminder redirecting back to the consultation.
+
+### Specialist Directory (All 8 Rooms)
+
+| Room | Floor | Department | Doctor | Specialty | Gender | Voice |
+| :--- | :---: | :--- | :--- | :--- | :---: | :---: |
+| **101** | Ground | General Medicine | Dr. Rohan Kulkarni | General Physician | Male | `Charon` |
+| **102** | Ground | Pediatrics | Dr. Ananya Nair | Pediatrician | Female | `Aoede` |
+| **103** | Ground | Gynecology | Dr. Kavita Iyer | Gynecologist | Female | `Aoede` |
+| **201** | Ground | Cardiology | Dr. Arjun Mehta | Cardiologist | Male | `Charon` |
+| **202** | Ground | Orthopedics | Dr. Vikram Rao | Orthopedic Surgeon | Male | `Charon` |
+| **203** | Ground | Neurology | Dr. Meera Deshmukh | Neurologist | Female | `Aoede` |
+| **301** | First | Nutrition | Dr. Siddharth Verma | Nutritionist | Male | `Charon` |
+| **302** | First | Urology | Dr. Nandini Kulkarni | Urologist | Female | `Aoede` |
+
+---
+
+## 🩺 Live Doctor Consultation (`/`)
+
+- **Real-Time Multimodal AI (`hooks/useLiveDoctor.ts`):** Powered by **`gemini-4-live`** over WebSocket with native audio replies, barge-in interruption, continuous camera frame streaming, and live voice/text transcripts for both patient and doctor.
+- **Snap & Ask Fallback (`/api/live-doctor-vision`):** One-shot REST image analysis using **`gemini-2.5-flash`** when outside a live WebSocket session.
+- **Camera Switching & Inline WebP Snapshots:**
+  - Mobile front/rear camera switching with HAL release fallback and desktop multi-camera device picker (internal webcam, OBS Virtual Camera, linked phone camera).
+  - Clinical snapshots are saved as `.webp` images, displayed directly inside Doctor Chat with a centered lightbox modal, and persisted with the consultation record.
+- **Prescription & Lab Report OCR:** Dedicated **`Upload Doctor Prescription`** and **`Upload Lab and Tests`** actions accepting images (`JPG`, `JPEG`, `PNG`, `WEBP`, `HEIC`, `SVG`, etc.) and multi-page PDFs, powered by Hugging Face Medical Practitioner OCR (`lib/hf-medical-ocr.ts`, `lib/prescription-ocr.ts`, `lib/lab-report-ocr.ts`) and injected directly into the live doctor's clinical context.
+- **Prescription Generator & A4 PDF Export (`/api/generate-prescription`):** Uses **`gemini-3.5-flash-lite`** (with instant local synthesizer fallback) to produce a structured NMC-aligned multi-page A4 portrait prescription card (`LivePrescriptionCard.tsx`) and downloadable PDF (`lib/prescription-pdf.ts` + `jsPDF`).
+- **Multilingual Support:** Supports `Doctor will understand` (auto-detect), `English`, `Hinglish`, and `Benglish` — keeping all drug molecules, brands, and dosages strictly in English.
+- **Clinical Consultation Invariants (`.agents/rules/clinical-consultation-invariants.md`):** Immediate doctor greeting, patient name/age check (skipped inside `/hospital` if Reception already collected them), inquiry into prior physical doctor visits and lab reports, respectful clinical triage for sensitive/intimate anatomy descriptions, explicit wrap-up question, and confirmation-gated automatic prescription generation & PDF download.
+
+---
+
+## 🏗 System Architecture
 
 ```mermaid
 flowchart TD
-    User(["👤 Patient (Browser / Mic / Chat)"])
+    User(["Patient (Browser / Mic / Camera / Touch)"])
 
-    subgraph VercelFrontend ["Frontend: Next.js + Bun (Vercel)"]
-        UI["Web UI / Audio Consultation / Scanner"]
-        VoiceModel["gemini-3.8-flash-live (Live WebSocket Audio)"]
-        PDFGen["Prescription Generator & PDF Renderer (jsPDF)"]
-        APIClient["AWS Backend Connector (lib/aws-backend-client.ts)"]
-        UI --> VoiceModel
-        UI --> APIClient
-        UI --> PDFGen
+    subgraph Frontend ["Next.js 16 + React 19 + Bun (Vercel)"]
+        Home["/ & /live-doctor<br/>Live Doctor UI"]
+        Hospital["/hospital<br/>Three.js 3D Medical Center"]
+        Records["/records<br/>Consultation History"]
+        Old["/old-doctor<br/>Legacy Voice Route"]
+        LiveHook["useLiveDoctor.ts<br/>gemini-4-live WebSocket"]
+        PDF["prescription-pdf.ts<br/>A4 Portrait PDF (jsPDF)"]
     end
 
-    subgraph AWSCloud ["AWS EC2 Backend (16.179.171.132)"]
-        FW["UFW Firewall (Default Deny, Only 22/80/443 Open)"]
-        Nginx["Nginx Reverse Proxy & Rate Limiter (CORS: docto-mpt.vercel.app)"]
-        FastAPI["FastAPI Application (Uvicorn @ 127.0.0.1:8000)"]
-        
-        subgraph LangGraphEngine ["LangGraph Stateful Clinical Agent"]
-            StateCheck["Thread MemorySaver (Session State)"]
-            DoctorAgent["Doctor Agent Node (Gemini 3.5 Flash LITE)"]
-            ToolRouter{"Tool Calling Condition"}
-            ToolExec["Pharmacy Tool Node"]
-            RxNode["NMC Prescription Schema Generator"]
-        end
-
-        subgraph GraphRAG ["Neo4j Local Hybrid GraphRAG (127.0.0.1:7687)"]
-            VectorIndex[("Neo4j Vector Index (text-embedding-004)")]
-            GraphDB[("Neo4j Graph (Medicine -> Salt -> Substitute)")]
-            KaggleData[("Kaggle Indian Medicines Dataset")]
-        end
-
-        subgraph ExternalAPIs ["Real-Time Pharmacy Feeds"]
-            OneMg["Tata 1mg Live API (Pricing, Salts, Packs)"]
-            PharmEasy["PharmEasy Live API (Stock, CDSCO Brands)"]
-        end
-
-        FW --> Nginx
-        Nginx --> FastAPI
-        FastAPI --> LangGraphEngine
-        DoctorAgent --> ToolRouter
-        ToolRouter -- "Tool Calls" --> ToolExec
-        ToolExec --> OneMg
-        ToolExec --> PharmEasy
-        ToolExec --> GraphRAG
-        ToolExec --> DoctorAgent
-        ToolRouter -- "Finished" --> RxNode
+    subgraph APIRoutes ["Next.js API Routes (Vercel Serverless)"]
+        Token["/api/live-token"]
+        Vision["/api/live-doctor-vision (gemini-2.5-flash)"]
+        Rx["/api/generate-prescription (gemini-3.5-flash-lite)"]
+        OCR["/api/ocr-prescription & /api/ocr-lab-report (HF OCR)"]
+        Save["/api/save-consultation & /api/patient-history"]
+        TTS["/api/elevenlabs-tts"]
     end
 
-    User <==> UI
-    APIClient <== "HTTPS / REST (Strict CORS)" ==> Nginx
+    subgraph DataLayer ["Persistence & Optional Backend"]
+        Firestore[("Firebase Cloud Firestore (doctompt-emr)")]
+        Supa[("Supabase Fallback")]
+        AWS["Optional FastAPI + LangGraph + Neo4j<br/>Hybrid GraphRAG Backend (backend/)"]
+    end
+
+    User <==> Home
+    User <==> Hospital
+    User <==> Records
+    User <==> Old
+    Home --> LiveHook
+    Hospital --> LiveHook
+    LiveHook --> Token
+    LiveHook --> Vision
+    LiveHook --> Rx
+    Rx --> PDF
+    Home --> OCR
+    Save --> Firestore
+    Save -. fallback .-> Supa
+    APIRoutes -. optional .-> AWS
 ```
 
----
+### API Routes Reference
 
-## 🧠 LangGraph Execution Graph
-
-The backend transitions from linear chains to a stateful cyclic **LangGraph**:
-
-```mermaid
-flowchart LR
-    Start([__start__]) --> DoctorNode["doctor_agent<br/>(Gemini 3.5 Flash LITE)"]
-    DoctorNode --> ShouldContinue{"tools_condition"}
-    
-    ShouldContinue -- "Tool Call Emitted" --> ToolsNode["tools<br/>(1mg / PharmEasy / Neo4j)"]
-    ToolsNode --> DoctorNode
-    
-    ShouldContinue -- "Consultation Response Ready" --> EndNode([__end__])
-```
-
-- **State Persistence:** Preserved using `MemorySaver` threads mapped to the consultation `session_id`.
-- **Cyclic Tool Execution:** Gemini autonomously evaluates whether it needs live pricing from Tata 1mg, supply verification from PharmEasy, or clinical indications from the Neo4j Knowledge Graph before synthesizing its final medical guidance.
+| Endpoint | Responsibility |
+| :--- | :--- |
+| `POST /api/live-token` | Issues ephemeral live session credentials for Gemini Live WebSocket connections. |
+| `POST /api/live-doctor-vision` | One-shot multimodal image analysis (`gemini-2.5-flash`). |
+| `POST /api/generate-prescription` | Generates structured prescription JSON (`gemini-3.5-flash-lite` with fast local fallback). |
+| `POST /api/ocr-prescription` | Extracts handwriting, abbreviations (`OD`/`BD`/`TDS`/`SOS`/`1-0-1`), and meds from images/PDFs. |
+| `POST /api/ocr-lab-report` | Parses lab analytes, units, reference intervals, and abnormal flags from images/PDFs. |
+| `POST /api/save-consultation` | Persists transcripts, WebP clinical snapshots, and prescriptions to Firestore (with Supabase fallback). |
+| `GET /api/patient-history` | Retrieves prior patient records & memory so Dr. DoctoMPT remembers returning patients across reconnects. |
+| `POST /api/elevenlabs-tts` | Optional ElevenLabs TTS fallback route. |
 
 ---
 
-## 🔍 What Kind of RAG Is Used?
+## ⚙️ Tech Stack
 
-### **Hybrid GraphRAG (Graph-Enhanced Vector RAG)**
-
-This is **neither a basic chunk-only RAG nor a vectorless RAG**. It combines:
-
-| Component | Mechanism | Role in Clinical Reasoning |
-| :--- | :--- | :--- |
-| **1. Dense Vector RAG** | Google `text-embedding-004` + Neo4j Vector Index (Cosine Similarity) | Matches non-technical patient symptom descriptions, colloquial phrases, or phonetically misspelled Indian brand names. |
-| **2. Knowledge Graph (GraphRAG)** | Neo4j Cypher Graph Relationships (`(:Medicine)-[:HAS_SALT]->(:ChemicalComposition)`) | Resolves active pharmacological salts, detects safe Indian market alternatives/generics (e.g., Calpol vs Dolo), and verifies manufacturers. |
-| **3. Live Pharmacy Tools** | Dynamic API Tool Calling (`search_1mg`, `search_pharmeasy`) | Fetches real-time price points (INR), packaging configurations, and current Indian market availability. |
+- **Framework:** Next.js `16.4.6` (App Router, Turbopack), React `19.3.0`, TypeScript `5`
+- **Runtime & Package Manager:** Bun `1.4.4`
+- **3D Engine:** Three.js `^0.188.0` (`@types/three`)
+- **AI & Multimodal:** `@google/genai` `^3.4.0` (`gemini-4-live`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`, `gemini-3.8-live`) + Hugging Face Medical OCR
+- **Styling & Icons:** Tailwind CSS `4.3.3`, Lucide React `^1.74.0`
+- **PDF Generation:** jsPDF `^4.2.1`
+- **Database & Storage:** Firebase Cloud Firestore (`doctompt-emr`) with `@supabase/supabase-js` fallback
+- **Optional Python Backend (`backend/`):** FastAPI, LangGraph cyclic clinical agent, Neo4j Hybrid GraphRAG, SQLite WAL mode, and Indian pharmacy lookups (Tata 1mg & PharmEasy)
 
 ---
 
-## 🗺️ Archify & Graphify (Codebase Architecture & Knowledge Graph)
+## 🔐 Environment Variables
 
-DoctoMPT utilizes **Archify** for visual architecture call-flow modeling and **Graphify** for AST codebase intelligence without burning LLM context tokens:
+Configure these in `.env.local` for local dev and in Vercel Project Settings for production (never commit secrets):
 
-- **Archify Call-Flow Topology:** Interactive visual mapping of the multi-cloud architecture (Next.js 16 + ElevenLabs v3 Creative TTS + Gemini 3.8 Live + AWS EC2 LangGraph). Open [`graphify-out/architecture_flow.html`](graphify-out/architecture_flow.html) for 16 interactive Mermaid sequence/call diagrams.
-- **Graphify Codebase Knowledge Graph:** Deterministic Abstract Syntax Tree (AST) extraction mapping **449 nodes**, **806 edges**, and **32 functional communities** across Python and TypeScript.
-- **Top God Nodes:** `formatErrorMessage()` (13 edges), `Home()` (11 edges), `get_connection()` (11 edges), `normalizeMedication()` (11 edges), `getSupabaseAdminClient()` (10 edges), `SessionMemoryManager` (9 edges).
+| Variable | Required | Description |
+| :--- | :---: | :--- |
+| `GEMINI_API_KEY` / `GOOGLE_API_KEY` | Yes | Google AI Studio / Gemini API key used by live tokens, vision, and prescription generation. |
+| `FIREBASE_PROJECT_ID` / `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | Recommended | Firebase project ID (`doctompt-emr`). |
+| `FIREBASE_SERVICE_ACCOUNT_JSON` | Recommended | Server-side Firebase Admin credentials for Firestore writes/reads. |
+| `FIREBASE_API_KEY` / `NEXT_PUBLIC_FIREBASE_API_KEY` | Optional | Firebase Web API key. |
+| `HF_TOKEN` / `HUGGINGFACE_API_KEY` | Optional | Hugging Face token for medical prescription & lab report OCR. |
+| `HF_MEDICAL_OCR_MODEL` / `HF_LAB_OCR_MODEL` | Optional | Custom Hugging Face model IDs for prescription/lab OCR. |
+| `ELEVENLABS_API_KEY` | Optional | ElevenLabs fallback voice synthesis. |
+| `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` / `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Optional | Fallback EMR database connection. |
+| `NEXT_PUBLIC_AWS_BACKEND_URL` / `NEXT_PUBLIC_BACKEND_API_KEY` | Optional | Optional FastAPI/LangGraph/Neo4j backend endpoint & API key. |
 
-### Quick Usage:
+---
+
+## 🚀 Local Development (Bun)
+
 ```bash
-# Update AST Knowledge Graph (instant, 0 API tokens)
-python -m graphify update .
+# 1. Install dependencies
+bun install
 
-# Query shortest dependency path between any components
-python -m graphify path "useGeminiLive" "playElevenLabsSpeech"
+# 2. Start the Next.js development server
+bun run dev
 
-# View interactive 2D/3D graph visualization
-start graphify-out/graph.html
+# 3. Verify types, linting, and unit tests
+bun run typecheck
+bun run lint
+bun test
+
+# 4. Production build
+bun run build
 ```
 
-📖 **Full Documentation:** See [docs/ARCHIFY_GRAPHIFY.md](docs/ARCHIFY_GRAPHIFY.md) for the detailed structural topology and community analysis.
-
----
-
-## 🛡 Security & Hardening on AWS EC2
-
-To protect the server against automated exploits, concurrency bottlenecks, and unauthorized access:
-
-1. **UFW Firewall:**
-   - **Default Policy:** Strict `deny incoming`, `allow outgoing`.
-   - **Allowed Ports:** `22` (SSH with connection rate-limiting), `80` (HTTP), `443` (HTTPS).
-   - All internal services (`8000`, `7474`, `7687`) are blocked from external access.
-2. **Nginx Reverse Proxy & Origin Lockdown:**
-   - Enforces CORS whitelisting: only authorized Vercel deployments (`https://docto-mpt.vercel.app`, `https://doctompt.vercel.app`, and `https://doctompt-aws-hybrid.vercel.app`) can access API endpoints.
-   - Built-in rate limiting (`15 req/s`, burst of 30) prevents scraping and slowloris DDoS attacks.
-   - Strips server signatures (`server_tokens off`) and injects OWASP security headers.
-3. **Database Localhost Isolation:**
-   - Neo4j Bolt (`7687`) and HTTP (`7474`) are bound strictly to `127.0.0.1` inside Docker.
-4. **Brute-Force & Stability Defense:**
-   - `fail2ban` dynamically bans offending IPs.
-   - 2GB swap space guarantees memory stability on the `t3.small` AWS instance.
-
----
-
-## 🛡 Production Hardening & Live Verification (AWS EC2 t3.small)
-
-The following backend systems and reliability enhancements have been deployed and verified live on the AWS instance (`3.26.55.253`):
-
-| Layer | Implementation | Verification Status |
-| :--- | :--- | :--- |
-| **SQLite Concurrency & Locking** | Configured `PRAGMA journal_mode = WAL;` (Write-Ahead Logging) & `busy_timeout = 5000;` to enable concurrent reads & writes without table locking | Verified: Active `storage: AWS EC2 SQLite (WAL Mode)` |
-| **Automated Zero-Downtime Backups** | Implemented non-blocking SQLite online backup API (`conn.backup()`) with a 6-hour automated daemon and rotation policy (retaining last 10 snapshots) | Verified: 3 backup snapshots created & verified in `/data/backups/` |
-| **API Rate Limiting** | Added sliding-window IP rate limiters (60 RPM for data routes, 25 RPM for LLM generation) returning standard `HTTP 429 Too Many Requests` | Verified & active |
-| **API Authentication Guard** | Added `X-API-Key` header guard to protect private endpoints from unauthorized public access | Verified & active |
-| **FastAPI & Uvicorn** | Deployed with `doctompt.service` systemd unit running dual workers on port 8000 behind Nginx port 80 | Verified: Systemd service `active (running)` |
-| **Tata 1mg & PharmEasy APIs** | Verified live scraping & catalog fallbacks for Indian medicines (`/api/medicines/1mg`, `/api/medicines/pharmeasy`) | Verified: Both APIs returning verified formulation data |
+Open **`http://localhost:3000`** for Live Doctor, **`http://localhost:3000/hospital`** for the 3D Medical Center, **`http://localhost:3000/records`** for saved records, or **`http://localhost:3000/old-doctor`** for the legacy consultation interface.
 
 ---
 
 ## 📁 Repository Structure
 
-```
+```text
 doctoMPT-v2/
-├── app/                        # Next.js App Router (Frontend)
-│   ├── page.tsx                # Main Consultation Dashboard
-│   └── ...
-├── backend/                    # AWS EC2 Backend Service
-│   ├── app/
-│   │   ├── api/endpoints.py    # FastAPI routes (/api/chat, /api/medicines/*, /api/prescription/*)
-│   │   ├── core/config.py      # App settings & CORS configuration
-│   │   ├── services/
-│   │   │   ├── langgraph_agent.py      # LangGraph stateful cyclic agent
-│   │   │   ├── pharmacy_tools.py       # Tata 1mg, PharmEasy & Neo4j tools
-│   │   │   ├── prescription_service.py # NMC structured prescription generator
-│   │   │   └── neo4j_service.py        # Neo4j Driver & Vector Store
-│   │   └── main.py             # FastAPI entrypoint
-│   ├── data/
-│   │   └── sample_indian_medicines.csv # Kaggle Indian Medicine Dataset
-│   ├── scripts/
-│   │   └── ingest_kaggle_medicines.py  # Neo4j vector embedding ingestion
-│   ├── docker-compose.yml      # Neo4j 5 & FastAPI isolated container setup
-│   ├── Dockerfile              # Python 3.11 backend container
-│   ├── deploy_ec2.sh           # Automated deployment script
-│   └── setup_secure_server.sh  # Security hardening, UFW, & Nginx setup
+├── app/
+│   ├── page.tsx                     # Live Doctor home route (/)
+│   ├── live-doctor/page.tsx         # Live Doctor route (/live-doctor)
+│   ├── hospital/page.tsx            # 3D Interactive Hospital route (/hospital)
+│   ├── old-doctor/page.tsx          # Legacy consultation route (/old-doctor)
+│   ├── records/page.tsx             # Medical records & history (/records)
+│   └── api/                         # Serverless API routes (live token, Rx, OCR, vision, DB)
+├── components/
+│   ├── LiveOcrModal.tsx             # Prescription & lab report OCR modal
+│   ├── LivePrescriptionCard.tsx     # On-screen & downloadable A4 prescription card
+│   ├── ThreeDoctorAvatar.tsx        # 3D doctor avatar for Live Doctor view
+│   └── hospital/                    # Modular Three.js 3D hospital engine, rigs, crowd & HUD
+├── hooks/
+│   ├── useLiveDoctor.ts             # gemini-4-live WebSocket, camera, captions & tools
+│   └── useGeminiLive.ts             # Legacy gemini-3.8-live hook
 ├── lib/
-│   ├── aws-backend-client.ts   # Next.js connector to AWS backend
-│   └── ...
-└── README.md                   # Repository documentation
+│   ├── firebase-db.ts               # Firebase Cloud Firestore client
+│   ├── hf-medical-ocr.ts            # Hugging Face medical OCR integration
+│   ├── prescription-pdf.ts          # jsPDF A4 portrait prescription renderer
+│   ├── lip-sync.ts                  # Real-time audio-to-mouth pose solver
+│   └── patient-memory.ts            # Returning patient history/context builder
+├── public/
+│   ├── hospital/                    # Portraits, PBR textures, and architectural references
+│   └── screenshots/                 # README screenshots (/hospital & /)
+├── backend/                         # Optional FastAPI + LangGraph + Neo4j GraphRAG backend
+└── README.md
 ```
-
----
-
-## 🚀 Getting Started
-
-### 1. Frontend Development (Bun Runtime)
-```bash
-# Install dependencies
-bun install
-
-# Run Next.js locally
-bun run dev
-```
-
-### 2. AWS EC2 Backend (FastAPI + LangGraph + Neo4j)
-```bash
-# Connect to EC2
-ssh -i ~/.ssh/DoctoMPT.pem ubuntu@16.179.171.132
-
-# Ingest Kaggle Indian Medicines into Neo4j
-cd /home/ubuntu/doctompt-backend
-python3 scripts/ingest_kaggle_medicines.py --csv data/sample_indian_medicines.csv
-
-# Launch Dockerized stack
-docker compose up -d --build
-```
-
----
-
-## 📄 Prescription Compliance & EMR
-
-Prescriptions generated through the platform adhere strictly to Indian National Medical Commission (NMC) guidelines:
-- Complete patient vitals (BP, Pulse, SpO2, Temp).
-- Formulations with exact active salts, branded trade names, dosage, duration, and food-relation schedules.
-- Mandatory lifestyle precautions, diagnostic lab orders, and digital physician signatures.
