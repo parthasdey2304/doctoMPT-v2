@@ -11,6 +11,7 @@ import {
   Volume2,
   AlertCircle,
 } from 'lucide-react';
+import type { DoctorVisualState } from '@/types/consultation';
 import type { HospitalDoctor } from './doctors-config';
 
 interface InRoomLiveBarProps {
@@ -19,7 +20,7 @@ interface InRoomLiveBarProps {
   isConnecting: boolean;
   isMuted: boolean;
   isCameraActive: boolean;
-  visualState: 'idle' | 'listening' | 'speaking' | 'thinking';
+  visualState: DoctorVisualState;
   statusText: string;
   errorText: string | null;
   latestDoctorLine: string;
