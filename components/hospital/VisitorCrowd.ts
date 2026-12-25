@@ -42,12 +42,13 @@ class Visitor implements Vec2 {
   private node: string;
   private route: Waypoint[] = [];
   private pause = 0;
-  private blockedFor = 0;
   private heading = 0;
   private gait = Math.random() * 6;
   private stride = 0;
+  private sideX = 0;
+  private sideZ = 0;
   private readonly speed = 1.0 + Math.random() * 0.3;
-  private readonly lane = (Math.random() - 0.5) * 0.36;
+  private readonly lane = (Math.random() - 0.5) * 0.32;
 
   constructor(look: Look, start: string, goal: string, shadow: THREE.Mesh) {
     const origin = WAYPOINTS.get(start) as Waypoint;
@@ -72,12 +73,14 @@ class Visitor implements Vec2 {
     this.route = findRoute(this.node, goals[Math.floor(Math.random() * goals.length)].id);
   }
 
-  update(dt: number, yieldTo: readonly Vec2[]): void {
+  update(dt: number, others: readonly Vec2[]): void {
     const target = this.route[0];
     let moving = 0;
     let facing = this.heading;
     if (this.pause > 0) {
       this.pause -= dt;
+      this.sideX *= Math.max(0, 1 - dt * 5);
+      this.sideZ *= Math.max(0, 1 - dt * 5);
       const look = WAYPOINTS.get(this.node)?.lookAt;
       if (look) facing = Math.atan2(look.x - this.x, look.z - this.z);
     } else if (!target) {
@@ -88,24 +91,87 @@ class Visitor implements Vec2 {
       const dx = goalX - this.x;
       const dz = goalZ - this.z;
       const distance = Math.hypot(dx, dz);
-      facing = Math.atan2(dx, dz);
-      const blocked = distance > 0 && yieldTo.some((p) => {
-        const px = p.x - this.x;
-        const pz = p.z - this.z;
-        const gap = Math.hypot(px, pz);
-        return gap < 0.95 && (px * dx + pz * dz) / (gap * distance + 1e-6) > 0.55;
-      });
-      this.blockedFor = blocked ? this.blockedFor + dt : 0;
-      // Give way briefly, then carry on so nobody gets stuck behind a parked player.
-      moving = blocked && this.blockedFor < 2.5 ? 0 : 1;
-      if (moving) {
-        const step = Math.min(distance, this.speed * dt);
-        if (distance > 1e-4) {
-          this.x += (dx / distance) * step;
-          this.z += (dz / distance) * step;
+      const dirX = distance > 1e-4 ? dx / distance : 0;
+      const dirZ = distance > 1e-4 ? dz / distance : 0;
+      // Right-hand perpendicular to the visitor's forward direction
+      const perpX = -dirZ;
+      const perpZ = dirX;
+
+      // Lateral sidestep avoidance: steer smoothly left/right around oncoming or nearby people,
+      // then relax right back onto the original direction after passing.
+      const AVOID_RANGE = 1.65;
+      const PASS_WIDTH = 0.92;
+      const MIN_SEP = 0.72;
+      let targetSide = 0;
+      let pushX = 0;
+      let pushZ = 0;
+      let speedScale = 1;
+
+      for (const other of others) {
+        const ox = other.x - this.x;
+        const oz = other.z - this.z;
+        const gap = Math.hypot(ox, oz);
+        if (gap < 1e-4 || gap > AVOID_RANGE) continue;
+
+        const ahead = (ox * dirX + oz * dirZ) / gap;
+        const lat = ox * perpX + oz * perpZ;
+
+        // If another person is ahead or beside along our line, shift gently to the clear side
+        if (ahead > -0.3 && Math.abs(lat) < PASS_WIDTH) {
+          const strength = (1 - gap / AVOID_RANGE) * (1 - Math.abs(lat) / PASS_WIDTH);
+          // Nearly head-on: both oncoming walkers drift to their own right (+1) so they never deadlock
+          const passSign = Math.abs(lat) < 0.14 ? 1 : lat > 0 ? -1 : 1;
+          targetSide += passSign * strength * 1.15;
+          if (gap < 0.95 && ahead > 0.35) {
+            speedScale = Math.min(speedScale, 0.72);
+          }
         }
-        if (distance - step < 0.05) this.arrive(target);
+
+        // Soft hard-separation cushion so one character body never passes inside another
+        if (gap < MIN_SEP) {
+          const overlap = (MIN_SEP - gap) / MIN_SEP;
+          pushX -= (ox / gap) * overlap * 1.6;
+          pushZ -= (oz / gap) * overlap * 1.6;
+        }
       }
+
+      targetSide = Math.max(-1.05, Math.min(1.05, targetSide));
+      const blend = Math.min(1, dt * 6);
+      this.sideX += (perpX * targetSide - this.sideX) * blend;
+      this.sideZ += (perpZ * targetSide - this.sideZ) * blend;
+
+      let moveX = dirX * speedScale + this.sideX + pushX;
+      let moveZ = dirZ * speedScale + this.sideZ + pushZ;
+      const moveLen = Math.hypot(moveX, moveZ);
+      if (moveLen > 1e-4) {
+        moveX /= moveLen;
+        moveZ /= moveLen;
+      } else {
+        moveX = dirX;
+        moveZ = dirZ;
+      }
+
+      moving = 1;
+      facing = Math.atan2(moveX, moveZ);
+      const step = Math.min(distance, this.speed * speedScale * dt);
+      if (distance > 1e-4) {
+        this.x += moveX * step;
+        this.z += moveZ * step;
+      }
+
+      // Apply immediate anti-overlap correction even if nearly arrived at a waypoint
+      for (const other of others) {
+        const ox = this.x - other.x;
+        const oz = this.z - other.z;
+        const gap = Math.hypot(ox, oz);
+        if (gap > 1e-4 && gap < MIN_SEP) {
+          const nudge = (MIN_SEP - gap) * 0.5;
+          this.x += (ox / gap) * nudge;
+          this.z += (oz / gap) * nudge;
+        }
+      }
+
+      if (Math.hypot(goalX - this.x, goalZ - this.z) < 0.22) this.arrive(target);
     }
     this.animate(dt, moving, facing);
   }
@@ -188,8 +254,12 @@ export class VisitorCrowd {
 
   update(dt: number, player: Vec2): void {
     this.visitors.forEach((visitor, i) => {
-      // Yielding only to lower indices keeps two people from deadlocking face to face.
-      visitor.update(dt, [player, ...this.visitors.slice(0, i)]);
+      // Check against the player and ALL other visitors so everyone sidesteps cleanly instead of clipping through
+      const others: Vec2[] = [player];
+      for (let j = 0; j < this.visitors.length; j += 1) {
+        if (j !== i) others.push(this.visitors[j]);
+      }
+      visitor.update(dt, others);
     });
   }
 
