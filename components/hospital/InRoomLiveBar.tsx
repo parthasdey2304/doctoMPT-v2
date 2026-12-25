@@ -292,21 +292,31 @@ export function InRoomLiveBar({
                 {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
               </button>
 
-              {!isReception && (
-                <button
-                  type="button"
-                  onClick={onToggleCamera}
-                  title={isCameraActive ? 'Turn off camera' : 'Show camera to doctor'}
-                  aria-label={isCameraActive ? 'Turn off camera' : 'Show camera to doctor'}
-                  className={`p-2 rounded-full border transition-colors cursor-pointer ${
-                    isCameraActive
-                      ? 'bg-teal-500 border-teal-400 text-white'
-                      : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
-                  }`}
-                >
-                  {isCameraActive ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={onToggleCamera}
+                title={
+                  isCameraActive
+                    ? 'Turn off camera'
+                    : isReception
+                    ? 'Show camera to receptionist'
+                    : 'Show camera to doctor'
+                }
+                aria-label={
+                  isCameraActive
+                    ? 'Turn off camera'
+                    : isReception
+                    ? 'Show camera to receptionist'
+                    : 'Show camera to doctor'
+                }
+                className={`p-2 rounded-full border transition-colors cursor-pointer ${
+                  isCameraActive
+                    ? 'bg-teal-500 border-teal-400 text-white'
+                    : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
+                }`}
+              >
+                {isCameraActive ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
+              </button>
 
               <button
                 type="button"

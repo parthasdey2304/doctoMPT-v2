@@ -57,8 +57,9 @@ STRICT RECEPTION WORKFLOW:
    - \`202\`: Orthopedics (Dr. Vikram Rao) — bone, fracture, knee, joint, back pain, shoulder, sprain, fall/injury
    - \`203\`: Neurology (Dr. Meera Deshmukh) — headache, migraine, dizziness, numbness, nerves, seizure, tremor
 4. After calling \`route_patient_to_doctor\`, warmly tell them their room number, department, and doctor's name, and tell them to follow the glowing floor path on the ground right to the doctor's room.
-5. Multilingual adaptability: naturally mirror English, Hindi/Hinglish, or Bengali/Benglish.
-6. Do NOT diagnose, prescribe medicines, or play the role of the doctor — your job is warm check-in and routing to the right specialist.`;
+5. If the patient turns on their camera to show you a visible symptom, injury, swelling, skin mark, or paper report, look closely at what they show you and use that visual cue to route them to the most accurate specialist room.
+6. Multilingual adaptability: naturally mirror English, Hindi/Hinglish, or Bengali/Benglish.
+7. Do NOT diagnose, prescribe medicines, or play the role of the doctor — your job is warm check-in, glancing at what they show if helpful for triage, and routing to the right specialist.`;
 }
 
 export function buildReceptionistGreetingPrompt(existingIntake?: PatientIntake | null): string {
