@@ -297,6 +297,7 @@ export function useLiveDoctor({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const signalCheckTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const triedDeviceIdsRef = useRef<Set<string>>(new Set());
+  const isFlippingCameraRef = useRef(false);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const frameTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -647,9 +648,14 @@ export function useLiveDoctor({
       }
 
       try {
+        const hadStream = Boolean(cameraStreamRef.current);
         if (cameraStreamRef.current) {
           cameraStreamRef.current.getTracks().forEach((t) => t.stop());
           cameraStreamRef.current = null;
+        }
+        // On Android/iOS, give camera HAL a brief moment to release the previous sensor before opening the opposite lens
+        if (hadStream) {
+          await new Promise((resolve) => setTimeout(resolve, 220));
         }
 
         const isDesktop =
@@ -668,21 +674,54 @@ export function useLiveDoctor({
           }
         }
 
-        const videoConstraints: MediaTrackConstraints = {
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+        const buildConstraints = (
+          useExactFacing: boolean,
+          devId: string
+        ): MediaTrackConstraints => {
+          const c: MediaTrackConstraints = isDesktop
+            ? { width: { ideal: 1280 }, height: { ideal: 720 } }
+            : { width: { ideal: 720 }, height: { ideal: 1280 } };
+          if (devId) {
+            c.deviceId = { exact: devId };
+          } else if (isDesktop) {
+            c.facingMode = { ideal: 'user' };
+          } else {
+            c.facingMode = useExactFacing ? { exact: facing } : { ideal: facing };
+          }
+          return c;
         };
 
-        if (deviceIdToUse) {
-          videoConstraints.deviceId = { exact: deviceIdToUse };
-        } else {
-          videoConstraints.facingMode = { ideal: isDesktop ? 'user' : facing };
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: buildConstraints(!isDesktop && !deviceIdToUse, deviceIdToUse),
+            audio: false,
+          });
+        } catch (firstErr) {
+          // Fallback chain for mobile browsers:
+          // - with explicit deviceId: retry plain deviceId without resolution constraints
+          // - without deviceId: exact facingMode -> ideal facingMode -> plain facingMode without resolution
+          if (!isDesktop && deviceIdToUse) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { deviceId: { exact: deviceIdToUse } },
+              audio: false,
+            });
+          } else if (!isDesktop && !deviceIdToUse) {
+            try {
+              stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: { ideal: facing } },
+                audio: false,
+              });
+            } catch {
+              stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: facing },
+                audio: false,
+              });
+            }
+          } else {
+            throw firstErr;
+          }
         }
-
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: videoConstraints,
-          audio: false,
-        });
 
         cameraStreamRef.current = stream;
 
@@ -690,6 +729,14 @@ export function useLiveDoctor({
         const settings = activeTrack?.getSettings?.();
         const activeDeviceId = settings?.deviceId || deviceIdToUse || '';
         const label = activeTrack?.label || (isDesktop ? 'Laptop Camera' : 'Camera');
+        const reportedFacing =
+          settings?.facingMode === 'user' || settings?.facingMode === 'environment'
+            ? settings.facingMode
+            : /front|user|selfie/i.test(label)
+            ? 'user'
+            : /back|rear|environment/i.test(label)
+            ? 'environment'
+            : facing;
 
         if (activeDeviceId) {
           triedDeviceIdsRef.current.add(activeDeviceId);
@@ -698,7 +745,7 @@ export function useLiveDoctor({
         setActiveCameraLabel(label);
         setCameraSignalState('checking');
         setIsCameraActive(true);
-        setCameraFacingMode(facing);
+        setCameraFacingMode(reportedFacing);
 
         // Attach stream immediately to current <video> if mounted
         attachStreamToVideo(videoRef.current);
@@ -724,13 +771,13 @@ export function useLiveDoctor({
           }
 
           // After ~2s still no visible frame: on desktop automatically try another real camera if available
-          const nextCam = isDesktop
-            ? pickPreferredDesktopCamera(updatedCams, triedDeviceIdsRef.current)
-            : updatedCams.find((c) => c.deviceId && !triedDeviceIdsRef.current.has(c.deviceId));
-
-          if (nextCam?.deviceId && !triedDeviceIdsRef.current.has(nextCam.deviceId)) {
-            await startCamera(facing, nextCam.deviceId, true);
-            return;
+          // (Skip auto-switching on mobile so a slow-warming front lens never jumps back to the rear camera)
+          if (isDesktop) {
+            const nextCam = pickPreferredDesktopCamera(updatedCams, triedDeviceIdsRef.current);
+            if (nextCam?.deviceId && !triedDeviceIdsRef.current.has(nextCam.deviceId)) {
+              await startCamera(facing, nextCam.deviceId, true);
+              return;
+            }
           }
 
           setCameraSignalState('blank');
@@ -810,17 +857,79 @@ export function useLiveDoctor({
     }
   }, [cameraFacingMode, refreshVideoDevices, selectedVideoDeviceId, startCamera]);
 
-  // Flip between front and rear camera (great for Android phones & tablets)
+  // Flip between front and rear camera reliably on Android & iOS (matches device labels + exact facingMode fallback + restore on failure)
   const flipCamera = useCallback(async () => {
-    const nextFacing = cameraFacingMode === 'environment' ? 'user' : 'environment';
-    setSelectedVideoDeviceId('');
+    if (isFlippingCameraRef.current) return;
+    isFlippingCameraRef.current = true;
     try {
-      localStorage.removeItem('doctompt_live_camera_id');
-    } catch {
-      // Ignore
+      const currentTrack = cameraStreamRef.current?.getVideoTracks?.()[0];
+      const currentSettings = currentTrack?.getSettings?.();
+      const currentLabel = currentTrack?.label || '';
+      const prevDeviceId = currentSettings?.deviceId || selectedVideoDeviceId || '';
+      const prevFacing: 'user' | 'environment' =
+        currentSettings?.facingMode === 'user' || currentSettings?.facingMode === 'environment'
+          ? currentSettings.facingMode
+          : /front|user|selfie|face/i.test(currentLabel)
+          ? 'user'
+          : /back|rear|environment|world|main/i.test(currentLabel)
+          ? 'environment'
+          : cameraFacingMode;
+
+      const nextFacing: 'user' | 'environment' =
+        prevFacing === 'environment' ? 'user' : 'environment';
+
+      // Enumerate available video inputs so we can pick the true opposite physical lens when browsers ignore facingMode
+      const cams = await refreshVideoDevices();
+      const targetPattern =
+        nextFacing === 'user'
+          ? /front|user|selfie|face/i
+          : /back|rear|environment|world|main/i;
+
+      const matchingByLabel = cams.find(
+        (c) =>
+          c.deviceId &&
+          c.deviceId !== prevDeviceId &&
+          targetPattern.test(c.label || '')
+      );
+      const otherCam = cams.find(
+        (c) =>
+          c.deviceId &&
+          c.deviceId !== prevDeviceId &&
+          c.deviceId !== matchingByLabel?.deviceId
+      );
+
+      setSelectedVideoDeviceId('');
+      try {
+        localStorage.removeItem('doctompt_live_camera_id');
+      } catch {
+        // Ignore
+      }
+
+      // Deduplicated candidate order: label-matched opposite lens -> facingMode (exact->ideal->plain) -> any other lens
+      const candidates: string[] = [];
+      const seen = new Set<string>();
+      const pushCandidate = (id: string) => {
+        if (seen.has(id)) return;
+        seen.add(id);
+        candidates.push(id);
+      };
+      if (matchingByLabel?.deviceId) pushCandidate(matchingByLabel.deviceId);
+      pushCandidate('');
+      if (otherCam?.deviceId) pushCandidate(otherCam.deviceId);
+
+      for (const candidateId of candidates) {
+        const ok = await startCamera(nextFacing, candidateId, candidateId !== candidates[0]);
+        if (ok) return;
+      }
+
+      // If every opposite-lens attempt failed, restore the previous working camera instead of leaving the feed off
+      if (prevDeviceId || prevFacing) {
+        await startCamera(prevFacing, prevDeviceId, true);
+      }
+    } finally {
+      isFlippingCameraRef.current = false;
     }
-    await startCamera(nextFacing, '');
-  }, [cameraFacingMode, startCamera]);
+  }, [cameraFacingMode, refreshVideoDevices, selectedVideoDeviceId, startCamera]);
 
   // Switch to a specific camera device (Google Meet style: internal, OBS, Windows Phone Link, USB cam)
   const selectCamera = useCallback(
