@@ -26,6 +26,10 @@ export const ROUTE_PATIENT_TO_DOCTOR_TOOL = {
         type: Type.STRING,
         description: 'Patient age in years.',
       },
+      patient_gender: {
+        type: Type.STRING,
+        description: 'Patient gender if stated: male or female. Defaults to male.',
+      },
       symptoms: {
         type: Type.STRING,
         description: 'Brief summary of the health issue / symptoms reported by the patient.',
@@ -47,7 +51,7 @@ STRICT RECEPTION WORKFLOW:
 1. Keep every reply short, warm, and natural (1–2 concise sentences).
 2. Collect THREE things conversationally (one step at a time or naturally together):
    - Patient's Name
-   - Patient's Age
+   - Patient's Age (and gender if they mention it; pass \`patient_gender\` as \`female\` only if they identify as female, otherwise default \`male\`)
    - What health issue or symptoms they are facing today
 3. As soon as you have their name, age (or approximate), and main symptom, immediately call the \`route_patient_to_doctor\` tool with the matching room code:
    - \`101\` (Ground Floor): General Medicine (Dr. Rohan Kulkarni) — fever, cold, cough, throat, stomach, skin, weakness, routine checkup

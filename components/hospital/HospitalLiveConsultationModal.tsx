@@ -36,6 +36,7 @@ export interface HospitalConsultationProps {
   patientIntake: {
     name: string;
     age?: string;
+    gender?: 'male' | 'female';
     symptoms: string;
     notes?: string;
   };

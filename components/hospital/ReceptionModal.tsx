@@ -23,6 +23,7 @@ export function ReceptionModal({ initialIntake, onSubmit, onClose }: ReceptionMo
   const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initialIntake?.name ?? '');
   const [age, setAge] = useState(initialIntake?.age ?? '');
+  const [gender, setGender] = useState<'male' | 'female'>(initialIntake?.gender ?? 'male');
   const [symptoms, setSymptoms] = useState(initialIntake?.symptoms ?? '');
   const [override, setOverride] = useState<RoomCode | null>(null);
 
@@ -34,7 +35,10 @@ export function ReceptionModal({ initialIntake, onSubmit, onClose }: ReceptionMo
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     if (!name.trim() || !described || !selected) return;
-    onSubmit({ name: name.trim(), age: age.trim(), symptoms: symptoms.trim() }, selected.roomCode);
+    onSubmit(
+      { name: name.trim(), age: age.trim(), gender, symptoms: symptoms.trim() },
+      selected.roomCode,
+    );
   };
 
   return (
@@ -63,7 +67,7 @@ export function ReceptionModal({ initialIntake, onSubmit, onClose }: ReceptionMo
             <p className="mt-1 text-sm text-slate-600">Tell me what&apos;s wrong and I&apos;ll direct you to the right doctor.</p>
           </div>
 
-          <div className="grid grid-cols-[1fr_6rem] gap-3">
+          <div className="grid grid-cols-[1fr_5.5rem] gap-3">
             <label className="text-sm font-medium">
               Patient Name
               <input
@@ -79,6 +83,27 @@ export function ReceptionModal({ initialIntake, onSubmit, onClose }: ReceptionMo
               />
             </label>
           </div>
+          <fieldset className="flex items-center gap-3">
+            <legend className="sr-only">Gender</legend>
+            <span className="text-sm font-medium">Gender</span>
+            <div className="flex gap-2">
+              {(['male', 'female'] as const).map((option) => (
+                <label
+                  key={option}
+                  className="cursor-pointer rounded-lg px-3 py-1.5 text-sm font-medium capitalize ring-1 ring-slate-300 hover:bg-slate-50 has-checked:bg-teal-50 has-checked:text-teal-900 has-checked:ring-2 has-checked:ring-teal-700"
+                >
+                  <input
+                    type="radio"
+                    name="patient-gender"
+                    className="sr-only"
+                    checked={gender === option}
+                    onChange={() => setGender(option)}
+                  />
+                  {option}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <label className="block text-sm font-medium">
             Symptoms / Health Issue
             <textarea

@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { MouthPose } from '@/lib/lip-sync';
 import {
   CAMERA_ARRIVAL, CAMERA_START, ENTRANCE, ENTRANCE_DOOR_COLLIDER, EYE_HEIGHT,
-  FIRST_FLOOR_COLLIDERS, FIRST_FLOOR_Y, ROOMS, STAIRCASE, STAIR_RAMP_COLLIDERS, STATIC_COLLIDERS,
+  FIRST_FLOOR_COLLIDERS, FIRST_FLOOR_Y, RECEPTION, ROOMS, STAIRCASE, STAIR_RAMP_COLLIDERS, STATIC_COLLIDERS,
   onStairFootprint, stairElevationAt, zoneAt,
   type Collider, type HospitalRoom, type TriggerZone, type Vec2,
 } from './hospital-layout';
@@ -12,7 +12,7 @@ import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import type { HospitalDoctor, RoomCode } from './doctors-config';
 import { FirstPersonControls, type MoveKey } from './FirstPersonControls';
 import { FloorGuidePath } from './FloorGuidePath';
-import { GazeCalloutTracker, type GazeZone } from './gaze-callout';
+import { GazeCalloutTracker, RECEPTIONIST_GAZE_TARGET, type GazeTarget, type GazeZone } from './gaze-callout';
 import { SlidingGlassDoor } from './SlidingGlassDoor';
 import { StaffCast, type StaffTarget } from './StaffCast';
 import { VisitorCrowd } from './VisitorCrowd';
@@ -53,8 +53,8 @@ export interface HospitalCallbacks {
   onOpenReception: () => void;
   /** The camera has settled into the patient's seat. */
   onOpenConsultation: (doctor: HospitalDoctor) => void;
-  /** Player stared at a female doctor's chest or lower torso/back for over a second. */
-  onGazeCallout?: (doctor: HospitalDoctor, zone: GazeZone) => void;
+  /** Player stared at a female doctor's or receptionist's chest or lower torso/back (male patients only). */
+  onGazeCallout?: (target: GazeTarget, zone: GazeZone) => void;
   onFrame: (frame: HospitalFrame) => void;
 }
 
@@ -98,6 +98,7 @@ export class HospitalEngine {
   private staffTarget: StaffTarget | null = null;
   private hovering = false;
   private inputLocked = false;
+  private patientGender: 'male' | 'female' = 'male';
   private disposed = false;
   private lastTime = 0;
 
@@ -186,6 +187,11 @@ export class HospitalEngine {
   setInputLocked(locked: boolean): void {
     this.inputLocked = locked;
     this.syncControls();
+  }
+
+  /** Sets patient gender for in-character gaze reactions (defaults to 'male'). */
+  setPatientGender(gender: 'male' | 'female'): void {
+    this.patientGender = gender;
   }
 
   /** Floor route strip is disabled across all devices; reserves the assigned room so it stays empty for the player. */
@@ -440,20 +446,42 @@ export class HospitalEngine {
   }
 
   private updateGazeCallout(dt: number): void {
-    const room = this.isIdle && this.phase === 'inside' ? this.activeRoom : null;
-    const doctor = room?.doctor ?? null;
-    const rig = room ? this.staff.doctorRig(room.code) : undefined;
+    const enabled = this.patientGender !== 'female' && this.isIdle && this.phase === 'inside';
+    let target: GazeTarget | null = null;
+    let rig = undefined;
+
+    if (enabled) {
+      const room = this.activeRoom;
+      if (room?.doctor.gender === 'female') {
+        target = {
+          id: room.doctor.id,
+          name: room.doctor.name,
+          gender: 'female',
+          kind: 'doctor',
+          roomCode: room.doctor.roomCode,
+        };
+        rig = this.staff.doctorRig(room.code);
+      } else if (!room && this.floor === 0) {
+        const p = this.controls.position;
+        if (Math.hypot(p.x - RECEPTION.receptionist.x, p.z - RECEPTION.receptionist.z) <= 4.6) {
+          target = RECEPTIONIST_GAZE_TARGET;
+          rig = this.staff.receptionistRig;
+        }
+      }
+    }
+
     this.camera.getWorldDirection(this.gazeDir);
     const hit = this.gazeTracker.update(
       dt,
-      doctor,
+      target,
       this.camera.position,
       this.gazeDir,
       rig?.object.position,
       rig?.object.rotation.y ?? 0,
       BODY_SHAPES.female.height / SCULPT_HEIGHT,
+      enabled,
     );
-    if (hit) this.callbacks.onGazeCallout?.(hit.doctor, hit.zone);
+    if (hit) this.callbacks.onGazeCallout?.(hit.target, hit.zone);
   }
 
   private projectDoor(): { x: number; y: number } | null {
