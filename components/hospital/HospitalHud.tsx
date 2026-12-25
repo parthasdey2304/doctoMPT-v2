@@ -14,8 +14,8 @@ const PANEL = 'rounded-xl bg-white/90 text-slate-900 shadow-lg ring-1 ring-slate
 
 function promptText(target: StaffTarget): string {
   return target.kind === 'reception'
-    ? 'Press E or Click Receptionist to Check In'
-    : `Press E or Click ${target.room.doctor.name} to Start Live Consultation`;
+    ? 'Click Receptionist to Book a Doctor'
+    : `Click ${target.room.doctor.name} to Start Consultation`;
 }
 
 interface HospitalHudProps {
@@ -91,7 +91,7 @@ export function HospitalHud({
       )}
 
       {staffTarget && (
-        <div className="pointer-events-none absolute inset-x-3 bottom-34 flex justify-center">
+        <div className="pointer-events-none absolute inset-x-3 bottom-44 flex justify-center md:bottom-34">
           <button
             type="button"
             onClick={() => onInteract(staffTarget)}
