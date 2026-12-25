@@ -403,7 +403,9 @@ export default function LiveDoctorPage() {
         if (saveRes.ok) {
           const saveResult = await saveRes.json();
           setSavedSuccessMessage(
-            saveResult.source === 'supabase'
+            saveResult.source === 'firebase'
+              ? 'Consultation and prescription saved to Firebase!'
+              : saveResult.source === 'supabase'
               ? 'Consultation and prescription automatically saved to Supabase!'
               : 'Consultation and prescription saved to database!'
           );
@@ -468,7 +470,9 @@ export default function LiveDoctorPage() {
       if (saveRes.ok) {
         const result = await saveRes.json();
         setSavedSuccessMessage(
-          result.source === 'supabase'
+          result.source === 'firebase'
+            ? 'Consultation and prescription saved to Firebase!'
+            : result.source === 'supabase'
             ? 'Consultation and prescription saved to Supabase!'
             : 'Consultation and prescription saved to database!'
         );
