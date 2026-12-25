@@ -25,61 +25,43 @@ interface Jacket {
   button: number;
 }
 
-/**
- * Anatomically rounded clothed hemisphere/teardrop bust profile for female doctors ONLY
- * (walking female visitors, receptionist, and male doctors are completely unaffected).
- * Uses a true dome curve `(1 - r^2)^0.58` with a gentle upper slope and a defined lower fold
- * meeting the ribcage, instead of a flat radial Gaussian bump.
- */
-const FEMALE_DOCTOR_BUST_DEPTH = 0.072;
+/** Bust depth/spread shared by all female doctors ONLY (leaves walking visitors and receptionist unchanged). */
+const FEMALE_DOCTOR_BUST_DEPTH = 0.068;
+const FEMALE_DOCTOR_BUST_SPREAD = 1.18;
 
-function femaleDoctorBustRelief(depth: number, spread = 1): (x: number, y: number) => number {
-  const cx = 0.066 * spread;
-  const cy = 1.29;
-  const rx = 0.069 * spread;
-  const upperRy = 0.118 * spread;
-  const lowerRy = 0.064 * spread;
-  return (x, y) => {
-    const absX = Math.abs(x);
-    const dy = y - cy;
-    const ry = dy > 0 ? upperRy : lowerRy;
-    // Slight inward tilt so the fullness sweeps naturally around the outer ribcage in 3/4 and side views
-    const u = (absX - cx) / rx;
-    const v = dy / ry;
-    const r2 = u * u + v * v;
-    const dome = r2 < 1 ? Math.pow(1 - r2, 0.58) : 0;
-    // Subtle soft clavicle blend above the upper curve so there is zero hard top shelf
-    const upperBridge = dy > -0.01 ? 0.14 * bump(absX - cx * 0.92, 0.056 * spread) * bump(dy - 0.075 * spread, 0.06 * spread) : 0;
-    return depth * Math.min(1.04, dome + upperBridge);
-  };
-}
-
-/** Fully clothed lifted bust contour for non-doctor female staff (receptionist). */
-function bustRelief(depth: number, spread: number): ((x: number, y: number) => number) | null {
+/** Fully clothed lifted bust contour: two cleanly separated forms with a subtle sternum valley, fuller below than above. */
+function bustRelief(depth: number, spread: number, fuller = false): ((x: number, y: number) => number) | null {
   if (depth === 0) return null;
+  const centerY = fuller ? 1.298 : 1.305;
+  const lobeX = fuller ? 0.065 : 0.062;
+  const lobeW = fuller ? 0.038 : 0.034;
+  const valleyDepth = fuller ? 0.42 : 0.38;
+  const upperH = fuller ? 0.072 : 0.066;
+  const lowerH = fuller ? 0.051 : 0.043;
   return (x, y) => {
-    const rise = y - 1.305;
-    const lobe = (cx: number) => bump(x - cx, 0.034 * spread);
-    const valley = 1 - 0.38 * bump(x, 0.024 * spread);
-    const vertical = bump(rise, (rise > 0 ? 0.066 : 0.043) * spread);
-    return depth * (lobe(0.062) + lobe(-0.062)) * valley * vertical;
+    const rise = y - centerY;
+    const lobe = (cx: number) => bump(x - cx, lobeW * spread);
+    // Slight negative sternum crease keeps the two forms distinct instead of merging into one mound
+    const valley = 1 - valleyDepth * bump(x, 0.025 * spread);
+    const vertical = bump(rise, (rise > 0 ? upperH : lowerH) * spread);
+    return depth * (lobe(lobeX) + lobe(-lobeX)) * valley * vertical;
   };
 }
 
-function isFemaleDoctor(look?: CharacterLook): boolean {
-  return Boolean(look && look.role === 'doctor' && look.gender === 'female');
+function resolveBustParams(look: CharacterLook, body: BodyShape): { depth: number; spread: number; fuller: boolean } {
+  const isFemaleDoctor = look.role === 'doctor' && look.gender === 'female';
+  return isFemaleDoctor
+    ? { depth: FEMALE_DOCTOR_BUST_DEPTH, spread: FEMALE_DOCTOR_BUST_SPREAD, fuller: true }
+    : { depth: body.bust, spread: 1, fuller: false };
 }
 
 export function torsoSurface(body: BodyShape, look?: CharacterLook): Profile {
-  if (isFemaleDoctor(look)) {
-    return new Profile(body.torso, 2.35, femaleDoctorBustRelief(FEMALE_DOCTOR_BUST_DEPTH, 1));
-  }
-  return new Profile(body.torso, 2.35, bustRelief(body.bust, 1));
+  const params = look ? resolveBustParams(look, body) : { depth: body.bust, spread: 1, fuller: false };
+  return new Profile(body.torso, 2.35, bustRelief(params.depth, params.spread, params.fuller));
 }
 
 function createJacket(look: CharacterLook, body: BodyShape): Jacket {
   const doctor = look.role === 'doctor';
-  const femDoc = isFemaleDoctor(look);
   const hem = doctor ? 0.64 : 0.84;
   const [, hip, back, front] = body.torso[0];
   const skirt: Ring[] = doctor
@@ -87,17 +69,19 @@ function createJacket(look: CharacterLook, body: BodyShape): Jacket {
     : [[hem, hip + 0.038, back - 0.046, front + 0.032]];
   const upper = body.torso.filter(([y]) => y > 0.95).map(([y, w, b, f]): Ring => [y, w + 0.015, b - 0.015, f + 0.015]);
   const color = doctor ? COAT_WHITE : BLAZER_TEAL;
-  const relief = femDoc
-    ? femaleDoctorBustRelief(FEMALE_DOCTOR_BUST_DEPTH * 0.94, 1.1)
-    : bustRelief(body.bust * 0.96, 1.1);
+  const bust = resolveBustParams(look, body);
   return {
-    surface: new Profile([...skirt, ...upper], 2.35, relief),
+    surface: new Profile(
+      [...skirt, ...upper],
+      2.35,
+      bustRelief(bust.depth * 0.96, bust.spread * (bust.fuller ? 1.08 : 1.1), bust.fuller),
+    ),
     color,
     trim: mix(color, BLACK, doctor ? 0.16 : 0.3),
     lapel: doctor ? mix(color, BLACK, 0.03) : new THREE.Color('#eef4f4'),
     hem,
     gap: doctor
-      ? [[0.64, 0.36], [0.9, 0.27], [1.1, 0.27], [1.3, femDoc ? 0.56 : 0.5], [1.42, 0.74], [1.5, 1.0]]
+      ? [[0.64, 0.36], [0.9, 0.27], [1.1, 0.27], [1.3, 0.5], [1.42, 0.74], [1.5, 1.0]]
       : [[0.84, 0.16], [1.0, 0.04], [1.12, 0.03], [1.3, 0.36], [1.42, 0.66], [1.5, 1.0]],
     button: doctor ? 1.12 : 1.1,
   };
@@ -197,18 +181,7 @@ function addPocketsAndButtons(batch: SculptBatch, m: RigMaterials, jacket: Jacke
 function addTop(batch: SculptBatch, m: RigMaterials, look: CharacterLook, shirt: Profile, neckRadius: number): void {
   const color = new THREE.Color(look.topColor);
   const trim = mix(color, BLACK, 0.22);
-  const femDoc = isFemaleDoctor(look);
-  const blouseColor = femDoc
-    ? (x: number, y: number, z: number) => {
-        if (z <= 0.01) return color;
-        // Subtle baked fabric AO under the rounded lower curve and along the sternum valley
-        const underCurveY = 1.226 + 0.018 * Math.pow((Math.abs(x) - 0.066) / 0.072, 2);
-        const underAo = 0.2 * bump(y - underCurveY, 0.022) * bump(Math.abs(x) - 0.066, 0.066);
-        const centerAo = 0.16 * bump(x, 0.016) * bump(y - 1.285, 0.056);
-        return mix(color, BLACK, Math.min(0.28, underAo + centerAo));
-      }
-    : color;
-  batch.add(m.cloth, loftProfile(shirt, 0.98, 1.525, femDoc ? 104 : 88, femDoc ? 76 : 60), blouseColor);
+  batch.add(m.cloth, loftProfile(shirt, 0.98, 1.525, 88, 60), color);
 
   const openNeck = look.top === 'scrubs' || look.top === 'blouse';
   if (openNeck) {
