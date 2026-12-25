@@ -12,10 +12,11 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import type { DoctorVisualState } from '@/types/consultation';
-import type { HospitalDoctor } from './doctors-config';
 
 interface InRoomLiveBarProps {
-  doctor: HospitalDoctor;
+  speakerName: string;
+  speakerSubtitle?: string;
+  isReception?: boolean;
   isConnected: boolean;
   isConnecting: boolean;
   isMuted: boolean;
@@ -23,7 +24,7 @@ interface InRoomLiveBarProps {
   visualState: DoctorVisualState;
   statusText: string;
   errorText: string | null;
-  latestDoctorLine: string;
+  latestSpeakerLine: string;
   audioPlaybackBlocked: boolean;
   attachStreamToVideo: (el: HTMLVideoElement | null) => void;
   onUnlockAudio: () => void;
@@ -35,7 +36,9 @@ interface InRoomLiveBarProps {
 }
 
 export function InRoomLiveBar({
-  doctor,
+  speakerName,
+  speakerSubtitle,
+  isReception = false,
   isConnected,
   isConnecting,
   isMuted,
@@ -43,7 +46,7 @@ export function InRoomLiveBar({
   visualState,
   statusText,
   errorText,
-  latestDoctorLine,
+  latestSpeakerLine,
   audioPlaybackBlocked,
   attachStreamToVideo,
   onUnlockAudio,
@@ -82,11 +85,11 @@ export function InRoomLiveBar({
             className="pointer-events-auto flex items-center gap-2 rounded-full bg-amber-400 px-4 py-1.5 text-xs font-bold text-slate-950 shadow-lg cursor-pointer"
           >
             <Volume2 className="w-3.5 h-3.5" />
-            Tap to Enable {doctor.name}&apos;s Voice
+            Tap to Enable {speakerName}&apos;s Voice
           </button>
         )}
 
-        {(latestDoctorLine || errorText) && (
+        {(latestSpeakerLine || errorText) && (
           <div className="pointer-events-auto max-w-xl rounded-2xl bg-slate-950/85 px-4 py-2 text-center text-xs leading-relaxed text-white shadow-xl ring-1 ring-white/15 backdrop-blur-md">
             {errorText ? (
               <span className="inline-flex items-center gap-1.5 text-rose-300">
@@ -102,8 +105,8 @@ export function InRoomLiveBar({
               </span>
             ) : (
               <span>
-                <span className="font-semibold text-teal-300">{doctor.name}: </span>
-                {latestDoctorLine}
+                <span className="font-semibold text-teal-300">{speakerName}: </span>
+                {latestSpeakerLine}
               </span>
             )}
           </div>
@@ -126,15 +129,17 @@ export function InRoomLiveBar({
             )}
             <div className="text-left leading-tight">
               <div className="text-[11px] font-semibold">
-                {doctor.name} · 3D Live
+                {speakerName} · {speakerSubtitle || '3D Live'}
               </div>
-              <div className="text-[10px] text-slate-300 max-w-[160px] truncate">
+              <div className="text-[10px] text-slate-300 max-w-[175px] truncate">
                 {isConnecting
                   ? 'Connecting Gemini 4 Live...'
                   : visualState === 'speaking'
                   ? 'Speaking...'
-                  : isConnected
+                  : isConnected && !isMuted
                   ? 'Listening live'
+                  : isConnected && isMuted
+                  ? 'Standby (muted)'
                   : statusText}
               </div>
             </div>
@@ -155,18 +160,20 @@ export function InRoomLiveBar({
             {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           </button>
 
-          <button
-            type="button"
-            onClick={onToggleCamera}
-            title={isCameraActive ? 'Turn off camera' : 'Show camera to doctor'}
-            className={`p-2 rounded-full border transition-colors cursor-pointer ${
-              isCameraActive
-                ? 'bg-teal-500 border-teal-400 text-white'
-                : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
-            }`}
-          >
-            {isCameraActive ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
-          </button>
+          {!isReception && (
+            <button
+              type="button"
+              onClick={onToggleCamera}
+              title={isCameraActive ? 'Turn off camera' : 'Show camera to doctor'}
+              className={`p-2 rounded-full border transition-colors cursor-pointer ${
+                isCameraActive
+                  ? 'bg-teal-500 border-teal-400 text-white'
+                  : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
+              }`}
+            >
+              {isCameraActive ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
+            </button>
+          )}
 
           <button
             type="button"
@@ -174,7 +181,7 @@ export function InRoomLiveBar({
             className="flex items-center gap-1.5 rounded-full bg-teal-600 hover:bg-teal-500 px-3 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer"
           >
             <MessageSquareText className="w-3.5 h-3.5" />
-            <span>Chat &amp; Rx [E]</span>
+            <span>{isReception ? 'Type Form [E]' : 'Chat & Rx [E]'}</span>
           </button>
 
           <button

@@ -41,6 +41,16 @@ interface UseLiveDoctorOptions {
   voiceName?: 'Charon' | 'Aoede';
   customSystemInstruction?: string;
   initialGreetingPrompt?: string;
+  /** When false, connects silently in standby without auto-greeting or unmuting mic. */
+  autoGreet?: boolean;
+  /** Optional additional function declarations (e.g., receptionist routing tool). */
+  extraTools?: any[];
+  /** Optional handler for extraTools calls. Return { handled: true, response } to reply. */
+  onCustomToolCall?: (call: {
+    id?: string;
+    name: string;
+    args?: Record<string, any>;
+  }) => { handled: boolean; response?: Record<string, any>; scheduling?: FunctionResponseScheduling } | void;
   externalPatientContext?: string;
   activePrescription?: PrescriptionData | null;
   onPrescriptionRequested?: (reason?: string) => void;
@@ -145,6 +155,9 @@ export function useLiveDoctor({
   voiceName = 'Charon',
   customSystemInstruction,
   initialGreetingPrompt,
+  autoGreet = true,
+  extraTools,
+  onCustomToolCall,
   externalPatientContext = '',
   activePrescription = null,
   onPrescriptionRequested,
@@ -238,6 +251,9 @@ export function useLiveDoctor({
   const voiceNameRef = useRef<'Charon' | 'Aoede'>(voiceName);
   const customSystemInstructionRef = useRef(customSystemInstruction);
   const initialGreetingPromptRef = useRef(initialGreetingPrompt);
+  const autoGreetRef = useRef(autoGreet);
+  const extraToolsRef = useRef(extraTools);
+  const onCustomToolCallRef = useRef(onCustomToolCall);
   const externalPatientContextRef = useRef(externalPatientContext);
   const activePrescriptionRef = useRef<PrescriptionData | null>(activePrescription);
   const [loadedHistorySummary, setLoadedHistorySummary] = useState('');
@@ -251,6 +267,15 @@ export function useLiveDoctor({
   useEffect(() => {
     initialGreetingPromptRef.current = initialGreetingPrompt;
   }, [initialGreetingPrompt]);
+  useEffect(() => {
+    autoGreetRef.current = autoGreet;
+  }, [autoGreet]);
+  useEffect(() => {
+    extraToolsRef.current = extraTools;
+  }, [extraTools]);
+  useEffect(() => {
+    onCustomToolCallRef.current = onCustomToolCall;
+  }, [onCustomToolCall]);
   useEffect(() => {
     patientNameRef.current = patientName;
   }, [patientName]);
@@ -1663,6 +1688,7 @@ export function useLiveDoctor({
                   CAPTURE_PATIENT_PHOTO_TOOL,
                   GENERATE_PRESCRIPTION_TOOL,
                   GET_PATIENT_HISTORY_TOOL,
+                  ...(extraToolsRef.current || []),
                 ],
               },
             ],
@@ -1820,6 +1846,22 @@ export function useLiveDoctor({
                     response: { status: 'unavailable' },
                   });
                   continue;
+                }
+                if (onCustomToolCallRef.current) {
+                  const customResult = onCustomToolCallRef.current({
+                    id: call.id,
+                    name: call.name,
+                    args: call.args,
+                  });
+                  if (customResult?.handled) {
+                    syncResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      scheduling: customResult.scheduling ?? FunctionResponseScheduling.WHEN_IDLE,
+                      response: customResult.response ?? { status: 'ok' },
+                    });
+                    continue;
+                  }
                 }
                 syncResponses.push({
                   id: call.id,
@@ -2149,15 +2191,17 @@ export function useLiveDoctor({
       sessionRef.current = session;
       setIsConnected(true);
       setIsConnecting(false);
-      setVisualState('listening');
+      setVisualState(isMutedRef.current ? 'idle' : 'listening');
       setStatusText(
         resumedSession
           ? 'Reconnected — continuing your consultation...'
+          : !autoGreetRef.current
+          ? 'Gemini 4 Live standing by...'
           : 'Live Doctor is watching & listening...'
       );
 
-      // Only send a greeting on brand-new sessions; resumed sessions keep full server memory!
-      if (!resumedSession) {
+      // Only send a greeting on brand-new active sessions (skip when autoGreet=false standby!)
+      if (!resumedSession && autoGreetRef.current) {
         try {
           if (hasPriorConversation) {
             const fullMemory = buildChatReconnectContext(messagesRef.current, {
@@ -2316,8 +2360,10 @@ export function useLiveDoctor({
           silentSink.connect(micCtx.destination);
         }
 
-        // Start instant browser SpeechRecognition (Chrome, Edge, Safari) so patient words stream live line-by-line
-        startHandsFreeRecognition(attemptId);
+        // Start instant browser SpeechRecognition only when not in silent standby mute
+        if (!isMutedRef.current) {
+          startHandsFreeRecognition(attemptId);
+        }
       } catch {
         setStatusText('Live vision active (microphone unavailable — use text box below).');
       }
@@ -2375,6 +2421,50 @@ export function useLiveDoctor({
     }
     prefetchLiveToken();
   }, [prefetchLiveToken, stopAudio, stopLocalSpeech]);
+
+  // Explicit mute/unmute setter (used for instant standby <-> active speaker switching)
+  const setMutedState = useCallback((muted: boolean) => {
+    setIsMuted(muted);
+    isMutedRef.current = muted;
+    if (micStreamRef.current) {
+      micStreamRef.current.getAudioTracks().forEach((t) => {
+        t.enabled = !muted;
+      });
+    }
+    if (muted) {
+      setVisualState((prev) => (prev === 'listening' ? 'idle' : prev));
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // Ignore
+        }
+      }
+    } else if (sessionRef.current) {
+      setVisualState((prev) => (prev === 'idle' ? 'listening' : prev));
+      if (recognitionRef.current && recognitionActiveRef.current && !isDoctorSpeakingRef.current) {
+        try {
+          recognitionRef.current.start();
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }, []);
+
+  // Send a silent wake-up / handoff prompt straight onto an already-open Gemini 4 Live session (0ms!)
+  const sendLivePrompt = useCallback((promptText: string): boolean => {
+    if (!sessionRef.current || !promptText.trim()) return false;
+    try {
+      sessionRef.current.sendClientContent({
+        turns: [{ role: 'user', parts: [{ text: promptText }] }],
+        turnComplete: true,
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
 
   // Toggle mic mute
   const toggleMute = useCallback(() => {
@@ -2615,6 +2705,8 @@ export function useLiveDoctor({
     prefetchLiveToken,
     resetSessionResumption,
     toggleMute,
+    setMutedState,
+    sendLivePrompt,
     startDictation,
     stopDictation,
     askWithVision,
