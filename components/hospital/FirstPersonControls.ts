@@ -12,6 +12,9 @@ const KEY_BINDINGS: Record<string, MoveKey> = {
 
 const WALK_SPEED = 3.1;
 const RUN_SPEED = 5.2;
+/** Crisp FPS-style jump for laptops/computers (peaks at ~0.78m, well under the 3.4m ceiling). */
+const JUMP_SPEED = 4.6;
+const GRAVITY = 13.5;
 const LOOK_SENSITIVITY = 0.0022;
 const MAX_PITCH = 1.15;
 const CENTER_NDC = new THREE.Vector2(0, 0);
@@ -83,6 +86,8 @@ export class FirstPersonControls {
   private readonly pressed = new Set<MoveKey>();
   private running = false;
   private readonly velocity = { x: 0, z: 0 };
+  private jumpOffset = 0;
+  private jumpVelocity = 0;
   private bob = 0;
   private readonly abort = new AbortController();
 
@@ -184,9 +189,10 @@ export class FirstPersonControls {
     return this.enabled && !isTyping(document.activeElement);
   }
 
-  /** Current camera height, including the walking bob and current floor elevation. */
+  /** Current camera height, including the walking bob, current floor elevation, and jump arc. */
   get eyeY(): number {
-    return this.floorY + EYE_HEIGHT + Math.sin(this.bob * 4.4) * 0.014;
+    const bobOffset = this.jumpOffset > 0.001 ? 0 : Math.sin(this.bob * 4.4) * 0.014;
+    return this.floorY + EYE_HEIGHT + this.jumpOffset + bobOffset;
   }
 
   press(key: MoveKey, down: boolean): void {
@@ -228,7 +234,16 @@ export class FirstPersonControls {
     // Second pass settles corners where one push lands inside a neighbouring box.
     resolveCollisions(this.position, colliders);
     resolveCollisions(this.position, colliders);
-    this.bob += Math.hypot(this.position.x - beforeX, this.position.z - beforeZ);
+    if (this.jumpOffset > 0 || this.jumpVelocity > 0) {
+      this.jumpOffset += this.jumpVelocity * dt;
+      this.jumpVelocity -= GRAVITY * dt;
+      if (this.jumpOffset <= 0) {
+        this.jumpOffset = 0;
+        this.jumpVelocity = 0;
+      }
+    } else {
+      this.bob += Math.hypot(this.position.x - beforeX, this.position.z - beforeZ);
+    }
   }
 
   applyTo(camera: THREE.PerspectiveCamera): void {
@@ -255,10 +270,29 @@ export class FirstPersonControls {
     this.touchLook = null;
     this.velocity.x = 0;
     this.velocity.z = 0;
+    this.jumpOffset = 0;
+    this.jumpVelocity = 0;
   };
 
   private readonly onKeyDown = (event: KeyboardEvent) => {
     this.running = event.shiftKey;
+    // Spacebar jump on laptops/computers only (ignored on phone/touch devices, inputs, and repeated holds)
+    if (
+      event.code === 'Space' &&
+      !event.repeat &&
+      !this.isPhoneLike() &&
+      this.canMove &&
+      !isTyping(event.target) &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      if (this.jumpOffset <= 0.001 && this.jumpVelocity === 0) {
+        this.jumpVelocity = JUMP_SPEED;
+      }
+      return;
+    }
     const key = KEY_BINDINGS[event.code];
     if (!key || !this.canMove || isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
