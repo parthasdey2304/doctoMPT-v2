@@ -25,12 +25,16 @@ interface Jacket {
   button: number;
 }
 
-/** Fully clothed bust contour: two soft forms, fuller below than above, blended into the ribcage. */
+/** Fully clothed lifted bust contour matching Phase 7 visitor proportions: two cleanly separated forms with a subtle sternum valley, fuller below than above. */
 function bustRelief(depth: number, spread: number): ((x: number, y: number) => number) | null {
   if (depth === 0) return null;
   return (x, y) => {
-    const rise = y - 1.285;
-    return depth * bump(Math.abs(x) - 0.066, 0.036 * spread) * bump(rise, (rise > 0 ? 0.058 : 0.042) * spread);
+    const rise = y - 1.305;
+    const lobe = (cx: number) => bump(x - cx, 0.034 * spread);
+    // Slight negative sternum crease keeps the two forms distinct instead of merging into one mound
+    const valley = 1 - 0.38 * bump(x, 0.024 * spread);
+    const vertical = bump(rise, (rise > 0 ? 0.066 : 0.043) * spread);
+    return depth * (lobe(0.062) + lobe(-0.062)) * valley * vertical;
   };
 }
 
@@ -43,12 +47,12 @@ function createJacket(look: CharacterLook, body: BodyShape): Jacket {
   const hem = doctor ? 0.64 : 0.84;
   const [, hip, back, front] = body.torso[0];
   const skirt: Ring[] = doctor
-    ? [[hem, hip + 0.05, back - 0.05, front + 0.042], [0.86, hip + 0.03, back - 0.032, front + 0.028]]
-    : [[hem, hip + 0.026, back - 0.026, front + 0.026]];
+    ? [[hem, hip + 0.054, back - 0.056, front + 0.044], [0.86, hip + 0.036, back - 0.04, front + 0.03]]
+    : [[hem, hip + 0.038, back - 0.046, front + 0.032]];
   const upper = body.torso.filter(([y]) => y > 0.95).map(([y, w, b, f]): Ring => [y, w + 0.015, b - 0.015, f + 0.015]);
   const color = doctor ? COAT_WHITE : BLAZER_TEAL;
   return {
-    surface: new Profile([...skirt, ...upper], 2.35, bustRelief(body.bust * 0.95, 1.12)),
+    surface: new Profile([...skirt, ...upper], 2.35, bustRelief(body.bust * 0.96, 1.1)),
     color,
     trim: mix(color, BLACK, doctor ? 0.16 : 0.3),
     lapel: doctor ? mix(color, BLACK, 0.03) : new THREE.Color('#eef4f4'),
@@ -82,7 +86,7 @@ function addJacket(batch: SculptBatch, m: RigMaterials, jacket: Jacket): void {
     const angle = lerp(opening, TAU - opening, u);
     const fold = 0.0045 * Math.sin(angle * 9) * (1 - smoothstep(y, hem, 1.02));
     return surface.point(angle, y, fold);
-  }, 72, 48), color);
+  }, 88, 60), color);
 
   // Rolled hem gives the open skirt some visible thickness.
   const hemPoints = Array.from({ length: 33 }, (_, i) => {
@@ -154,7 +158,7 @@ function addPocketsAndButtons(batch: SculptBatch, m: RigMaterials, jacket: Jacke
 function addTop(batch: SculptBatch, m: RigMaterials, look: CharacterLook, shirt: Profile, neckRadius: number): void {
   const color = new THREE.Color(look.topColor);
   const trim = mix(color, BLACK, 0.22);
-  batch.add(m.cloth, loftProfile(shirt, 0.98, 1.525, 72, 48), color);
+  batch.add(m.cloth, loftProfile(shirt, 0.98, 1.525, 88, 60), color);
 
   const openNeck = look.top === 'scrubs' || look.top === 'blouse';
   if (openNeck) {
