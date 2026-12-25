@@ -86,6 +86,8 @@ export default function HospitalExperience() {
   const patientIntakeRef = useRef<PatientIntake | null>(null);
   const isConnectedRef = useRef(false);
   const waypointRef = useRef<RoomCode | null>(null);
+  // Tracks a room where the user explicitly tapped End so we don't instantly auto-re-dial until they leave and re-enter
+  const endedRoomRef = useRef<RoomCode | null>(null);
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [phase, setPhase] = useState<HospitalPhase>('outside');
@@ -613,16 +615,13 @@ export default function HospitalExperience() {
       const room = ROOMS.find((r) => r.code === currentSpeaker.roomCode);
       if (room) {
         const outsideBounds =
-          player.x < room.bounds.minX - 0.1 ||
-          player.x > room.bounds.maxX + 0.1 ||
-          player.z < room.bounds.minZ - 0.1 ||
-          player.z > room.bounds.maxZ + 0.1;
-        const dist = Math.hypot(
-          player.x - room.doctorSpot.x,
-          player.z - room.doctorSpot.z
-        );
-        // Doorway is ~3.6m from doctorSpot; outside room or >4.2m away immediately silences to standby
-        if (outsideBounds || dist > 4.2) {
+          player.x < room.bounds.minX - 0.15 ||
+          player.x > room.bounds.maxX + 0.15 ||
+          player.z < room.bounds.minZ - 0.15 ||
+          player.z > room.bounds.maxZ + 0.15;
+        // Silence immediately once the player actually steps back out of the doctor's chamber
+        if (outsideBounds) {
+          endedRoomRef.current = null;
           silenceRef.current(false);
         }
       }
@@ -655,10 +654,12 @@ export default function HospitalExperience() {
       // Entering a doctor's room -> instantly switch to / wake that doctor's 3D live voice!
       onEnterRoom: (doctor) => {
         if (overlayRef.current === 'reception') setOverlay(null);
+        endedRoomRef.current = null;
         wakeDoctorRef.current(doctor);
       },
       // Leaving a doctor's room -> return Gemini 4 Live to silent muted standby!
       onLeaveRoom: (roomCode) => {
+        if (endedRoomRef.current === roomCode) endedRoomRef.current = null;
         if (overlayRef.current === 'chatModal') return;
         const current = activeSpeakerRef.current;
         if (current !== 'none' && current !== 'reception' && current.roomCode === roomCode) {
@@ -684,9 +685,17 @@ export default function HospitalExperience() {
     };
   }, [handleFrame]);
 
-  // Zone fallback: leaving Reception OR leaving an active Doctor's room immediately hides the bar & mutes
+  // Zone fallback: leaving Reception OR leaving an active Doctor's room immediately hides the bar & mutes;
+  // walking inside any doctor's chamber automatically starts the live call without needing to tap a prompt pill.
   useEffect(() => {
-    if (activeSpeaker === 'none') return;
+    const roomInZone = zone ? ROOMS.find((r) => r.code === zone.id) ?? null : null;
+
+    if (activeSpeaker === 'none') {
+      if (roomInZone && endedRoomRef.current !== roomInZone.code && overlay === null) {
+        wakeDoctorRef.current(roomInZone.doctor);
+      }
+      return;
+    }
     if (activeSpeaker === 'reception') {
       if (overlay === 'reception') return;
       if (!zone || zone.id !== 'reception') {
@@ -813,7 +822,11 @@ export default function HospitalExperience() {
         <HospitalHud
           zone={zone}
           destination={waypoint ? doctorByRoom(waypoint) : null}
-          staffTarget={modalOpen || activeSpeaker !== 'none' ? null : staffTarget}
+          staffTarget={
+            modalOpen || activeSpeaker !== 'none' || staffTarget?.kind === 'doctor'
+              ? null
+              : staffTarget
+          }
           isLookActive={isLookActive}
           hasLiveBar={activeSpeaker !== 'none' && overlay !== 'chatModal' && overlay !== 'reception'}
           onClearWaypoint={clearWaypoint}
@@ -865,7 +878,12 @@ export default function HospitalExperience() {
             if (activeSpeaker === 'reception') activateReceptionVoice();
             else activateDoctorVoice(activeSpeaker);
           }}
-          onEnd={() => silenceToStandby(true)}
+          onEnd={() => {
+            if (activeSpeaker !== 'reception') {
+              endedRoomRef.current = activeSpeaker.roomCode;
+            }
+            silenceToStandby(true);
+          }}
         />
       )}
 
