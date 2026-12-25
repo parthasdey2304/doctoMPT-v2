@@ -48,7 +48,8 @@ function makeSeats(): LoungeSeat[] {
   for (const s of [-1, 1] as const) {
     const node = s === -1 ? 'lounge-w' : 'lounge-e';
     const sofaHeading = (-s * Math.PI) / 2;
-    const sofaX = s * 11.07;
+    // Seated slightly forward from the backrest (10.96 vs 11.07) so rounded glutes never clip the backrest
+    const sofaX = s * 10.96;
     const approachX = s * 10.22;
     seats.push(
       {
@@ -74,15 +75,15 @@ function makeSeats(): LoungeSeat[] {
       },
       {
         id: `${node}-arm-n`, loungeNode: node,
-        seat: { x: s * 9.7, z: 9.43 }, heading: 0,
-        approach: { x: s * 9.7, z: 10.18 },
+        seat: { x: s * 9.7, z: 9.54 }, heading: 0,
+        approach: { x: s * 9.7, z: 10.2 },
         bypass: { x: s * 8.65, z: 10.3 },
         occupant: null,
       },
       {
         id: `${node}-arm-s`, loungeNode: node,
-        seat: { x: s * 9.7, z: 13.07 }, heading: Math.PI,
-        approach: { x: s * 9.7, z: 12.32 },
+        seat: { x: s * 9.7, z: 12.96 }, heading: Math.PI,
+        approach: { x: s * 9.7, z: 12.3 },
         bypass: { x: s * 8.65, z: 12.2 },
         occupant: null,
       },
@@ -124,6 +125,7 @@ class Visitor implements Vec2 {
   z: number;
   readonly root: THREE.Group;
   private readonly body: VisitorBody;
+  private readonly gender: VisitorGender;
   private readonly shadow: THREE.Mesh;
   private readonly genderScale: number;
   private readonly totalScale: number;
@@ -141,9 +143,12 @@ class Visitor implements Vec2 {
   private sitTimer = 0;
   private sideX = 0;
   private sideZ = 0;
+  private bestDist = Infinity;
+  private stuckTime = 0;
   private elapsed = Math.random() * 20;
-  private readonly speed = 1.0 + Math.random() * 0.3;
-  private readonly lane = (Math.random() - 0.5) * 0.32;
+  private readonly speed = 1.0 + Math.random() * 0.28;
+  /** Keep-right lane offset so opposite-direction walkers naturally pass side by side. */
+  private readonly laneOffset: number;
 
   constructor(
     look: Look,
@@ -152,9 +157,11 @@ class Visitor implements Vec2 {
     shadow: THREE.Mesh,
     index: number,
   ) {
+    this.gender = look.gender;
     this.genderScale = VISITOR_BUILDS[look.gender].height / SCULPT_HEIGHT;
     this.totalScale = look.scale;
     this.phase = index * 1.37;
+    this.laneOffset = 0.24 + (index % 3) * 0.12;
     this.shadow = shadow;
     this.body = new VisitorBody(look.gender, look);
     this.root = this.body.root;
@@ -318,34 +325,47 @@ class Visitor implements Vec2 {
       return;
     }
 
-    // Regular hallway / lobby walking with lateral sidestep avoidance
+    // Regular hallway / lobby walking with keep-right lane flow, non-deadlocking sidestep, and stuck recovery
     const target = this.route[0];
     if (this.pause > 0) {
       this.pause -= dt;
       this.sideX *= Math.max(0, 1 - dt * 5);
       this.sideZ *= Math.max(0, 1 - dt * 5);
+      this.stuckTime = 0;
+      this.bestDist = Infinity;
       const look = WAYPOINTS.get(this.node)?.lookAt;
       if (look) facing = Math.atan2(look.x - this.x, look.z - this.z);
     } else if (!target) {
       this.planNext(seats);
+      this.bestDist = Infinity;
+      this.stuckTime = 0;
     } else {
-      const goalX = target.x + this.lane;
-      const goalZ = target.z + this.lane;
+      const rawDx = target.x - this.x;
+      const rawDz = target.z - this.z;
+      const rawDist = Math.hypot(rawDx, rawDz);
+      const baseDirX = rawDist > 1e-4 ? rawDx / rawDist : 0;
+      const baseDirZ = rawDist > 1e-4 ? rawDz / rawDist : 0;
+      // Perpendicular keep-right lane (so east/west & north/south traffic automatically separate!)
+      const basePerpX = -baseDirZ;
+      const basePerpZ = baseDirX;
+      const laneScale = target.role === 'transit' ? Math.min(1, rawDist / 1.5) : 0;
+      const goalX = target.x + basePerpX * this.laneOffset * laneScale;
+      const goalZ = target.z + basePerpZ * this.laneOffset * laneScale;
+
       const dx = goalX - this.x;
       const dz = goalZ - this.z;
       const distance = Math.hypot(dx, dz);
-      const dirX = distance > 1e-4 ? dx / distance : 0;
-      const dirZ = distance > 1e-4 ? dz / distance : 0;
+      const dirX = distance > 1e-4 ? dx / distance : baseDirX;
+      const dirZ = distance > 1e-4 ? dz / distance : baseDirZ;
       const perpX = -dirZ;
       const perpZ = dirX;
 
-      const AVOID_RANGE = 1.65;
-      const PASS_WIDTH = 0.92;
-      const MIN_SEP = 0.72;
+      const AVOID_RANGE = 1.9;
+      const PASS_WIDTH = 1.05;
+      const MIN_SEP = 0.85;
       let targetSide = 0;
-      let pushX = 0;
-      let pushZ = 0;
       let speedScale = 1;
+      let crowded = 0;
 
       for (const other of others) {
         const ox = other.x - this.x;
@@ -355,57 +375,67 @@ class Visitor implements Vec2 {
 
         const ahead = (ox * dirX + oz * dirZ) / gap;
         const lat = ox * perpX + oz * perpZ;
-        if (ahead > -0.3 && Math.abs(lat) < PASS_WIDTH) {
+        if (ahead > -0.25 && Math.abs(lat) < PASS_WIDTH) {
+          crowded += 1;
           const strength = (1 - gap / AVOID_RANGE) * (1 - Math.abs(lat) / PASS_WIDTH);
-          const passSign = Math.abs(lat) < 0.14 ? 1 : lat > 0 ? -1 : 1;
+          // Consistent keep-right bias when head-on or in a group so walkers flow past instead of oscillating
+          const passSign = lat > 0.25 ? -1 : 1;
           targetSide += passSign * strength * 1.15;
-          if (gap < 0.95 && ahead > 0.35) {
-            speedScale = Math.min(speedScale, 0.72);
+          if (gap < 1.0 && ahead > 0.45) {
+            speedScale = Math.min(speedScale, 0.78);
           }
         }
         if (gap < MIN_SEP) {
           const overlap = (MIN_SEP - gap) / MIN_SEP;
-          pushX -= (ox / gap) * overlap * 1.6;
-          pushZ -= (oz / gap) * overlap * 1.6;
+          // Tangential deflection keeps traffic moving forward around clusters instead of deadlocking backwards
+          targetSide += (lat > 0 ? -1 : 1) * overlap * 0.9;
         }
       }
 
-      targetSide = Math.max(-1.05, Math.min(1.05, targetSide));
-      const blend = Math.min(1, dt * 6);
-      this.sideX += (perpX * targetSide - this.sideX) * blend;
-      this.sideZ += (perpZ * targetSide - this.sideZ) * blend;
-
-      let moveX = dirX * speedScale + this.sideX + pushX;
-      let moveZ = dirZ * speedScale + this.sideZ + pushZ;
-      const moveLen = Math.hypot(moveX, moveZ);
-      if (moveLen > 1e-4) {
-        moveX /= moveLen;
-        moveZ /= moveLen;
+      // Track progress toward current waypoint to break any multi-person pile-up immediately
+      if (rawDist < this.bestDist - 0.08) {
+        this.bestDist = rawDist;
+        this.stuckTime = 0;
       } else {
-        moveX = dirX;
-        moveZ = dirZ;
+        this.stuckTime += dt;
       }
 
-      moving = 1;
-      facing = Math.atan2(moveX, moveZ);
-      const step = Math.min(distance, this.speed * speedScale * dt);
-      if (distance > 1e-4) {
+      const arriveDist = target.role === 'transit' ? 0.95 : 0.55;
+      if (rawDist < arriveDist || (target.role === 'transit' && crowded >= 1 && rawDist < 1.35)) {
+        this.arrive(target, seats);
+        this.bestDist = Infinity;
+        this.stuckTime = 0;
+      } else if (this.stuckTime > 1.8) {
+        if (target.role === 'transit' && this.route.length > 1) {
+          this.arrive(target, seats);
+        } else {
+          this.planNext(seats);
+        }
+        this.bestDist = Infinity;
+        this.stuckTime = 0;
+      } else {
+        targetSide = Math.max(-1.25, Math.min(1.25, targetSide));
+        const blend = Math.min(1, dt * 6);
+        this.sideX += (perpX * targetSide - this.sideX) * blend;
+        this.sideZ += (perpZ * targetSide - this.sideZ) * blend;
+
+        let moveX = dirX * speedScale + this.sideX;
+        let moveZ = dirZ * speedScale + this.sideZ;
+        const moveLen = Math.hypot(moveX, moveZ);
+        if (moveLen > 1e-4) {
+          moveX /= moveLen;
+          moveZ /= moveLen;
+        } else {
+          moveX = dirX;
+          moveZ = dirZ;
+        }
+
+        moving = 1;
+        facing = Math.atan2(moveX, moveZ);
+        const step = Math.min(distance, this.speed * speedScale * dt);
         this.x += moveX * step;
         this.z += moveZ * step;
       }
-
-      for (const other of others) {
-        const ox = this.x - other.x;
-        const oz = this.z - other.z;
-        const gap = Math.hypot(ox, oz);
-        if (gap > 1e-4 && gap < MIN_SEP) {
-          const nudge = (MIN_SEP - gap) * 0.5;
-          this.x += (ox / gap) * nudge;
-          this.z += (oz / gap) * nudge;
-        }
-      }
-
-      if (Math.hypot(goalX - this.x, goalZ - this.z) < 0.22) this.arrive(target, seats);
     }
     this.applyPose(dt, moving, facing);
   }
@@ -487,12 +517,12 @@ class Visitor implements Vec2 {
       0.018 * sway,
     );
 
-    // Plant feet on the floor while standing; blend smoothly down to the sofa cushion when seated
+    // Plant feet on the floor while standing; lift pelvis cleanly so glutes and thighs sit ON TOP of the 0.48m cushion
     body.plantFeet();
     if (s > 0) {
       const standingPelvisY = body.pelvis.position.y;
-      // Local Y of hip center resting naturally into the 0.48m cushion so shoes sit flush on the rug
-      const seatedPelvisY = SEAT_TOP_Y / this.totalScale + 0.102 * this.genderScale;
+      const cushionClearance = this.gender === 'female' ? 0.172 : 0.152;
+      const seatedPelvisY = SEAT_TOP_Y / this.totalScale + cushionClearance * this.genderScale;
       body.pelvis.position.y = THREE.MathUtils.lerp(standingPelvisY, seatedPelvisY, s);
     }
   }
@@ -538,6 +568,39 @@ export class VisitorCrowd {
       }
       visitor.update(dt, others, this.seats);
     });
+
+    // 2-pass symmetric hard separation solver so NO two walkers ever overlap or pass inside each other
+    const MIN_GAP = 0.8;
+    const isWalker = (v: Visitor) => !v.isSeatedOrTransitioning;
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let i = 0; i < this.visitors.length; i += 1) {
+        const a = this.visitors[i];
+        if (!isWalker(a)) continue;
+        for (let j = i + 1; j < this.visitors.length; j += 1) {
+          const b = this.visitors[j];
+          if (!isWalker(b)) continue;
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const gap = Math.hypot(dx, dz);
+          if (gap >= MIN_GAP) continue;
+          const nx = gap > 1e-4 ? dx / gap : 1;
+          const nz = gap > 1e-4 ? dz / gap : 0;
+          const push = (MIN_GAP - gap) * 0.5;
+          a.x -= nx * push;
+          a.z -= nz * push;
+          b.x += nx * push;
+          b.z += nz * push;
+        }
+        // Keep separated walkers inside the Ground Floor corridor glass walls & clear of stair rails
+        if (a.z < 2.6 && a.z > -13.6) {
+          a.x = Math.max(-5.9, Math.min(5.9, a.x));
+          if (a.z < -2.2 && a.z > -9.2 && Math.abs(a.x) < 2.55) {
+            a.x = (a.x < 0 ? -1 : 1) * 2.55;
+          }
+        }
+        a.root.position.set(a.x, 0, a.z);
+      }
+    }
   }
 
   dispose(): void {
