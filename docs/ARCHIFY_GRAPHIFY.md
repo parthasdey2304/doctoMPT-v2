@@ -1,146 +1,135 @@
 # 🗺️ Archify & Graphify — System Topology & Codebase Knowledge Graph
 
-DoctoMPT integrates **Archify** and **Graphify** to provide both **visual architectural transparency** and **deterministic semantic code intelligence**. This document outlines how both tools are utilized across the platform, how to generate interactive diagrams, and how to query the codebase knowledge graph without consuming LLM token context.
+DoctoMPT integrates **Archify** (`graphify export callflow-html`) and **Graphify** (`graphify update`) to provide both **visual architectural transparency** and **deterministic AST codebase intelligence** without burning LLM context tokens.
 
 ---
 
 ## 🏛️ 1. Archify — Visual Architecture & Call-Flow Maps
 
-**Archify** transforms complex, distributed full-stack codebases into interactive visual architecture diagrams, sequence maps, and execution flowcharts. In DoctoMPT, Archify maps the dual-runtime architecture spanning **Next.js 16 (Vercel)**, **AWS EC2 (FastAPI + LangGraph)**, **Neo4j Aura/Local Hybrid GraphRAG**, and **ElevenLabs Eleven v3 Creative TTS**.
+**Archify** renders the full-stack DoctoMPT topology into a standalone interactive HTML document with Mermaid diagrams, call tables, and pan/zoom controls spanning **Next.js 16 (Vercel)**, the **Three.js 3D Medical Center (`/hospital`)**, **Gemini 4 Live**, **Gemini 3.5 Flash Lite**, **Hugging Face Medical OCR**, **Firebase Cloud Firestore (`doctompt-emr`)**, and the optional **AWS EC2 FastAPI + LangGraph + Neo4j** backend.
 
 ### 🔄 End-to-End Visual Interaction Flow
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Patient as 👤 Patient (Browser)
-    participant Frontend as 🌐 Next.js Frontend (Vercel)
-    participant GeminiLive as ⚡ Gemini 3.8 Live (WebSocket)
-    participant ElevenLabs as 🎙️ ElevenLabs (Eleven v3 Creative)
-    participant EC2Nginx as 🛡️ AWS EC2 Nginx (Rate Limited)
-    participant LangGraph as 🧠 LangGraph Clinical Agent
-    participant GraphRAG as 🗄️ Neo4j Vector GraphRAG
-    participant Pharmacy as 💊 Tata 1mg & PharmEasy APIs
-    participant EMR as 📑 Supabase / SQLite WAL EMR
+    actor Patient as 👤 Patient (Browser / Camera / Mic)
+    participant App as 🌐 Next.js 16 App (/ & /hospital)
+    participant Engine as 🏥 Three.js HospitalEngine (/hospital)
+    participant GeminiLive as ⚡ Gemini 4 Live (WebSocket)
+    participant OCR as 🔬 Hugging Face Medical OCR
+    participant RxModel as 💊 Gemini 3.5 Flash Lite (/api/generate-prescription)
+    participant DB as 🔥 Firebase Cloud Firestore (doctompt-emr)
+    participant PDF as 📑 A4 Portrait PDF (jsPDF)
 
-    Patient->>Frontend: Voice Consultation Start (Mic Audio)
-    Frontend->>GeminiLive: 16kHz PCM Audio Stream
-    GeminiLive-->>Frontend: Turn Transcriptions & Medical Directives
-    Frontend->>ElevenLabs: POST /api/elevenlabs-tts (Ayush M / Bill)
-    ElevenLabs-->>Frontend: Streaming 44.1kHz MP3 Audio
-    Frontend-->>Patient: Attending Physician Voice Playback + Barge-in
-
-    opt Deep Clinical Reasoning & Medicine Verification
-        Frontend->>EC2Nginx: POST /api/chat (Patient Symptoms + Context)
-        EC2Nginx->>LangGraph: Forward Verified Request
-        LangGraph->>GraphRAG: Hybrid Vector Search (text-embedding-004 + Cypher)
-        GraphRAG-->>LangGraph: Pharmacology Salts & Generic Substitutes
-        LangGraph->>Pharmacy: Live Price & CDSCO Availability Lookup
-        Pharmacy-->>LangGraph: Real-time Formulation Metadata
-        LangGraph-->>EC2Nginx: NMC Compliant Prescription Payload
-        EC2Nginx-->>Frontend: Structured Clinical Prescription
+    Patient->>App: Open / (Live Doctor) or /hospital (3D Medical Center)
+    opt /hospital 3D Experience
+        App->>Engine: Render Two-Floor Clinic, Dual-Sliding Doors & Crowd
+        Engine-->>App: Arrive at Reception / Enter Specialist Chamber (Rooms 101–302)
     end
-
-    Frontend->>EMR: Save Consultation & Relational Rx Records
-    Frontend->>Patient: Download Instant PDF Prescription (jsPDF)
+    App->>GeminiLive: Real-Time Audio + Live Video Frame Stream (Charon / Aoede)
+    GeminiLive-->>App: Native Voice Replies + Live Captions + Lip-Sync Pose
+    opt Upload Physical Prescription / Lab Report
+        Patient->>OCR: Image or Multi-Page PDF (/api/ocr-prescription | /api/ocr-lab-report)
+        OCR-->>App: Structured Medications & Lab Reference Flags
+        App->>GeminiLive: Inject OCR Context into Active Consultation
+    end
+    GeminiLive-->>App: Tool Call (route_patient_to_doctor / generate_prescription)
+    App->>RxModel: POST /api/generate-prescription
+    RxModel-->>App: NMC-Aligned Structured Prescription JSON
+    App->>PDF: Render & Download A4 Portrait PDF
+    App->>DB: POST /api/save-consultation (Transcript + WebP Snapshots + Rx)
 ```
 
-### 📊 Archify Interactive Exports
-Interactive architecture diagrams and call-flow visualizations are rendered into standalone HTML artifacts:
-- **Call-Flow Architecture**: [`graphify-out/architecture_flow.html`](../graphify-out/architecture_flow.html) — Contains 16 interactive Mermaid sequence and topology diagrams covering routing, error handling, audio pipelines, and LangGraph cycles with pan/zoom controls.
+### 📊 Archify Interactive Export
+- **Call-Flow Architecture:** [`graphify-out/architecture_flow.html`](../graphify-out/architecture_flow.html) — **17 sections · 16 interactive Mermaid diagrams · 15 call tables** with zoom/pan controls.
 
-To generate or refresh the Archify call-flow diagram:
+To regenerate the Archify call-flow HTML:
 ```bash
-python -m graphify export callflow-html --output graphify-out/architecture_flow.html
+graphify export callflow-html \
+  --graph graphify-out/graph.json \
+  --report graphify-out/GRAPH_REPORT.md \
+  --output graphify-out/architecture_flow.html
 ```
 
 ---
 
 ## 🕸️ 2. Graphify — AST Codebase Knowledge Graph
 
-**Graphify** turns the entire DoctoMPT repository into a queryable, persistent knowledge graph via Abstract Syntax Tree (AST) analysis. It bypasses imprecise vector embedding chunking, allowing AI coding assistants and developers to navigate exact symbol calls, dependency chains, and architectural communities without context window limits.
+**Graphify** indexes the entire DoctoMPT repository via deterministic Abstract Syntax Tree (AST) extraction so developers and coding agents can trace dependencies, god nodes, and architectural communities with **0 token extraction cost**.
 
-### 📈 Current Graph Metrics (`commit: de2cc19d`)
+### 📈 Current Graph Metrics (`commit: 38396642`, refreshed `2026-12-26`)
 
-| Metric | Measured Value | Architectural Significance |
+| Metric | Measured Value | Notes |
 | :--- | :--- | :--- |
-| **Total Nodes** | **449 nodes** | Functions, classes, interfaces, routes, modules, and data models. |
-| **Total Edges** | **806 edges** | Function calls, imports, type references, and inferred relations. |
-| **Communities** | **32 communities** | Automatically clustered modules (frontend, backend, RAG, TTS). |
-| **Extraction Quality**| **99% EXTRACTED / 1% INFERRED** | Deterministic AST accuracy with 0 token extraction cost. |
-| **Import Cycles** | **0 cycles** | Clean, modular unidirectional dependency flow. |
+| **Files Indexed** | **130 files** (~153,030 words) | Clean `main` tree (`app/`, `components/`, `hooks/`, `lib/`, `backend/`, `docs/`). |
+| **Total Nodes** | **1,209 nodes** | Up from 449 nodes (`de2cc19`, Nov 2026) — +169% growth with `/hospital` & Firebase. |
+| **Total Edges** | **3,068 edges** | Up from 806 edges — calls, imports, type references, and inferred links. |
+| **Communities** | **58 communities** | 44 shown in report, 14 thin omitted. |
+| **Extraction Quality** | **94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS** | 175 inferred edges (avg confidence `0.86`); 0 LLM tokens spent. |
+| **Import Cycles** | **0 cycles** | Clean modular architecture. |
 
 ---
 
-### 👑 God Nodes (Core Architectural Hubs)
+### 👑 God Nodes (Top 10 Architectural Hubs)
 
-These represent the most connected, foundational abstractions in DoctoMPT:
-
-1. **`formatErrorMessage()`** (13 connections) — Centralized clinical and network error normalization (`lib/error-utils.ts`).
-2. **`Home()`** (11 connections) — Primary Next.js consultation interface and state orchestrator (`app/page.tsx`).
-3. **`get_connection()`** (11 connections) — Thread-safe SQLite WAL database connection pool (`backend/app/services/records_db.py`).
-4. **`normalizeMedication()`** (11 connections) — Pharmacology mapper resolving brand names to generic formulations (`lib/medication-utils.ts`).
-5. **`getSupabaseAdminClient()`** (10 connections) — Secure EMR database persistence layer (`lib/supabase.ts`).
-6. **`PrescriptionData`** (10 connections) — NMC clinical prescription interface (`types/consultation.ts`).
-7. **`SessionMemoryManager`** (9 connections) — Multi-turn conversation state persistence (`backend/app/services/memory_service.py`).
-8. **`LangGraphDoctor`** (8 connections) — Cyclic clinical reasoning agent (`backend/app/services/langgraph_agent.py`).
+1. **`HospitalEngine`** (`43 edges`) — Core Three.js 3D hospital scene, doors, crowd, physics & raycast orchestrator (`components/hospital/HospitalEngine.ts`).
+2. **`FirstPersonControls`** (`36 edges`) — Desktop WASD/Arrows/Space jump, Valorant-style look mode & mobile joystick input (`components/hospital/FirstPersonControls.ts`).
+3. **`RoomCode`** (`31 edges`) — Shared room ID union (`101–103`, `201–203`, `301–302`) across 3D, triage, voices & minimap (`components/hospital/doctors-config.ts`).
+4. **`Profile`** (`31 edges`) — Sculpted body profile definitions for 3D doctors, Receptionist & visitors (`components/hospital/DoctorBodyProfiles.ts`).
+5. **`loft()`** (`30 edges`) — Procedural 3D mesh lofting utility for articulated human rigs (`components/hospital/rig-sculpt.ts`).
+6. **`three`** (`28 edges`) — Core WebGL 3D engine dependency.
+7. **`Vec2`** (`27 edges`) — Single-source-of-truth 2D coordinate contract linking 3D world, collision & minimap (`components/hospital/hospital-layout.ts`).
+8. **`next`** (`26 edges`) — App Router framework & serverless API runtime.
+9. **`react`** (`26 edges`) — UI component & hook runtime.
+10. **`DoctorRig3D`** (`25 edges`) — Articulated 3D staff rig with blinking, eye tracking, breathing & 60 FPS lip-sync (`components/hospital/DoctorRig3D.ts`).
 
 ---
 
 ### 🔍 Key Communities Detected
 
-- **Community 2 (`consultation.ts`)**: Clinical types, brand-to-generic mapping, prescription normalization, and handwriting font encoding.
-- **Community 3 (`app/page.tsx`)**: DoctorAvatar visualizer, Web Audio API context, mic streaming worklet, and ElevenLabs speech dispatcher.
-- **Community 4 (`langgraph_agent.py`)**: Stateful clinical agent, tool condition routers, and memory saver threads.
-- **Community 5 (`endpoints.py`)**: FastAPI public and protected endpoints (`/api/chat`, `/api/prescription`, `/api/medicines`).
-- **Community 10 (`records_db.py`)**: SQLite Write-Ahead Logging concurrency engine, automatic backup daemons, and patient records storage.
-- **Community 12 (`neo4j_service.py`)**: Neo4j AuraDB connector, vector indexing (`text-embedding-004`), and Cypher graph traversals.
+- **3D Hospital Core & Crowd:** `HospitalEngine.ts`, `HospitalExperience.tsx`, `VisitorCrowd.ts`, `VisitorBodyRig.ts`, `build-clinic-wings.ts`, `hospital-layout.ts`, `FloorPlanLayers.tsx`, `FloorGuidePath.ts`.
+- **Articulated Character Rigs:** `DoctorRig3D.ts`, `rig-head.ts`, `rig-hair.ts`, `rig-limbs.ts`, `rig-outfit.ts`.
+- **Live Doctor & Prescriptions:** `useLiveDoctor.ts`, `live-doctor/page.tsx`, `LivePrescriptionCard.tsx`, `ThreeDoctorAvatar.tsx`, `consultation.ts`, `PrescriptionData`.
+- **Persistence & OCR:** `firebase-db.ts`, `app/api/ocr-prescription`, `app/api/ocr-lab-report`, `lib/hf-medical-ocr.ts`.
+- **Legacy & Optional AWS Backend:** `old-doctor/page.tsx`, `langgraph_agent.py`, `endpoints.py`, `pharmacy_tools.py`, `records_db.py`, `Neo4jService`, `SessionMemoryManager`, `aws-backend-client.ts`.
 
 ---
 
-## 🛠️ 3. How to Use & Query the Knowledge Graph
+## 🛠️ 3. How to Refresh & Query
 
-### ⚡ Update the Code Graph
-When code changes are made, update the AST graph instantaneously without LLM API costs:
+### ⚡ Rebuild Graph + Call-Flow HTML
 ```bash
-python -m graphify update .
+# 1. Refresh AST knowledge graph (no LLM tokens)
+graphify update . --force
+
+# 2. Export Archify Mermaid call-flow HTML
+graphify export callflow-html \
+  --graph graphify-out/graph.json \
+  --report graphify-out/GRAPH_REPORT.md \
+  --output graphify-out/architecture_flow.html
 ```
 
-### 🔎 Query Relationships & Architectural Paths
-Find the exact shortest dependency path between any two components:
+### 🔎 Query Paths & God Nodes
 ```bash
-# Trace connection from Frontend Audio to ElevenLabs TTS
-python -m graphify path "useGeminiLive" "playElevenLabsSpeech"
-
-# Trace path between LangGraph Doctor and Tata 1mg pharmacy tool
-python -m graphify path "LangGraphDoctor" "search_1mg"
+graphify god-nodes --graph graphify-out/graph.json
+graphify path "HospitalEngine" "DoctorRig3D" --graph graphify-out/graph.json
+graphify explain "HospitalEngine" --graph graphify-out/graph.json
 ```
 
-### 📖 Node Explanation
-Get an instant, plain-language breakdown of a component and its direct upstream/downstream callers:
-```bash
-python -m graphify explain "LangGraphDoctor"
-python -m graphify explain "useGeminiLive"
-```
-
-### 🌐 Open Interactive Visual Graph
-Open the self-contained WebGL/2D graph visualization in your browser:
+### 🌐 Open Interactive Visualizations
 ```bash
 # Windows
 start graphify-out/graph.html
-
-# macOS
-open graphify-out/graph.html
-
-# Linux
-xdg-open graphify-out/graph.html
+start graphify-out/architecture_flow.html
 ```
 
 ---
 
-## 📂 Generated Graphify Artifacts
+## 📂 Generated Artifacts
 
-- **`graphify-out/graph.json`**: GraphRAG-ready JSON containing all 449 nodes, 806 edges, and metadata.
-- **`graphify-out/graph.html`**: Standalone interactive visualization with community clustering and node filtering.
-- **`graphify-out/architecture_flow.html`**: Archify call-flow diagram with 16 interactive Mermaid sequences.
-- **`graphify-out/GRAPH_REPORT.md`**: Human-readable structural audit, community hubs, and surprising connections.
+- **`graphify-out/graph.json`**: GraphRAG-ready JSON (`1,209` nodes, `3,068` edges).
+- **`graphify-out/graph.html`**: Interactive standalone 2D community & dependency explorer.
+- **`graphify-out/architecture_flow.html`**: Archify call-flow HTML (**17 sections · 16 Mermaid diagrams · 15 call tables**).
+- **`graphify-out/GRAPH_REPORT.md`**: Full structural audit, community breakdown, and hub metrics.
+- **`graphify-out/manifest.json`**: File-level extraction cache manifest.

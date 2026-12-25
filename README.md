@@ -146,6 +146,17 @@ flowchart TD
 
 ---
 
+## 🗺️ Archify & Graphify (Interactive Architecture & Code Graph)
+
+DoctoMPT ships refreshed **Graphify** AST knowledge graph exports and **Archify** interactive Mermaid call-flow documentation (`1,209 nodes · 3,068 edges · 58 communities · 0 import cycles`, built from commit `38396642`):
+
+- **Guide & Metrics:** [`docs/ARCHIFY_GRAPHIFY.md`](./docs/ARCHIFY_GRAPHIFY.md)
+- **Archify Call-Flow HTML (17 sections · 16 Mermaid diagrams · 15 call tables):** [`graphify-out/architecture_flow.html`](./graphify-out/architecture_flow.html)
+- **Interactive Knowledge Graph Explorer:** [`graphify-out/graph.html`](./graphify-out/graph.html)
+- **Structural Audit Report:** [`graphify-out/GRAPH_REPORT.md`](./graphify-out/GRAPH_REPORT.md)
+
+---
+
 ## ⚙️ Tech Stack
 
 - **Framework:** Next.js `16.4.6` (App Router, Turbopack), React `19.3.0`, TypeScript `5`
