@@ -70,17 +70,20 @@ function addAccentWall(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMa
       batch.box(m.oakPlain, 0.055, LOBBY_CEILING, 0.03, x, 0, face, flat);
     }
   }
-  const title = signMesh(2.9, 0.62, (ctx, w, h) => {
-    ctx.fillStyle = '#ffffff';
+  const title = signMesh(3.45, 0.76, (ctx, w, h) => {
     ctx.textAlign = 'center';
-    ctx.font = `600 ${h * 0.5}px ${SIGN_FONT}`;
-    ctx.letterSpacing = `${h * 0.09}px`;
-    ctx.fillText('RECEPTION', w / 2, h * 0.5);
-    ctx.font = `500 ${h * 0.2}px ${SIGN_FONT}`;
-    ctx.letterSpacing = `${h * 0.03}px`;
-    ctx.fillText('DoctoMPT Medical Center', w / 2, h * 0.84);
-  }, { transparent: true });
-  title.position.set(0, 2.55, wall.maxZ + 0.045);
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.28)';
+    ctx.shadowBlur = 10;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 ${h * 0.54}px ${SIGN_FONT}`;
+    ctx.letterSpacing = `${h * 0.08}px`;
+    ctx.fillText('RECEPTION', w / 2, h * 0.52);
+    ctx.font = `700 ${h * 0.23}px ${SIGN_FONT}`;
+    ctx.letterSpacing = `${h * 0.025}px`;
+    ctx.fillText('DoctoMPT Medical Center', w / 2, h * 0.86);
+  }, { transparent: true, density: 420 });
+  title.position.set(0, 2.58, wall.maxZ + 0.045);
   parent.add(title);
 }
 
