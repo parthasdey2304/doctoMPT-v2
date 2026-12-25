@@ -156,6 +156,12 @@ export function useLiveDoctor({
   const recognitionActiveRef = useRef<boolean>(false);
   const speechWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const geminiHasUserDeltaRef = useRef<boolean>(false);
+  const [isDictating, setIsDictating] = useState(false);
+  const isDictatingRef = useRef<boolean>(false);
+  const dictationTextRef = useRef<string>('');
+  const dictationMsgIdRef = useRef<string | null>(null);
+  const onDictationChangeRef = useRef<((text: string) => void) | undefined>(undefined);
+  const restartRecTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onPrescriptionRequestedRef = useRef<((reason?: string) => void) | undefined>(
     onPrescriptionRequested
   );
@@ -757,6 +763,11 @@ export function useLiveDoctor({
       speechWatchdogRef.current = null;
     }
 
+    if (restartRecTimerRef.current) {
+      clearTimeout(restartRecTimerRef.current);
+      restartRecTimerRef.current = null;
+    }
+
     if (recognitionRef.current) {
       recognitionActiveRef.current = false;
       try {
@@ -769,6 +780,10 @@ export function useLiveDoctor({
       }
       recognitionRef.current = null;
     }
+    isDictatingRef.current = false;
+    setIsDictating(false);
+    dictationTextRef.current = '';
+    dictationMsgIdRef.current = null;
 
     if (micStreamRef.current) {
       micStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -918,6 +933,242 @@ export function useLiveDoctor({
     };
   }, [audioPlaybackBlocked, ensurePlaybackAudioContext]);
 
+  // Live word-by-word patient bubble upsert helper (keeps patient turn strictly before active doctor turn)
+  const upsertPatientTranscript = useCallback(
+    (msgId: string, text: string, isInterim: boolean) => {
+      const doctorId = currentDoctorMsgIdRef.current;
+      const ts = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === msgId)) {
+          return prev.map((m) => (m.id === msgId ? { ...m, text, isInterim } : m));
+        }
+        const newItem: LiveDoctorMessage = {
+          id: msgId,
+          role: 'patient',
+          text,
+          timestamp: ts,
+          source: 'live',
+          isInterim,
+        };
+        if (doctorId) {
+          const docIdx = prev.findIndex((m) => m.id === doctorId);
+          if (docIdx !== -1) {
+            return [...prev.slice(0, docIdx), newItem, ...prev.slice(docIdx)];
+          }
+        }
+        return [...prev, newItem];
+      });
+    },
+    []
+  );
+
+  // Stop any running SpeechRecognition cleanly
+  const stopRecognitionSafe = useCallback(() => {
+    if (restartRecTimerRef.current) {
+      clearTimeout(restartRecTimerRef.current);
+      restartRecTimerRef.current = null;
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore
+      }
+      recognitionRef.current = null;
+    }
+  }, []);
+
+  // Helper: start hands-free live SpeechRecognition for instant word-by-word patient bubbles
+  const startHandsFreeRecognition = useCallback(
+    (attemptId: number) => {
+      if (typeof window === 'undefined') return;
+      if (isDictatingRef.current || isDoctorSpeakingRef.current || isMutedRef.current) return;
+      const SpeechRec =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (!SpeechRec) return;
+
+      stopRecognitionSafe();
+
+      try {
+        const recognition = new SpeechRec();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 1;
+        recognition.lang = consultationLanguage === 'benglish' ? 'bn-IN' : 'en-IN';
+        recognitionActiveRef.current = true;
+        recognitionRef.current = recognition;
+
+        recognition.onresult = (event: any) => {
+          if (
+            attemptId !== connectAttemptIdRef.current ||
+            isDoctorSpeakingRef.current ||
+            isMutedRef.current ||
+            isDictatingRef.current
+          ) {
+            return;
+          }
+          const parts: string[] = [];
+          for (let i = 0; i < event.results.length; i++) {
+            const chunk = event.results[i][0]?.transcript || '';
+            if (chunk) parts.push(chunk.trim());
+          }
+          const fullLiveText = parts.join(' ').replace(/\s+/g, ' ').trim();
+          if (!fullLiveText) return;
+
+          // Keep updating the green patient bubble word-by-word throughout the entire sentence!
+          if (!currentUserMsgIdRef.current) {
+            currentUserMsgIdRef.current = `ld_pat_live_${Date.now()}`;
+          }
+          currentUserTurnRef.current = fullLiveText;
+          upsertPatientTranscript(currentUserMsgIdRef.current, fullLiveText, true);
+        };
+
+        recognition.onerror = () => {
+          // Ignore transient no-speech / aborted errors silently
+        };
+
+        recognition.onend = () => {
+          if (
+            recognitionActiveRef.current &&
+            attemptId === connectAttemptIdRef.current &&
+            !isDoctorSpeakingRef.current &&
+            !isMutedRef.current &&
+            !isDictatingRef.current
+          ) {
+            restartRecTimerRef.current = setTimeout(() => {
+              if (
+                recognitionActiveRef.current &&
+                attemptId === connectAttemptIdRef.current &&
+                !isDoctorSpeakingRef.current &&
+                !isMutedRef.current &&
+                !isDictatingRef.current
+              ) {
+                startHandsFreeRecognition(attemptId);
+              }
+            }, 120);
+          }
+        };
+
+        recognition.start();
+      } catch {
+        // Gracefully skip if browser rejects SpeechRecognition
+      }
+    },
+    [consultationLanguage, stopRecognitionSafe, upsertPatientTranscript]
+  );
+
+  // Explicit Start/Stop Recording mic button in Doctor Chat composer (works synchronously inside click gesture!)
+  const startDictation = useCallback(
+    (onTextChange?: (text: string) => void): boolean => {
+      if (typeof window === 'undefined') return false;
+      const SpeechRec =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (!SpeechRec) {
+        setErrorText(
+          'Live word-by-word dictation is supported in Chrome, Edge, and Safari. You can still speak on the call or type here.'
+        );
+        return false;
+      }
+
+      onDictationChangeRef.current = onTextChange;
+      stopRecognitionSafe();
+      isDictatingRef.current = true;
+      setIsDictating(true);
+      dictationTextRef.current = '';
+      const msgId = `ld_pat_dict_${Date.now()}`;
+      dictationMsgIdRef.current = msgId;
+
+      try {
+        const recognition = new SpeechRec();
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 1;
+        recognition.lang = consultationLanguage === 'benglish' ? 'bn-IN' : 'en-IN';
+        recognitionRef.current = recognition;
+
+        recognition.onresult = (event: any) => {
+          if (!isDictatingRef.current) return;
+          const parts: string[] = [];
+          for (let i = 0; i < event.results.length; i++) {
+            const chunk = event.results[i][0]?.transcript || '';
+            if (chunk) parts.push(chunk.trim());
+          }
+          const fullText = parts.join(' ').replace(/\s+/g, ' ').trim();
+          if (!fullText) return;
+          dictationTextRef.current = fullText;
+          onDictationChangeRef.current?.(fullText);
+          if (dictationMsgIdRef.current) {
+            upsertPatientTranscript(dictationMsgIdRef.current, fullText, true);
+          }
+        };
+
+        recognition.onerror = (ev: any) => {
+          if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+            isDictatingRef.current = false;
+            setIsDictating(false);
+            setErrorText('Microphone permission denied. Please allow mic access in your browser.');
+          }
+        };
+
+        recognition.onend = () => {
+          // Keep dictating until user explicitly taps Stop
+          if (isDictatingRef.current) {
+            restartRecTimerRef.current = setTimeout(() => {
+              if (isDictatingRef.current) {
+                try {
+                  recognition.start();
+                } catch {
+                  // Ignore
+                }
+              }
+            }, 120);
+          }
+        };
+
+        recognition.start();
+        return true;
+      } catch {
+        isDictatingRef.current = false;
+        setIsDictating(false);
+        return false;
+      }
+    },
+    [consultationLanguage, stopRecognitionSafe, upsertPatientTranscript]
+  );
+
+  // Stop Recording mic button — returns captured text and finalizes (or clears preview before sending)
+  const stopDictation = useCallback((clearPreview = false): { text: string; msgId: string | null } => {
+    const finalText = dictationTextRef.current.trim();
+    const finalMsgId = dictationMsgIdRef.current;
+    isDictatingRef.current = false;
+    setIsDictating(false);
+    stopRecognitionSafe();
+    dictationTextRef.current = '';
+    dictationMsgIdRef.current = null;
+    onDictationChangeRef.current = undefined;
+
+    if (finalMsgId && (clearPreview || !finalText)) {
+      setMessages((prev) => prev.filter((m) => m.id !== finalMsgId));
+    } else if (finalMsgId && finalText) {
+      upsertPatientTranscript(finalMsgId, finalText, false);
+    }
+
+    // Resume hands-free recognition automatically if still in a live call
+    if (sessionRef.current && !isMutedRef.current && !isDoctorSpeakingRef.current) {
+      restartRecTimerRef.current = setTimeout(() => {
+        startHandsFreeRecognition(connectAttemptIdRef.current);
+      }, 150);
+    }
+
+    return { text: finalText, msgId: finalMsgId };
+  }, [startHandsFreeRecognition, stopRecognitionSafe, upsertPatientTranscript]);
+
   // Helper: release doctor-speaking gate & re-enable patient mic / live speech recognition
   const finishDoctorSpeakingTurn = useCallback(() => {
     if (speechWatchdogRef.current) {
@@ -938,14 +1189,10 @@ export function useLiveDoctor({
         t.enabled = true;
       });
     }
-    if (recognitionActiveRef.current && recognitionRef.current && !isMutedRef.current) {
-      try {
-        recognitionRef.current.start();
-      } catch {
-        // Already running
-      }
+    if (recognitionActiveRef.current && !isDictatingRef.current && !isMutedRef.current) {
+      startHandsFreeRecognition(connectAttemptIdRef.current);
     }
-  }, []);
+  }, [startHandsFreeRecognition]);
 
   // Play PCM chunk from Gemini 4 Live (cross-browser Edge/Chrome/Firefox/Safari with resampling & watchdog)
   const playPcmChunk = useCallback((base64Data: string, mimeType?: string) => {
@@ -1518,45 +1765,26 @@ export function useLiveDoctor({
             // Stream patient speech immediately and ALWAYS insert BEFORE the active doctor reply
             if (content.inputTranscription?.text) {
               if (!geminiHasUserDeltaRef.current) {
-                // First Gemini transcript chunk for this turn replaces any browser interim preview cleanly
                 geminiHasUserDeltaRef.current = true;
-                currentUserTurnRef.current = content.inputTranscription.text;
+                const incoming = content.inputTranscription.text;
+                // Keep live word-by-word browser transcript if it is already longer than Gemini's first partial chunk
+                if (
+                  !currentUserTurnRef.current ||
+                  incoming.trim().length >= currentUserTurnRef.current.trim().length
+                ) {
+                  currentUserTurnRef.current = incoming;
+                }
               } else {
-                currentUserTurnRef.current += content.inputTranscription.text;
+                currentUserTurnRef.current =
+                  (currentUserTurnRef.current ? currentUserTurnRef.current + ' ' : '') +
+                  content.inputTranscription.text;
               }
-              const liveUserText = currentUserTurnRef.current.trimStart();
+              const liveUserText = currentUserTurnRef.current.replace(/\s+/g, ' ').trim();
               if (liveUserText) {
                 if (!currentUserMsgIdRef.current) {
                   currentUserMsgIdRef.current = `ld_pat_live_${Date.now()}`;
                 }
-                const userId = currentUserMsgIdRef.current;
-                const doctorId = currentDoctorMsgIdRef.current;
-                const ts = new Date().toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                });
-                setMessages((prev) => {
-                  if (prev.some((m) => m.id === userId)) {
-                    return prev.map((m) =>
-                      m.id === userId ? { ...m, text: liveUserText, isInterim: false } : m
-                    );
-                  }
-                  const newItem: LiveDoctorMessage = {
-                    id: userId,
-                    role: 'patient',
-                    text: liveUserText,
-                    timestamp: ts,
-                    source: 'live',
-                    isInterim: false,
-                  };
-                  if (doctorId) {
-                    const docIdx = prev.findIndex((m) => m.id === doctorId);
-                    if (docIdx !== -1) {
-                      return [...prev.slice(0, docIdx), newItem, ...prev.slice(docIdx)];
-                    }
-                  }
-                  return [...prev, newItem];
-                });
+                upsertPatientTranscript(currentUserMsgIdRef.current, liveUserText, false);
               }
             }
 
@@ -1919,93 +2147,7 @@ export function useLiveDoctor({
         }
 
         // Start instant browser SpeechRecognition (Chrome, Edge, Safari) so patient words stream live line-by-line
-        const SpeechRec =
-          (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-        if (SpeechRec) {
-          try {
-            const recognition = new SpeechRec();
-            recognition.continuous = true;
-            recognition.interimResults = true;
-            recognition.maxAlternatives = 1;
-            recognition.lang =
-              consultationLanguage === 'benglish' ? 'bn-IN' : 'en-IN';
-            recognitionActiveRef.current = true;
-            recognitionRef.current = recognition;
-
-            recognition.onresult = (event: any) => {
-              if (
-                attemptId !== connectAttemptIdRef.current ||
-                isDoctorSpeakingRef.current ||
-                isMutedRef.current
-              ) {
-                return;
-              }
-              const parts: string[] = [];
-              for (let i = 0; i < event.results.length; i++) {
-                const chunk = event.results[i][0]?.transcript || '';
-                if (chunk) parts.push(chunk.trim());
-              }
-              const fullLiveText = parts.join(' ').replace(/\s+/g, ' ').trim();
-              if (!fullLiveText || geminiHasUserDeltaRef.current) return;
-
-              currentUserTurnRef.current = fullLiveText;
-              if (!currentUserMsgIdRef.current) {
-                currentUserMsgIdRef.current = `ld_pat_live_${Date.now()}`;
-              }
-              const userId = currentUserMsgIdRef.current;
-              const doctorId = currentDoctorMsgIdRef.current;
-              const ts = new Date().toLocaleTimeString([], {
-                hour: '2-digit',
-                minute: '2-digit',
-              });
-              setMessages((prev) => {
-                if (prev.some((m) => m.id === userId)) {
-                  return prev.map((m) =>
-                    m.id === userId ? { ...m, text: fullLiveText, isInterim: true } : m
-                  );
-                }
-                const newItem: LiveDoctorMessage = {
-                  id: userId,
-                  role: 'patient',
-                  text: fullLiveText,
-                  timestamp: ts,
-                  source: 'live',
-                  isInterim: true,
-                };
-                if (doctorId) {
-                  const docIdx = prev.findIndex((m) => m.id === doctorId);
-                  if (docIdx !== -1) {
-                    return [...prev.slice(0, docIdx), newItem, ...prev.slice(docIdx)];
-                  }
-                }
-                return [...prev, newItem];
-              });
-            };
-
-            recognition.onerror = () => {
-              // Ignore no-speech / aborted errors silently — Gemini inputAudioTranscription still backs us up
-            };
-
-            recognition.onend = () => {
-              if (
-                recognitionActiveRef.current &&
-                attemptId === connectAttemptIdRef.current &&
-                !isDoctorSpeakingRef.current &&
-                !isMutedRef.current
-              ) {
-                try {
-                  recognition.start();
-                } catch {
-                  // Ignore if already started
-                }
-              }
-            };
-
-            recognition.start();
-          } catch {
-            // Gracefully skip if browser rejects SpeechRecognition
-          }
-        }
+        startHandsFreeRecognition(attemptId);
       } catch {
         setStatusText('Live vision active (microphone unavailable — use text box below).');
       }
@@ -2255,6 +2397,7 @@ export function useLiveDoctor({
     isConnecting,
     isAnalyzingSnapshot,
     isMuted,
+    isDictating,
     statusText,
     errorText,
     setErrorText,
@@ -2297,6 +2440,8 @@ export function useLiveDoctor({
     disconnectLive,
     resetSessionResumption,
     toggleMute,
+    startDictation,
+    stopDictation,
     askWithVision,
     captureFrameBase64,
     captureFrameWebp,

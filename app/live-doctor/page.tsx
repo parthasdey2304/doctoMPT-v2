@@ -132,6 +132,7 @@ export default function LiveDoctorPage() {
     isConnecting,
     isAnalyzingSnapshot,
     isMuted,
+    isDictating,
     statusText,
     errorText,
     setErrorText,
@@ -169,6 +170,8 @@ export default function LiveDoctorPage() {
     disconnectLive,
     resetSessionResumption,
     toggleMute,
+    startDictation,
+    stopDictation,
     askWithVision,
     takeClinicalSnapshot,
     stopLocalSpeech,
@@ -607,8 +610,41 @@ export default function LiveDoctorPage() {
     setShowSettingsModal(false);
   };
 
+  const handleToggleDictation = async () => {
+    if (isDictating) {
+      const { text } = stopDictation(true);
+      setQuestionInput('');
+      if (composerRef.current) composerRef.current.style.height = 'auto';
+      if (text) {
+        setHasStartedConversation(true);
+        await askWithVision(text);
+      }
+      return;
+    }
+    setHasStartedConversation(true);
+    startDictation((liveText) => {
+      setQuestionInput(liveText);
+      if (composerRef.current) {
+        composerRef.current.style.height = 'auto';
+        composerRef.current.style.height = `${Math.min(composerRef.current.scrollHeight, 112)}px`;
+      }
+    });
+  };
+
   const handleSendQuestion = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (isDictating) {
+      const { text } = stopDictation(true);
+      const q = (questionInput.trim() || text).trim();
+      if (!q && !isCameraActive) return;
+      setHasStartedConversation(true);
+      setQuestionInput('');
+      if (composerRef.current) composerRef.current.style.height = 'auto';
+      await askWithVision(
+        q || 'Please examine what I am showing you right now and tell me what you notice.'
+      );
+      return;
+    }
     const q = questionInput.trim();
     if (!q && !isCameraActive) return;
     setHasStartedConversation(true);
@@ -912,6 +948,19 @@ export default function LiveDoctorPage() {
           placeholder="Ask Dr. DoctoMPT..."
           className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs leading-relaxed resize-none max-h-28 overflow-y-auto focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500"
         />
+        <button
+          type="button"
+          onClick={handleToggleDictation}
+          className={`p-2 rounded-xl border transition-all cursor-pointer ${
+            isDictating
+              ? 'border-red-500 bg-red-600 hover:bg-red-500 text-white shadow-md animate-pulse'
+              : 'border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-slate-600 dark:text-neutral-300 hover:text-teal-600'
+          }`}
+          title={isDictating ? 'Stop recording & send' : 'Start real-time voice recording'}
+          aria-label={isDictating ? 'Stop recording' : 'Start recording'}
+        >
+          {isDictating ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+        </button>
         <button
           type="button"
           onClick={handleSnapAndShow}
