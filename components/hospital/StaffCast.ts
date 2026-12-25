@@ -53,6 +53,10 @@ export class StaffCast {
     this.reception.rig.setMouthPose(pose);
   }
 
+  get receptionistRig(): DoctorRig3D {
+    return this.reception.rig;
+  }
+
   doctorRig(roomCode: RoomCode): DoctorRig3D | undefined {
     return this.members.find(({ target }) => target.kind === 'doctor' && target.room.code === roomCode)?.rig;
   }
