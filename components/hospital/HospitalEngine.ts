@@ -481,7 +481,10 @@ export class HospitalEngine {
       BODY_SHAPES.female.height / SCULPT_HEIGHT,
       enabled,
     );
-    if (hit) this.callbacks.onGazeCallout?.(hit.target, hit.zone);
+    if (hit) {
+      this.staff.facePlayer(hit.target, 5.5);
+      this.callbacks.onGazeCallout?.(hit.target, hit.zone);
+    }
   }
 
   private projectDoor(): { x: number; y: number } | null {
