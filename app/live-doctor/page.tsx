@@ -116,7 +116,9 @@ export default function LiveDoctorPage() {
   const [prescriptionError, setPrescriptionError] = useState<string | null>(null);
   const [savedSuccessMessage, setSavedSuccessMessage] = useState<string | null>(null);
   const [isSavingToDb, setIsSavingToDb] = useState(false);
-  const autoTriggeredRxRef = useRef(false);
+  const lastAutoTriggeredMsgIdRef = useRef<string | null>(null);
+  const generateRxCallbackRef = useRef<() => void>(() => {});
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const desktopMessagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -174,6 +176,9 @@ export default function LiveDoctorPage() {
     customApiKey: apiKey,
     consultationLanguage: selectedLanguage,
     frameIntervalMs,
+    onPrescriptionRequested: () => {
+      generateRxCallbackRef.current();
+    },
   });
 
   // Determine the 3 clean progressive stages
@@ -409,7 +414,7 @@ export default function LiveDoctorPage() {
       setStatusText('Prescription ready & downloaded.');
     } catch (err: unknown) {
       setPrescriptionError(formatErrorMessage(err));
-      autoTriggeredRxRef.current = false;
+      lastAutoTriggeredMsgIdRef.current = null;
     } finally {
       setIsGeneratingPrescription(false);
       setVisualState('idle');
@@ -471,15 +476,37 @@ export default function LiveDoctorPage() {
     }
   }, [messages, prescription, patientName, patientAge, selectedLanguage, deviceInfo.label]);
 
-  // Auto-trigger prescription on wrap-up confirmation
+  // Keep latest handleGeneratePrescription wired for Gemini Live generate_prescription tool calls
+  useEffect(() => {
+    generateRxCallbackRef.current = () => {
+      if (!isGeneratingPrescription && messages.length > 0) {
+        handleGeneratePrescription();
+      }
+    };
+  }, [handleGeneratePrescription, isGeneratingPrescription, messages.length]);
+
+  // Auto-trigger prescription on wrap-up confirmation or direct patient request
   useEffect(() => {
     if (messages.length === 0) {
-      autoTriggeredRxRef.current = false;
+      lastAutoTriggeredMsgIdRef.current = null;
       return;
     }
-    if (isGeneratingPrescription || autoTriggeredRxRef.current || messages.length < 2) return;
-    if (shouldAutoTriggerRx(messages.map((m) => ({ role: m.role, text: m.text })))) {
-      autoTriggeredRxRef.current = true;
+    const lastMsg = messages[messages.length - 1];
+    if (
+      isGeneratingPrescription ||
+      !lastMsg ||
+      lastMsg.kind === 'prescription' ||
+      lastMsg.isInterim ||
+      lastAutoTriggeredMsgIdRef.current === lastMsg.id ||
+      messages.length < 2
+    ) {
+      return;
+    }
+    const textTurns = messages
+      .filter((m) => m.kind !== 'prescription' && m.kind !== 'snapshot')
+      .map((m) => ({ role: m.role, text: m.text }));
+    if (shouldAutoTriggerRx(textTurns)) {
+      lastAutoTriggeredMsgIdRef.current = lastMsg.id;
       handleGeneratePrescription();
     }
   }, [messages, isGeneratingPrescription, handleGeneratePrescription]);
@@ -546,7 +573,7 @@ export default function LiveDoctorPage() {
 
   const handleStartNewConsultation = () => {
     setPrescription(null);
-    autoTriggeredRxRef.current = false;
+    lastAutoTriggeredMsgIdRef.current = null;
     setMessages([]);
     setShowPrescriptionModal(false);
     setPrescriptionError(null);
@@ -586,6 +613,7 @@ export default function LiveDoctorPage() {
     if (!q && !isCameraActive) return;
     setHasStartedConversation(true);
     setQuestionInput('');
+    if (composerRef.current) composerRef.current.style.height = 'auto';
     await askWithVision(
       q || 'Please examine what I am showing you right now and tell me what you notice.'
     );
@@ -798,7 +826,19 @@ export default function LiveDoctorPage() {
                     </div>
                   );
                 })()}
-                <p className={msg.imagePreview ? 'px-1.5 pb-1 pt-0.5' : ''}>{msg.text}</p>
+                <p
+                  className={`${
+                    msg.imagePreview ? 'px-1.5 pb-1 pt-0.5' : ''
+                  } whitespace-pre-wrap break-words`}
+                >
+                  {msg.text}
+                  {msg.isInterim && (
+                    <span
+                      className="inline-block w-1.5 h-3.5 ml-1 align-middle bg-white/85 rounded-xs animate-pulse"
+                      aria-hidden="true"
+                    />
+                  )}
+                </p>
               </div>
               {!isCameraActive &&
                 msg.role === 'doctor' &&
@@ -853,12 +893,24 @@ export default function LiveDoctorPage() {
         >
           <Paperclip className="w-4 h-4" />
         </button>
-        <input
-          type="text"
+        <textarea
+          ref={composerRef}
+          rows={1}
           value={questionInput}
-          onChange={(e) => setQuestionInput(e.target.value)}
+          onChange={(e) => {
+            setQuestionInput(e.target.value);
+            e.target.style.height = 'auto';
+            e.target.style.height = `${Math.min(e.target.scrollHeight, 112)}px`;
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              handleSendQuestion();
+              if (composerRef.current) composerRef.current.style.height = 'auto';
+            }
+          }}
           placeholder="Ask Dr. DoctoMPT..."
-          className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500"
+          className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-200 dark:border-neutral-700 bg-white dark:bg-neutral-900 text-xs leading-relaxed resize-none max-h-28 overflow-y-auto focus:outline-none focus:ring-2 focus:ring-teal-500/40 focus:border-teal-500"
         />
         <button
           type="button"
@@ -1301,6 +1353,18 @@ export default function LiveDoctorPage() {
           </div>
         </div>
       </header>
+
+      {/* Global cross-browser audio unlock banner (Edge / Chrome / Firefox / Safari) */}
+      {audioPlaybackBlocked && (
+        <button
+          type="button"
+          onClick={ensurePlaybackAudioContext}
+          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-2xl border border-amber-300 transition-colors cursor-pointer animate-pulse"
+        >
+          <Volume2 className="w-4 h-4" />
+          <span>Tap to enable doctor voice audio</span>
+        </button>
+      )}
 
       {/* Optional compact error toast */}
       {(errorText || cameraError) && (

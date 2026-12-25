@@ -59,12 +59,14 @@ describe('shouldAutoTriggerRx strict confirmation gating', () => {
   });
 
   test('DOES trigger when patient directly requests prescription', () => {
-    expect(
-      shouldAutoTriggerRx([
-        { role: 'doctor', text: 'How long have you had the fever?' },
-        { role: 'patient', text: 'Please generate my medical prescription.' },
-      ])
-    ).toBe(true);
+    const doc = { role: 'doctor' as const, text: 'How long have you had the fever?' };
+    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'Please generate my medical prescription.' }])).toBe(true);
+    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'Can you make me a prescription?' }])).toBe(true);
+    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'I want my prescription please.' }])).toBe(true);
+    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'Prescription bana do.' }])).toBe(true);
+    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'No other symptoms, please make my prescription.' }])).toBe(true);
+    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'Presciption please.' }])).toBe(true);
+    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: "No thanks, don't generate my prescription." }])).toBe(false);
   });
 
   test('Case 3 only triggers when patient previously confirmed and doctor is not asking a question', () => {
