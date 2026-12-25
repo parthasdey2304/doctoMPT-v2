@@ -1,28 +1,23 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Vec2 } from './hospital-layout';
 import { canvasTexture } from './scene-kit';
+import { VisitorBody, disposeVisitorTemplates, type VisitorColors, type VisitorGender } from './VisitorBodyRig';
 import { WAYPOINTS, findRoute, type Waypoint } from './visitor-waypoints';
 
-interface Look {
-  skin: number;
-  hair: number;
-  top: number;
-  bottom: number;
-  longHair: boolean;
-  tunic: boolean;
+interface Look extends VisitorColors {
+  gender: VisitorGender;
   scale: number;
 }
 
 const LOOKS: Look[] = [
-  { skin: 0xb9825c, hair: 0x1c1512, top: 0x3f6f9f, bottom: 0x2c3340, longHair: false, tunic: false, scale: 1.02 },
-  { skin: 0xc68f68, hair: 0x15100e, top: 0xb5475f, bottom: 0xe8dfd2, longHair: true, tunic: true, scale: 0.95 },
-  { skin: 0xa8714c, hair: 0x5d5a58, top: 0xe9e4d8, bottom: 0x4c4a48, longHair: false, tunic: true, scale: 0.98 },
-  { skin: 0xd09b74, hair: 0x1b1412, top: 0x2f8f83, bottom: 0x23303d, longHair: true, tunic: false, scale: 0.94 },
-  { skin: 0xb07a55, hair: 0x120e0c, top: 0x7a8b5a, bottom: 0x5a4a3c, longHair: false, tunic: false, scale: 1.05 },
-  { skin: 0xc48d66, hair: 0x201714, top: 0xd98e3f, bottom: 0x7a3f55, longHair: true, tunic: true, scale: 0.93 },
-  { skin: 0xbb8660, hair: 0x1a1412, top: 0x5b5f77, bottom: 0x30343d, longHair: false, tunic: false, scale: 1.0 },
-  { skin: 0xcb9670, hair: 0x18110f, top: 0x8a6fb0, bottom: 0x2e2b3a, longHair: true, tunic: false, scale: 0.96 },
+  { gender: 'male', skin: 0xb9825c, hair: 0x1c1512, top: 0x3f6f9f, bottom: 0x2c3340, shoe: 0x2a211c, scale: 1.02 },
+  { gender: 'female', skin: 0xc68f68, hair: 0x15100e, top: 0xb5475f, bottom: 0xcfc4b4, shoe: 0x6b4a3a, scale: 0.98 },
+  { gender: 'male', skin: 0xa8714c, hair: 0x5d5a58, top: 0xe9e4d8, bottom: 0x4c4a48, shoe: 0x3b2a20, scale: 0.97 },
+  { gender: 'female', skin: 0xd09b74, hair: 0x2b1a13, top: 0x2f8f83, bottom: 0x23303d, shoe: 0xd8d3ca, scale: 1.0 },
+  { gender: 'male', skin: 0xb07a55, hair: 0x120e0c, top: 0x7a8b5a, bottom: 0x5a4a3c, shoe: 0xc9c5bd, scale: 1.04 },
+  { gender: 'female', skin: 0xc48d66, hair: 0x201714, top: 0xd98e3f, bottom: 0x7a3f55, shoe: 0x2b2326, scale: 0.95 },
+  { gender: 'male', skin: 0xbb8660, hair: 0x1a1412, top: 0x5b5f77, bottom: 0x30343d, shoe: 0x1c1b1d, scale: 1.0 },
+  { gender: 'female', skin: 0xcb9670, hair: 0x3a2218, top: 0x8a6fb0, bottom: 0x2e2b3a, shoe: 0x4a4450, scale: 1.03 },
 ];
 
 /** Starting nodes chosen so people are already walking through the doors on first paint. */
@@ -39,58 +34,11 @@ const STARTS: [node: string, goal: string][] = [
 
 export const VISITOR_COUNT = STARTS.length;
 
-function tint(source: THREE.BufferGeometry, color: number): THREE.BufferGeometry {
-  const geometry = source.index ? source.toNonIndexed() : source;
-  const c = new THREE.Color(color);
-  const count = geometry.getAttribute('position').count;
-  const colors = new Float32Array(count * 3);
-  for (let i = 0; i < count; i += 1) c.toArray(colors, i * 3);
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  return geometry;
-}
-
-function bodyGeometry(look: Look): THREE.BufferGeometry {
-  const parts = [
-    tint(new THREE.CapsuleGeometry(0.17, 0.3, 6, 16).scale(1.05, 1, 0.66).translate(0, 1.17, 0), look.top),
-    tint(new THREE.CapsuleGeometry(0.075, 0.27, 4, 12).rotateZ(Math.PI / 2).translate(0, 1.38, 0), look.top),
-    tint(new THREE.SphereGeometry(0.155, 14, 10).scale(1, 0.75, 0.75).translate(0, 0.93, 0), look.tunic ? look.top : look.bottom),
-    tint(new THREE.CylinderGeometry(0.048, 0.055, 0.12, 12).translate(0, 1.48, 0), look.skin),
-    tint(new THREE.SphereGeometry(0.105, 20, 16).scale(0.9, 1.15, 0.98).translate(0, 1.61, 0.005), look.skin),
-    tint(new THREE.SphereGeometry(0.018, 8, 6).translate(0, 1.6, 0.108), look.skin),
-    tint(
-      new THREE.SphereGeometry(0.115, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.55)
-        .scale(0.92, 1.12, 1).rotateX(-0.42).translate(0, 1.625, -0.006),
-      look.hair,
-    ),
-  ];
-  if (look.tunic) {
-    parts.push(tint(new THREE.CylinderGeometry(0.165, 0.225, 0.46, 18, 1, true).scale(1, 1, 0.72).translate(0, 0.78, 0), look.top));
-  }
-  if (look.longHair) {
-    parts.push(tint(new THREE.CapsuleGeometry(0.085, 0.2, 4, 12).scale(1, 1, 0.5).translate(0, 1.47, -0.09), look.hair));
-  }
-  return mergeGeometries(parts);
-}
-
-function legGeometry(look: Look): THREE.BufferGeometry {
-  return mergeGeometries([
-    tint(new THREE.CapsuleGeometry(0.072, 0.68, 4, 12).translate(0, -0.42, 0), look.bottom),
-    tint(new THREE.BoxGeometry(0.095, 0.075, 0.25).translate(0, -0.85, 0.045), 0x2a2523),
-  ]);
-}
-
-function armGeometry(look: Look): THREE.BufferGeometry {
-  return mergeGeometries([
-    tint(new THREE.CapsuleGeometry(0.048, 0.36, 4, 10).translate(0, -0.21, 0), look.top),
-    tint(new THREE.CapsuleGeometry(0.036, 0.12, 4, 10).translate(0, -0.5, 0.015), look.skin),
-  ]);
-}
-
 class Visitor implements Vec2 {
   x: number;
   z: number;
-  readonly root = new THREE.Group();
-  private readonly limbs: { mesh: THREE.Mesh; swing: number }[] = [];
+  readonly root: THREE.Group;
+  private readonly body: VisitorBody;
   private node: string;
   private route: Waypoint[] = [];
   private pause = 0;
@@ -101,29 +49,18 @@ class Visitor implements Vec2 {
   private readonly speed = 1.0 + Math.random() * 0.3;
   private readonly lane = (Math.random() - 0.5) * 0.36;
 
-  constructor(look: Look, start: string, goal: string, body: THREE.Material, shadow: THREE.Mesh) {
+  constructor(look: Look, start: string, goal: string, shadow: THREE.Mesh) {
     const origin = WAYPOINTS.get(start) as Waypoint;
     this.node = start;
     this.x = origin.x;
     this.z = origin.z;
     this.route = findRoute(start, goal);
-    this.root.add(new THREE.Mesh(bodyGeometry(look), body), shadow);
-    const leg = legGeometry(look);
-    const arm = armGeometry(look);
-    for (const side of [-1, 1]) {
-      this.addLimb(leg, body, side * 0.085, 0.9, side * 0.5);
-      this.addLimb(arm, body, side * 0.225, 1.37, side * -0.42);
-    }
+    this.body = new VisitorBody(look.gender, look);
+    this.root = this.body.root;
+    this.root.add(shadow);
     this.root.scale.setScalar(look.scale);
     const first = this.route[0];
     if (first) this.heading = Math.atan2(first.x - this.x, first.z - this.z);
-  }
-
-  private addLimb(geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, swing: number): void {
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.position.set(x, y, 0);
-    this.limbs.push({ mesh, swing });
-    this.root.add(mesh);
   }
 
   /** People still inside usually visit another stop or two before heading home. */
@@ -184,19 +121,53 @@ class Visitor implements Vec2 {
     this.heading += turn * Math.min(1, dt * 6);
     this.stride += (moving - this.stride) * Math.min(1, dt * 7);
     this.gait += dt * this.speed * 5.4;
-    const phase = Math.sin(this.gait) * this.stride;
-    for (const { mesh, swing } of this.limbs) mesh.rotation.x = phase * swing;
-    this.root.position.set(this.x, Math.abs(Math.cos(this.gait)) * 0.022 * this.stride, this.z);
+    this.root.position.set(this.x, 0, this.z);
     this.root.rotation.y = this.heading;
+    this.walk();
+  }
+
+  /** Poses the skeleton for the current gait phase; `stride` fades the cycle out to a relaxed stand. */
+  private walk(): void {
+    const { gait, stride, body } = this;
+    for (const i of [0, 1] as const) {
+      const cycle = gait + i * Math.PI;
+      const swing = Math.sin(cycle);
+      // The knee folds early in the forward swing, then straightens for the heel strike.
+      const lift = Math.max(0, Math.cos(cycle + 0.35)) ** 2;
+      const hip = -(0.04 + 0.36 * swing + 0.14 * lift) * stride;
+      const knee = (0.08 + 0.92 * lift) * stride;
+      const heelOff = 0.42 * Math.max(0, -Math.sin(cycle - 0.25)) ** 4;
+      const heelStrike = 0.2 * Math.max(0, swing) ** 4;
+      body.thighs[i].rotation.x = hip;
+      body.shins[i].rotation.x = knee;
+      body.feet[i].rotation.x = (heelOff - heelStrike) * stride - hip - knee;
+
+      // Each arm swings against its own leg, with the elbow closing as it comes forward.
+      body.arms[i].rotation.x = (0.36 * swing + 0.02) * stride;
+      body.forearms[i].rotation.x = -0.16 - (0.2 + 0.2 * Math.max(0, -swing)) * stride;
+    }
+    const twist = Math.sin(gait) * stride;
+    const sway = Math.cos(gait) * stride;
+    body.pelvis.rotation.y = 0.05 * twist;
+    body.pelvis.position.x = 0.01 * sway;
+    body.chest.rotation.set(0.025 * stride, -0.14 * twist, -0.022 * sway);
+    body.head.rotation.set(-0.02 * stride, 0.08 * twist, 0.018 * sway);
+    // Planting the lower foot produces the vertical bob and keeps shoes on the floor.
+    body.plantFeet();
+  }
+
+  dispose(): void {
+    this.body.dispose();
   }
 }
 
 /** Ambient patients and relatives walking the shared waypoint graph. */
 export class VisitorCrowd {
   readonly visitors: Visitor[];
+  private readonly shadowGeometry = new THREE.PlaneGeometry(0.85, 0.85).rotateX(-Math.PI / 2);
+  private readonly shadowMaterial: THREE.MeshBasicMaterial;
 
   constructor(parent: THREE.Object3D) {
-    const body = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
     const shadowMap = canvasTexture(64, 64, (ctx, w, h) => {
       const gradient = ctx.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
       gradient.addColorStop(0, 'rgba(0,0,0,0.5)');
@@ -204,13 +175,12 @@ export class VisitorCrowd {
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, w, h);
     });
-    const shadowMaterial = new THREE.MeshBasicMaterial({ map: shadowMap, transparent: true, depthWrite: false });
-    const shadowGeometry = new THREE.PlaneGeometry(0.85, 0.85).rotateX(-Math.PI / 2);
+    this.shadowMaterial = new THREE.MeshBasicMaterial({ map: shadowMap, transparent: true, depthWrite: false });
 
     this.visitors = STARTS.map(([start, goal], i) => {
-      const shadow = new THREE.Mesh(shadowGeometry, shadowMaterial);
+      const shadow = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
       shadow.position.y = 0.045;
-      const visitor = new Visitor(LOOKS[i % LOOKS.length], start, goal, body, shadow);
+      const visitor = new Visitor(LOOKS[i % LOOKS.length], start, goal, shadow);
       parent.add(visitor.root);
       return visitor;
     });
@@ -221,5 +191,13 @@ export class VisitorCrowd {
       // Yielding only to lower indices keeps two people from deadlocking face to face.
       visitor.update(dt, [player, ...this.visitors.slice(0, i)]);
     });
+  }
+
+  dispose(): void {
+    this.visitors.forEach((visitor) => visitor.dispose());
+    disposeVisitorTemplates();
+    this.shadowGeometry.dispose();
+    this.shadowMaterial.map?.dispose();
+    this.shadowMaterial.dispose();
   }
 }
