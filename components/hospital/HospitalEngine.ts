@@ -8,9 +8,11 @@ import {
   type Collider, type HospitalRoom, type TriggerZone, type Vec2,
 } from './hospital-layout';
 import { CameraGlide, SEAT_SECONDS, STAND_SECONDS, seatPath, standPath } from './ConsultationCamera';
+import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import type { HospitalDoctor, RoomCode } from './doctors-config';
 import { FirstPersonControls, type MoveKey } from './FirstPersonControls';
 import { FloorGuidePath } from './FloorGuidePath';
+import { GazeCalloutTracker, type GazeZone } from './gaze-callout';
 import { SlidingGlassDoor } from './SlidingGlassDoor';
 import { StaffCast, type StaffTarget } from './StaffCast';
 import { VisitorCrowd } from './VisitorCrowd';
@@ -51,6 +53,8 @@ export interface HospitalCallbacks {
   onOpenReception: () => void;
   /** The camera has settled into the patient's seat. */
   onOpenConsultation: (doctor: HospitalDoctor) => void;
+  /** Player stared at a female doctor's chest or lower torso/back for over a second. */
+  onGazeCallout?: (doctor: HospitalDoctor, zone: GazeZone) => void;
   onFrame: (frame: HospitalFrame) => void;
 }
 
@@ -79,6 +83,8 @@ export class HospitalEngine {
   private readonly guide = new FloorGuidePath(this.scene);
   private readonly environment: THREE.WebGLRenderTarget;
   private readonly raycaster = new THREE.Raycaster();
+  private readonly gazeTracker = new GazeCalloutTracker();
+  private readonly gazeDir = new THREE.Vector3();
   private readonly resizeObserver: ResizeObserver;
   private readonly anchor = new THREE.Vector3();
   private phase: HospitalPhase = 'outside';
@@ -291,6 +297,7 @@ export class HospitalEngine {
     }
     this.updateZone(player);
     this.updateHover();
+    this.updateGazeCallout(dt);
     this.staff.update(dt, time / 1000, this.camera.position);
     this.renderer.render(this.scene, this.camera);
     this.callbacks.onFrame({
@@ -430,6 +437,23 @@ export class HospitalEngine {
     if (hovering === this.hovering) return;
     this.hovering = hovering;
     this.callbacks.onDoorHover(hovering);
+  }
+
+  private updateGazeCallout(dt: number): void {
+    const room = this.isIdle && this.phase === 'inside' ? this.activeRoom : null;
+    const doctor = room?.doctor ?? null;
+    const rig = room ? this.staff.doctorRig(room.code) : undefined;
+    this.camera.getWorldDirection(this.gazeDir);
+    const hit = this.gazeTracker.update(
+      dt,
+      doctor,
+      this.camera.position,
+      this.gazeDir,
+      rig?.object.position,
+      rig?.object.rotation.y ?? 0,
+      BODY_SHAPES.female.height / SCULPT_HEIGHT,
+    );
+    if (hit) this.callbacks.onGazeCallout?.(hit.doctor, hit.zone);
   }
 
   private projectDoor(): { x: number; y: number } | null {
