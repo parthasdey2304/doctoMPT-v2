@@ -607,6 +607,10 @@ export default function HospitalExperience() {
   const openFloorPlan = useCallback(() => setOverlay('floorPlan'), []);
   const clearWaypoint = useCallback(() => setWaypoint(null), []);
   const move = useCallback((key: MoveKey, down: boolean) => engineRef.current?.press(key, down), []);
+  const joystickMove = useCallback(
+    (strafe: number, forward: number) => engineRef.current?.setJoystick(strafe, forward),
+    []
+  );
 
   const checkIn = useCallback(
     (intake: PatientIntake, room: RoomCode) => {
@@ -677,9 +681,11 @@ export default function HospitalExperience() {
           destination={waypoint ? doctorByRoom(waypoint) : null}
           staffTarget={modalOpen || activeSpeaker !== 'none' ? null : staffTarget}
           isLookActive={isLookActive}
+          hasLiveBar={activeSpeaker !== 'none' && overlay !== 'chatModal' && overlay !== 'reception'}
           onClearWaypoint={clearWaypoint}
           onInteract={interactWith}
           onMove={move}
+          onJoystick={modalOpen ? undefined : joystickMove}
           minimap={
             <HospitalMinimap
               zone={zone}

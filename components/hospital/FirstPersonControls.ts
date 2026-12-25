@@ -76,6 +76,8 @@ export class FirstPersonControls {
   private lookActive = false;
   private virtualLook = false;
   private lastClient: { x: number; y: number } | null = null;
+  private touchLook: { id: number; x: number; y: number; travelled: number } | null = null;
+  private joystick = { strafe: 0, forward: 0 };
   private readonly pressed = new Set<MoveKey>();
   private running = false;
   private readonly velocity = { x: 0, z: 0 };
@@ -91,10 +93,25 @@ export class FirstPersonControls {
     document.addEventListener('pointerlockerror', this.onPointerLockError, { signal });
     window.addEventListener('mousemove', this.onMouseMove, { signal });
     element.addEventListener('mousedown', this.onMouseDown, { signal });
+    element.addEventListener('touchstart', this.onTouchStart, { signal, passive: false });
+    element.addEventListener('touchmove', this.onTouchMove, { signal, passive: false });
+    element.addEventListener('touchend', this.onTouchEnd, { signal });
+    element.addEventListener('touchcancel', this.onTouchEnd, { signal });
     element.addEventListener('contextmenu', this.onContextMenu, { signal });
     element.addEventListener('pointerleave', () => {
       if (!this.lookActive) this.pointer = null;
     }, { signal });
+  }
+
+  /** Analog virtual joystick input for phone screens (-1..1 strafe right, -1..1 forward). */
+  setJoystick(strafe: number, forward: number): void {
+    if (!this.canMove) {
+      this.joystick.strafe = 0;
+      this.joystick.forward = 0;
+      return;
+    }
+    this.joystick.strafe = THREE.MathUtils.clamp(strafe, -1, 1);
+    this.joystick.forward = THREE.MathUtils.clamp(forward, -1, 1);
   }
 
   get isLookActive(): boolean {
@@ -176,16 +193,22 @@ export class FirstPersonControls {
   }
 
   update(dt: number, colliders: readonly Collider[]): void {
-    if (this.pressed.size > 0 && !this.canMove) this.releaseAll();
+    if ((this.pressed.size > 0 || this.joystick.strafe !== 0 || this.joystick.forward !== 0) && !this.canMove) {
+      this.releaseAll();
+    }
     const axis = (plus: MoveKey, minus: MoveKey) => Number(this.pressed.has(plus)) - Number(this.pressed.has(minus));
-    const forward = axis('forward', 'back');
-    const strafe = axis('right', 'left');
-    const length = Math.hypot(forward, strafe) || 1;
+    const keyForward = axis('forward', 'back');
+    const keyStrafe = axis('right', 'left');
+    const hasJoystick = Math.abs(this.joystick.strafe) > 0.04 || Math.abs(this.joystick.forward) > 0.04;
+    const forward = hasJoystick ? this.joystick.forward : keyForward;
+    const strafe = hasJoystick ? this.joystick.strafe : keyStrafe;
+    const mag = Math.hypot(forward, strafe);
+    const norm = mag > 1 ? mag : 1;
     const speed = this.running ? RUN_SPEED : WALK_SPEED;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
-    const targetX = ((-sin * forward + cos * strafe) / length) * speed;
-    const targetZ = ((-cos * forward - sin * strafe) / length) * speed;
+    const targetX = ((-sin * forward + cos * strafe) / norm) * speed;
+    const targetZ = ((-cos * forward - sin * strafe) / norm) * speed;
     const blend = 1 - Math.exp(-dt * 11);
     this.velocity.x += (targetX - this.velocity.x) * blend;
     this.velocity.z += (targetZ - this.velocity.z) * blend;
@@ -219,6 +242,9 @@ export class FirstPersonControls {
   private readonly releaseAll = () => {
     this.pressed.clear();
     this.running = false;
+    this.joystick.strafe = 0;
+    this.joystick.forward = 0;
+    this.touchLook = null;
     this.velocity.x = 0;
     this.velocity.z = 0;
   };
@@ -290,6 +316,52 @@ export class FirstPersonControls {
     }
 
     this.enterLookMode();
+  };
+
+  private readonly onTouchStart = (event: TouchEvent) => {
+    if (!this.enabled || this.touchLook) return;
+    const t = event.changedTouches[0];
+    if (!t) return;
+    this.touchLook = { id: t.identifier, x: t.clientX, y: t.clientY, travelled: 0 };
+  };
+
+  private readonly onTouchMove = (event: TouchEvent) => {
+    if (!this.enabled || !this.touchLook) return;
+    for (let i = 0; i < event.changedTouches.length; i++) {
+      const t = event.changedTouches[i];
+      if (t.identifier !== this.touchLook.id) continue;
+      event.preventDefault();
+      const dx = t.clientX - this.touchLook.x;
+      const dy = t.clientY - this.touchLook.y;
+      this.touchLook.x = t.clientX;
+      this.touchLook.y = t.clientY;
+      this.touchLook.travelled += Math.abs(dx) + Math.abs(dy);
+      // Smooth mobile FPS look across the blue camera areas (upper screen & lower-right)
+      this.yaw -= dx * LOOK_SENSITIVITY * 1.45;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - dy * LOOK_SENSITIVITY * 1.45, -MAX_PITCH, MAX_PITCH);
+      break;
+    }
+  };
+
+  private readonly onTouchEnd = (event: TouchEvent) => {
+    if (!this.touchLook) return;
+    for (let i = 0; i < event.changedTouches.length; i++) {
+      const t = event.changedTouches[i];
+      if (t.identifier !== this.touchLook.id) continue;
+      const wasTap = this.touchLook.travelled < 10;
+      this.touchLook = null;
+      if (wasTap && this.enabled) {
+        const box = this.element.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((t.clientX - box.left) / box.width) * 2 - 1,
+          -((t.clientY - box.top) / box.height) * 2 + 1,
+        );
+        if (!this.options.onPrimaryClick?.(ndc)) {
+          this.options.onSelect(ndc);
+        }
+      }
+      break;
+    }
   };
 
   private readonly onMouseMove = (event: MouseEvent) => {
