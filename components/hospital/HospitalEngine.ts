@@ -248,7 +248,8 @@ export class HospitalEngine {
     const host = this.canvas.parentElement ?? this.canvas;
     const width = Math.max(1, host.clientWidth);
     const height = Math.max(1, host.clientHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_DPR));
+    const maxDpr = width < 768 ? 1.25 : MAX_DPR;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     // Widen the vertical field of view on portrait screens so the entrance still fits.

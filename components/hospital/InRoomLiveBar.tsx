@@ -1,15 +1,19 @@
 'use client';
 
+import { useState } from 'react';
 import {
+  AlertCircle,
   Camera,
   CameraOff,
   Loader2,
+  Maximize2,
   MessageSquareText,
   Mic,
   MicOff,
   PhoneOff,
+  SwitchCamera,
   Volume2,
-  AlertCircle,
+  X,
 } from 'lucide-react';
 import type { DoctorVisualState } from '@/types/consultation';
 
@@ -30,9 +34,24 @@ interface InRoomLiveBarProps {
   onUnlockAudio: () => void;
   onToggleMute: () => void;
   onToggleCamera: () => void;
+  onFlipCamera?: () => void;
   onOpenChatModal: () => void;
   onReconnect: () => void;
   onEnd: () => void;
+}
+
+/** Keeps the phone caption strictly to 1 crisp sentence. */
+function latestOneSentence(text: string): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  const parts = cleaned.match(/[^.!?]+[.!?]*/g);
+  if (!parts || parts.length === 0) return cleaned;
+  // Pick the last non-empty sentence so the phone caption shows what's being said right now
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const s = parts[i].trim();
+    if (s.length > 0) return s;
+  }
+  return cleaned;
 }
 
 export function InRoomLiveBar({
@@ -52,32 +71,111 @@ export function InRoomLiveBar({
   onUnlockAudio,
   onToggleMute,
   onToggleCamera,
+  onFlipCamera,
   onOpenChatModal,
   onReconnect,
   onEnd,
 }: InRoomLiveBarProps) {
+  const [camExpanded, setCamExpanded] = useState(false);
+  const shortLine = latestOneSentence(latestSpeakerLine);
+
   return (
     <>
-      {/* Live Camera PiP (only visible when camera is turned on during Mode 1 3D consultation) */}
-      <div
-        className={`pointer-events-auto fixed bottom-24 right-3 z-40 w-32 md:w-40 aspect-[4/3] rounded-2xl overflow-hidden border-2 border-white/30 bg-slate-950/90 shadow-2xl transition-opacity md:bottom-28 lg:right-6 ${
-          isCameraActive ? 'opacity-100' : 'opacity-0 pointer-events-none'
-        }`}
-      >
-        <video
-          ref={attachStreamToVideo}
-          autoPlay
-          playsInline
-          muted
-          className="w-full h-full object-cover"
-        />
-        <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/60 text-[10px] font-semibold text-white">
-          You (Live)
-        </span>
-      </div>
+      {/* Expanded centered camera view (when tapping the vertical phone PiP) */}
+      {isCameraActive && camExpanded && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm"
+          onClick={() => setCamExpanded(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Expanded camera view"
+        >
+          <div
+            className="relative w-[86vw] max-w-sm aspect-[3/4] md:max-w-xl md:aspect-[4/3] overflow-hidden rounded-3xl border-2 border-white/30 bg-black shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <video
+              ref={attachStreamToVideo}
+              autoPlay
+              playsInline
+              muted
+              className="h-full w-full object-cover"
+            />
+            <span className="absolute top-3 left-3 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white backdrop-blur-sm">
+              You (Live)
+            </span>
+            <div className="absolute top-3 right-3 flex items-center gap-2">
+              {onFlipCamera && (
+                <button
+                  type="button"
+                  onClick={onFlipCamera}
+                  aria-label="Rotate camera"
+                  title="Switch front / rear camera"
+                  className="grid size-9 place-items-center rounded-full bg-black/65 text-white border border-white/25 hover:bg-black/85 cursor-pointer"
+                >
+                  <SwitchCamera className="size-4" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setCamExpanded(false)}
+                aria-label="Minimize camera view"
+                className="grid size-9 place-items-center rounded-full bg-black/65 text-white border border-white/25 hover:bg-black/85 cursor-pointer"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Compact Live Camera PiP: vertical 3:4 & 30% larger (168px) on phone, 4:3 on desktop */}
+      {!camExpanded && (
+        <div
+          onClick={() => {
+            if (isCameraActive) setCamExpanded(true);
+          }}
+          role={isCameraActive ? 'button' : undefined}
+          tabIndex={isCameraActive ? 0 : undefined}
+          aria-label={isCameraActive ? 'Tap to expand camera view' : undefined}
+          className={`pointer-events-auto fixed bottom-[132px] right-3 z-40 w-[168px] aspect-[3/4] rounded-2xl overflow-hidden border-2 border-white/35 bg-slate-950/90 shadow-2xl transition-opacity md:bottom-28 md:w-40 md:aspect-[4/3] lg:right-6 ${
+            isCameraActive ? 'opacity-100 cursor-pointer' : 'opacity-0 pointer-events-none'
+          }`}
+        >
+          <video
+            ref={attachStreamToVideo}
+            autoPlay
+            playsInline
+            muted
+            className="w-full h-full object-cover"
+          />
+          <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/60 text-[10px] font-semibold text-white">
+            You (Live)
+          </span>
+          {isCameraActive && onFlipCamera && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onFlipCamera();
+              }}
+              aria-label="Rotate camera"
+              title="Switch front / rear camera"
+              className="absolute top-1.5 right-1.5 grid size-8 place-items-center rounded-full bg-black/65 text-white border border-white/25 hover:bg-black/85 cursor-pointer"
+            >
+              <SwitchCamera className="size-3.5" />
+            </button>
+          )}
+          {isCameraActive && (
+            <span className="pointer-events-none absolute bottom-1.5 right-1.5 grid size-6 place-items-center rounded-full bg-black/55 text-white/90">
+              <Maximize2 className="size-3" />
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Mode 1: Phone = full-width compact bottom bar; Desktop = centered floating pill */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-2 md:inset-x-3 md:bottom-5">
+      <div className="pointer-events-none fixed inset-x-0 bottom-0 z-40 flex flex-col items-center gap-1.5 md:inset-x-3 md:bottom-5 md:gap-2">
         {audioPlaybackBlocked && (
           <button
             type="button"
@@ -90,24 +188,32 @@ export function InRoomLiveBar({
         )}
 
         {(latestSpeakerLine || errorText) && (
-          <div className="pointer-events-auto mx-3 max-w-xl rounded-2xl bg-slate-950/85 px-3.5 py-2 text-center text-[11px] leading-relaxed text-white shadow-xl ring-1 ring-white/15 backdrop-blur-md md:text-xs md:px-4">
+          <div className="pointer-events-auto mx-3 max-w-[calc(100vw-24px)] rounded-full bg-slate-950/88 px-3.5 py-1.5 text-center text-[11px] leading-snug text-white shadow-xl ring-1 ring-white/15 backdrop-blur-md md:max-w-xl md:rounded-2xl md:px-4 md:py-2 md:text-xs">
             {errorText ? (
-              <span className="inline-flex items-center gap-1.5 text-rose-300">
+              <span className="inline-flex items-center gap-1.5 text-rose-300 truncate max-w-full">
                 <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>{errorText}</span>
+                <span className="truncate">{errorText}</span>
                 <button
                   type="button"
                   onClick={onReconnect}
-                  className="ml-2 underline font-semibold text-white cursor-pointer"
+                  className="ml-1 shrink-0 underline font-semibold text-white cursor-pointer"
                 >
                   Retry
                 </button>
               </span>
             ) : (
-              <span>
-                <span className="font-semibold text-teal-300">{speakerName}: </span>
-                {latestSpeakerLine}
-              </span>
+              <>
+                {/* Phone: strictly 1 sentence in 1 crisp line */}
+                <p className="truncate whitespace-nowrap md:hidden">
+                  <span className="font-semibold text-teal-300">{speakerName}: </span>
+                  {shortLine}
+                </p>
+                {/* Desktop: full readable caption */}
+                <p className="hidden md:block">
+                  <span className="font-semibold text-teal-300">{speakerName}: </span>
+                  {latestSpeakerLine}
+                </p>
+              </>
             )}
           </div>
         )}
