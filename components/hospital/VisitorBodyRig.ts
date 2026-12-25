@@ -10,7 +10,8 @@ import {
   Profile, bump, curveAt, ellipsoid, lerp, loft, loftProfile, rounded, smoothstep, taperedTube, type Ring,
 } from './rig-sculpt';
 import {
-  ARM_RINGS, CUFF_RINGS, LONG_HAIR_RINGS, NOSE_RIDGE, SHOE_RINGS, SLEEVE_RINGS, VISITOR_BUILDS, type VisitorGender,
+  ARM_RINGS, BUST, CAP_HEIGHT, CUFF_RINGS, FINGERS, LONG_HAIR_RINGS, NOSE_RIDGE, PALM_RINGS, SHOE_RINGS, SLEEVE_RINGS,
+  VISITOR_BUILDS, type VisitorGender,
 } from './visitor-builds';
 
 export type { VisitorGender };
@@ -45,18 +46,29 @@ const ANKLE_Y = 0.08;
 const TOE_Z = 0.16;
 const HEEL_Z = -0.08;
 
-/** Recess of the waistband and thighs behind the shirt profile; the fabric itself sits a further 6 mm out. */
-const WAIST_GAP = 0.02;
-const THIGH_GAP = 0.023;
-/** The one-piece trousers move rigidly with the shirt hem, so they can sit closer to it. */
-const FITTED_GAP = 0.008;
+/** Origin of the hand along the arm. */
+const HAND_Y = -WRIST - 0.016;
 
-/** Heights between which a one-piece trouser leg turns from a thigh into its half of the pelvis. */
-const CROTCH_Y = 0.72;
-const HIP_PEAK_Y = 0.87;
+/** Distance of the shirt fabric from the trunk profile. */
+const CLOTH = 0.006;
+const TRUNK_POWER = 2.25;
+/** How far the deltoid cap leans into the trapezius, so the shoulder slopes instead of ending in a ball. */
+const SHOULDER_LEAN = 0.034;
+/** Reach of the fillet between sleeve and torso, for the male arm. */
+const SHOULDER_FILLET = 0.055;
+
+/** Recess of the waistband behind the shirt profile; the fabric itself sits a further `CLOTH` out. */
+const FITTED_GAP = 0.008;
 const PELVIS_POWER = 2.25;
 /** How far each pelvis half runs past the midline, hidden beneath the other half. */
 const MIDLINE_OVERLAP = 0.03;
+/**
+ * Heights over which the thigh hands over to the pelvis. The long zone ending right at the joint keeps
+ * a full stride one even curve, and leaves too little travel at the hem to push through the shirt.
+ */
+const HIP_BEND = [0.64, 0.89] as const;
+/** Inward fold of the trouser cuff. */
+const CUFF_LIP = 0.008;
 
 /** Sculpted parts gathered per colour slot, with skinning and shading baked into the vertices. */
 class BodyBatch {
@@ -101,60 +113,181 @@ function section(profile: Profile, y: number): Ring {
   return [y, profile.point(Math.PI / 2, y).x, profile.point(Math.PI, y).z, profile.point(0, y).z];
 }
 
-/** Presses trousers inside the shirt from the hem up, easing back to their own shape just below it. */
-function tuck(geometry: THREE.BufferGeometry, shirt: Profile, hem: number, gap: number): THREE.BufferGeometry {
-  const position = geometry.getAttribute('position');
-  for (let i = 0; i < position.count; i += 1) {
-    const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
-    const press = smoothstep(y, hem - 0.09, hem - 0.015);
-    if (press <= 0) continue;
-    const [, half, back, front] = section(shirt, Math.max(y, hem));
-    const middle = (front + back) / 2;
-    const reach = Math.hypot(x / (half - gap), (z - middle) / ((front - back) / 2 - gap));
-    if (reach <= 1) continue;
-    const squeeze = lerp(1, 1 / reach, press);
-    position.setX(i, x * squeeze);
-    position.setZ(i, middle + (z - middle) * squeeze);
-  }
-  return geometry;
-}
-
-function trunkProfile(gender: VisitorGender): Profile {
+/** Shoulders and neck share one profile, so the neck grows out of the torso without a seam. */
+function trunkRings(gender: VisitorGender): Ring[] {
   const body = BODY_SHAPES[gender];
-  const { hemRings } = VISITOR_BUILDS[gender];
+  const { hemRings, chestRings } = VISITOR_BUILDS[gender];
   const hemTop = hemRings[hemRings.length - 1][0];
+  const chestBottom = chestRings.length > 0 ? chestRings[0][0] : 1.5;
   const [, , neckMid, neckTop] = body.neck;
-  // Shoulders and neck share one profile, so the neck grows out of the torso without a seam.
-  const rings: Ring[] = [
+  return [
     ...hemRings,
-    ...body.torso.filter(([y]) => y > hemTop && y < 1.5),
+    ...body.torso.filter(([y]) => y > hemTop && y < chestBottom),
+    ...chestRings,
     [1.52, neckMid[1] * 1.14, neckMid[2] * 1.04, neckMid[3] * 1.12],
     [1.55, neckMid[1], neckMid[2], neckMid[3]],
     neckTop,
   ];
-  const relief = gender === 'female'
-    // One soft contour under the fabric: gentle slope from above, fuller below.
-    ? (x: number, y: number) => body.bust * (bump(x - 0.06, 0.046) + bump(x + 0.06, 0.046)) * bump(y - 1.285, y > 1.285 ? 0.066 : 0.043)
-    : (x: number, y: number) => 0.007 * (bump(x - 0.07, 0.045) + bump(x + 0.07, 0.045)) * bump(y - 1.335, 0.045);
-  return new Profile(rings, 2.25, relief);
 }
 
-function addTrunk(batch: BodyBatch, gender: VisitorGender, trunk: Profile): void {
+/** Two separate contours with a shallow dip at the sternum: a gentle slope above, rounder below. */
+function bustContour(x: number, y: number): number {
+  const side = (outward: number) => Math.exp(-((outward / (outward < 0 ? BUST.inner : BUST.outer)) ** 2));
+  const rise = y - BUST.y;
+  return (side(x - BUST.x) + side(-x - BUST.x)) * Math.exp(-((rise / (rise > 0 ? BUST.above : BUST.below)) ** 2));
+}
+
+function trunkProfile(gender: VisitorGender): Profile {
+  const { bust } = BODY_SHAPES[gender];
+  const relief = gender === 'female'
+    ? (x: number, y: number) => bust * bustContour(x, y)
+    : (x: number, y: number) => 0.007 * (bump(x - 0.07, 0.045) + bump(x + 0.07, 0.045)) * bump(y - 1.335, 0.045);
+  return new Profile(trunkRings(gender), TRUNK_POWER, relief);
+}
+
+/**
+ * Smooth join between the shirt body and one sleeve. Both surfaces are drawn onto the same fillet, the
+ * points where sqrt(distance to torso) + sqrt(distance to sleeve) = sqrt(reach), so they run into each
+ * other with matching normals instead of crossing in a crease. All points are in body space.
+ */
+class ShoulderJoin {
+  private readonly place: THREE.Matrix4;
+  private readonly toArm: THREE.Matrix4;
+  private readonly sleeve: Profile;
+  /** The trunk without its chest relief. */
+  private readonly shell: Profile;
+  private readonly reach: number;
+
+  constructor(gender: VisitorGender, private readonly side: number, private readonly trunk: Profile) {
+    const { armGirth } = BODY_SHAPES[gender];
+    this.place = armMatrix(gender, side);
+    this.toArm = this.place.clone().invert();
+    this.sleeve = limb(SLEEVE_RINGS, armGirth);
+    this.shell = new Profile(trunkRings(gender), TRUNK_POWER);
+    this.reach = SHOULDER_FILLET * armGirth;
+  }
+
+  /** Height along the arm, 0 at the shoulder joint. */
+  armY(p: THREE.Vector3): number {
+    return p.clone().applyMatrix4(this.toArm).y;
+  }
+
+  /** Point on the sleeve or its deltoid cap, `offset` out along the surface normal. */
+  sleevePoint(angle: number, y: number, offset: number): THREE.Vector3 {
+    const seat = Math.min(y, 0);
+    const [, half, back, front] = section(this.sleeve, seat);
+    const middle = (front + back) / 2;
+    const rise = Math.max(0, y) / CAP_HEIGHT;
+    const round = Math.max(0.01, Math.sqrt(Math.max(0, 1 - rise * rise)));
+    const p = this.sleeve.point(angle, seat);
+    p.set(p.x * round, y, middle + (p.z - middle) * round);
+    const normal = new THREE.Vector3(p.x / half ** 2, rise / CAP_HEIGHT, (p.z - middle) / ((front - back) / 2) ** 2).normalize();
+    p.addScaledVector(normal, offset);
+    p.x -= this.side * this.lean(p.y);
+    return p.applyMatrix4(this.place);
+  }
+
+  /** Pushes a surface point out onto the fillet; `at` gives the point for an offset along its surface. */
+  settle(at: (offset: number) => THREE.Vector3, own: 'trunk' | 'sleeve'): THREE.Vector3 {
+    const rest = at(0);
+    const reach = this.reachAt(this.armY(rest));
+    if (reach < 1e-5) return rest;
+    const ownGap = own === 'trunk' ? this.trunkGap(rest) : this.sleeveGap(rest);
+    const gaps = (p: THREE.Vector3): readonly [number, number] => (own === 'trunk'
+      ? [this.trunkGap(p) - ownGap, this.sleeveGap(p)]
+      : [this.sleeveGap(p) - ownGap, this.trunkGap(p)]);
+    const outside = (p: THREE.Vector3) => {
+      const [mine, other] = gaps(p);
+      return Math.sqrt(Math.max(0, mine)) + Math.sqrt(Math.max(0, other)) >= Math.sqrt(this.reachAt(this.armY(p)));
+    };
+    if (outside(rest)) return rest;
+
+    // The surfaces meet at a quarter of the reach; beyond that this one only has to stay hidden.
+    let far = 0.32 * reach;
+    if (outside(at(far))) {
+      let near = 0;
+      for (let i = 0; i < 10; i += 1) {
+        const middle = (near + far) / 2;
+        if (outside(at(middle))) far = middle;
+        else near = middle;
+      }
+    }
+    const [mine, other] = gaps(at(far));
+    return at(far - 0.0015 * smoothstep(mine - other, 0, 0.1 * reach));
+  }
+
+  /** Share of the arm bone. Sleeve and torso agree around the shoulder and part ways below the armpit. */
+  armShare(p: THREE.Vector3, own: 'trunk' | 'sleeve'): number {
+    const y = this.armY(p);
+    const joint = smoothstep(-y, -0.05, 0.05);
+    if (joint <= 0) return 0;
+    const free = smoothstep(-y, 0.03, 0.11);
+    const nearer = smoothstep(this.trunkGap(p) - this.sleeveGap(p), -0.03, 0.03);
+    return joint * (own === 'sleeve' ? lerp(nearer, 1, free) : nearer * (1 - free));
+  }
+
+  private lean(y: number): number {
+    return SHOULDER_LEAN * smoothstep(y, -0.07, CAP_HEIGHT);
+  }
+
+  /** The fillet fades out into a natural fold under the arm, and before it reaches the collar. */
+  private reachAt(y: number): number {
+    return this.reach * smoothstep(y, -0.11, -0.02) * (1 - smoothstep(y, 0.055, 0.085));
+  }
+
+  /** Approximate distance from the sleeve, negative inside. */
+  private sleeveGap(p: THREE.Vector3): number {
+    const q = p.clone().applyMatrix4(this.toArm);
+    const [, half, back, front] = section(this.sleeve, Math.min(0, Math.max(SLEEVE_RINGS[0][0], q.y)));
+    const x = q.x + this.side * this.lean(q.y);
+    const z = q.z - (front + back) / 2;
+    const rise = Math.max(0, q.y);
+    const ratio = Math.hypot(x / half, z / ((front - back) / 2), rise / CAP_HEIGHT);
+    return ratio > 0 ? Math.hypot(x, z, rise) * (1 - 1 / ratio) : -half;
+  }
+
+  /** Approximate distance from the shirt body, negative inside. */
+  private trunkGap({ x, y, z }: THREE.Vector3): number {
+    const [, bareHalf, back, front] = section(this.shell, y);
+    const half = bareHalf + CLOTH;
+    const depth = (front - back) / 2 + CLOTH;
+    let ahead = z - (front + back) / 2;
+    if (ahead > 0) {
+      const angle = Math.asin(Math.min(1, Math.abs(x) / half) ** (TRUNK_POWER / 2));
+      const relief = this.trunk.point(angle, y).z - this.shell.point(angle, y).z;
+      ahead -= relief * smoothstep(ahead, 0, 0.02);
+    }
+    const ratio = (Math.abs(x / half) ** TRUNK_POWER + Math.abs(ahead / depth) ** TRUNK_POWER) ** (1 / TRUNK_POWER);
+    return ratio > 0 ? Math.hypot(x, ahead) * (1 - 1 / ratio) : -depth;
+  }
+}
+
+function addTrunk(batch: BodyBatch, gender: VisitorGender, trunk: Profile, joins: Pair<ShoulderJoin>): void {
   const { hem, neckDip } = VISITOR_BUILDS[gender];
   batch.add('skin', loftProfile(trunk, 1.36, BODY_SHAPES[gender].neck[3][0], 40, 22), trunkWeights);
 
   const neckline = (angle: number) => 1.5 - neckDip * Math.max(0, Math.cos(angle)) ** 2;
-  const rows = 40;
+  /** Below this the sleeves have no influence on the torso. */
+  const joinBottom = 1.25;
+  // About 9 mm between vertices, fine enough for the chest and shoulder curves to shade evenly.
+  const rows = 64;
   const top = loft((u, v) => {
     const angle = (u * 2 - 1) * Math.PI;
     // The first and last rows tuck inwards, giving hem and collar a visible fabric edge.
     const edge = v === 0 || v === 1;
     const inner = Math.min(rows - 2, Math.max(0, v * rows - 1)) / (rows - 2);
     const y = lerp(hem, neckline(angle), inner);
+    if (edge) return trunk.point(angle, y, -0.004);
     const drape = 0.0022 * Math.sin(angle * 5 + y * 26) * bump(y - 1.08, 0.08);
-    return trunk.point(angle, y, edge ? -0.004 : 0.006 + drape);
-  }, 52, rows);
-  batch.add('top', top, trunkWeights, (x, y, z) => {
+    const at = (offset: number) => trunk.point(angle, y, CLOTH + drape + offset);
+    return y > joinBottom ? joins[angle < 0 ? 0 : 1].settle(at, 'trunk') : at(0);
+  }, 88, rows);
+  const weigh: Weigh = (x, y, z) => {
+    const index = x < 0 ? 0 : 1;
+    const share = y > joinBottom ? joins[index].armShare(new THREE.Vector3(x, y, z), 'trunk') : 0;
+    return share > 0 ? [CHEST, ARM + index, share] : trunkWeights(x, y, z);
+  };
+  batch.add('top', top, weigh, (x, y, z) => {
     const collar = y > neckline(Math.atan2(x, z)) - 0.013;
     return (collar || y < hem + 0.014 ? 0.84 : 1) * (1 - 0.1 * bump(y - 1.08, 0.07));
   });
@@ -212,45 +345,56 @@ function limb(rows: readonly Ring[], girth: number): Profile {
   return new Profile(rows.map(([y, w, b, f]): Ring => [y, w * girth, b * girth, f * girth]), 2);
 }
 
-function addArm(batch: BodyBatch, gender: VisitorGender, side: number, index: number): void {
+function addArm(batch: BodyBatch, gender: VisitorGender, side: number, index: number, join: ShoulderJoin): void {
   const { armGirth, handScale } = BODY_SHAPES[gender];
-  const weigh: Weigh = (_x, y) => (y > -0.15
-    ? [CHEST, ARM + index, smoothstep(-y, -0.05, 0.05)]
-    : [ARM + index, FOREARM + index, smoothstep(-y, UPPER_ARM - 0.035, UPPER_ARM + 0.035)]);
   const place = armMatrix(gender, side);
 
-  batch.add('skin', loftProfile(limb(ARM_RINGS, armGirth), -0.59, -0.12, 24, 32), weigh, undefined, place);
+  // Arm and palm are one surface, so the wrist has no join to open up or cast a line.
+  const palm = PALM_RINGS.map(([y, w, b, f]): Ring => [HAND_Y + y * handScale, w * handScale, b * handScale, f * handScale]);
+  const arm = new Profile([...palm, ...ARM_RINGS.map(([y, w, b, f]): Ring => [y, w * armGirth, b * armGirth, f * armGirth])], 2);
+  batch.add('skin', loft((u, v) => arm.point((u * 2 - 1) * Math.PI, lerp(palm[0][0], -0.12, v ** 1.6)), 28, 48), (_x, y) => (
+    [ARM + index, FOREARM + index, smoothstep(-y, UPPER_ARM - 0.035, UPPER_ARM + 0.035)]
+  ), undefined, place);
 
-  const sleeve = limb(SLEEVE_RINGS, armGirth);
+  const rows = 40;
+  const hem = SLEEVE_RINGS[0][0];
   batch.add('top', loft((u, v) => {
-    const y = v === 0 ? -0.185 : lerp(-0.19, 0.056, Math.sin(((v * 26 - 1) / 25) * (Math.PI / 2)));
-    const p = sleeve.point((u * 2 - 1) * Math.PI, y, v === 0 ? -0.008 : 0);
-    // Lean the deltoid into the trapezius so the shoulder slopes instead of ending in a ball.
-    p.x -= side * 0.034 * smoothstep(y, -0.06, 0.056);
-    return p;
-  }, 28, 26), weigh, (_x, y) => (y < -0.176 ? 0.84 : 1), place);
+    const angle = (u * 2 - 1) * Math.PI;
+    if (v === 0) return join.sleevePoint(angle, hem + 0.005, -0.008);
+    const y = lerp(hem, CAP_HEIGHT, Math.sin(((v * rows - 1) / (rows - 1)) * (Math.PI / 2)));
+    return join.settle((offset) => join.sleevePoint(angle, y, offset), 'sleeve');
+  }, 44, rows), (x, y, z) => [CHEST, ARM + index, join.armShare(new THREE.Vector3(x, y, z), 'sleeve')],
+  (x, y, z) => (join.armY(new THREE.Vector3(x, y, z)) < hem + 0.014 ? 0.84 : 1));
 
   // Relaxed hand: palm facing the thigh, thumb forward, fingers curling slightly inwards.
   const inward = -side;
-  const onHand = place.clone().multiply(new THREE.Matrix4().makeTranslation(0, -WRIST - 0.016, 0))
+  const onHand = place.clone().multiply(new THREE.Matrix4().makeTranslation(0, HAND_Y, 0))
     .multiply(new THREE.Matrix4().makeScale(handScale, handScale, handScale));
   const hold = only(FOREARM + index);
-  batch.add('skin', ellipsoid(0.0155, 0.05, 0.038, 0, -0.04, 0, 18), hold, undefined, onHand);
-  batch.add('skin', ellipsoid(0.0135, 0.028, 0.017, inward * 0.004, -0.032, 0.02, 14), hold, undefined, onHand);
-  for (const [z, length] of [[0.026, 0.07], [0.0088, 0.077], [-0.0088, 0.072], [-0.0252, 0.057]] as const) {
-    const joints = [0, 0.35, 0.7, 1].map((t) => new THREE.Vector3(inward * 0.026 * t * t, -0.07 - length * 1.08 * t, z * (1 - 0.1 * t)));
-    const tip = rounded(1, 0.12);
-    batch.add('skin', taperedTube(joints, 12, 8, (t) => 0.0092 * (1 - 0.22 * t) * tip(t)), hold, undefined, onHand);
+  const tip = rounded(1, 0.16);
+  for (const { y, z, length, curl, splay, girth } of FINGERS) {
+    // Each phalanx is shorter and bent further towards the thigh than the one before it.
+    const joint = new THREE.Vector3(0, y, z);
+    const joints = [joint.clone()];
+    for (const [share, bend] of [[0.45, 0.12], [0.3, 0.38], [0.25, 0.62]] as const) {
+      joint.x += inward * Math.sin(bend * curl) * share * length;
+      joint.y -= Math.cos(bend * curl) * share * length;
+      joint.z += splay * share;
+      joints.push(joint.clone());
+    }
+    batch.add('skin', taperedTube(joints, 16, 10, (t) => 0.0092 * girth * (1 - 0.2 * t) * tip(t)), hold, undefined, onHand);
   }
-  const thumb = [[0.002, -0.014, 0.02], [0.007, -0.04, 0.041], [0.012, -0.064, 0.05], [0.017, -0.086, 0.05]]
+  // The ball of the thumb fills the web between thumb and palm.
+  batch.add('skin', ellipsoid(0.0125, 0.03, 0.018, inward * 0.005, -0.036, 0.022, 18), hold, undefined, onHand);
+  const thumb = [[0.003, -0.018, 0.018], [0.008, -0.042, 0.038], [0.013, -0.064, 0.046], [0.017, -0.084, 0.047]]
     .map(([x, y, z]) => new THREE.Vector3(inward * x, y, z));
-  const thumbTip = rounded(1, 0.12);
-  batch.add('skin', taperedTube(thumb, 12, 8, (t) => 0.0115 * (1 - 0.18 * t) * thumbTip(t)), hold, undefined, onHand);
+  batch.add('skin', taperedTube(thumb, 16, 10, (t) => 0.0122 * (1 - 0.24 * t) * tip(t)), hold, undefined, onHand);
 }
 
 function armMatrix(gender: VisitorGender, side: number): THREE.Matrix4 {
   const { shoulder } = BODY_SHAPES[gender];
-  return new THREE.Matrix4().makeRotationZ(side * VISITOR_BUILDS[gender].armTilt).setPosition(side * shoulder.x, shoulder.y, -0.006);
+  const { armTilt, shoulderOut } = VISITOR_BUILDS[gender];
+  return new THREE.Matrix4().makeRotationZ(side * armTilt).setPosition(side * (shoulder.x + shoulderOut), shoulder.y, -0.006);
 }
 
 /** Trouser leg whose lower end opens into a cuff around the shoe neck. */
@@ -270,8 +414,8 @@ function legProfile(gender: VisitorGender): Profile {
  * happens inside the loft, which keeps the normals true to the final surface.
  */
 function onePieceLeg(gender: VisitorGender, shirt: Profile, leg: Profile, side: number): THREE.BufferGeometry {
-  const { hips: hipRings, legX } = BODY_SHAPES[gender];
-  const { hem } = VISITOR_BUILDS[gender];
+  const { legX } = BODY_SHAPES[gender];
+  const { hem, pelvis: { hips: hipRings, crotchY, peakY, glute: seat } } = VISITOR_BUILDS[gender];
   const hips = new Profile(hipRings, PELVIS_POWER);
   const cuffY = CUFF_RINGS[0][0];
   const rows = 60;
@@ -280,22 +424,22 @@ function onePieceLeg(gender: VisitorGender, shirt: Profile, leg: Profile, side: 
     const angle = (u * 2 - 1) * Math.PI;
     const y = v === 0 ? cuffY + 0.004 : lerp(cuffY, hem + 0.06, Math.max(0, (v * rows - 1) / (rows - 1)) ** 1.4);
     const legY = Math.min(y, 0.88);
-    const p = leg.point(angle, legY, v === 0 ? -0.006 : 0);
+    const p = leg.point(angle, legY, v === 0 ? -CUFF_LIP : 0);
     // `out` is the distance from the midline towards this leg's own side.
     let out = legX + side * p.x;
     let z = p.z;
 
-    const blend = smoothstep(y, CROTCH_Y, HIP_PEAK_Y);
+    const blend = smoothstep(y, crotchY, peakY);
     if (blend > 0) {
       const across = Math.min(1, Math.max(-1, (side * p.x) / section(leg, legY)[1]));
-      const [, half, back, front] = section(hips, Math.max(y, HIP_PEAK_Y));
+      const [, half, back, front] = section(hips, Math.max(y, peakY));
       const hipOut = lerp(-MIDLINE_OVERLAP, half, (across + 1) / 2);
       const facing = Math.cos(angle);
       const outline = Math.max(0, 1 - Math.abs(hipOut / half) ** PELVIS_POWER) ** (1 / PELVIS_POWER);
       // Past the midline the edge rounds off and sinks under the other half.
       const turn = across < 0 ? Math.min(1, Math.abs(facing) / 0.35) : 1;
       const sink = 0.006 * smoothstep(-hipOut, 0, 0.02);
-      const glute = facing < 0 ? 0.022 * bump(hipOut - 0.07, 0.06) * bump(y - 0.865, 0.05) : 0;
+      const glute = facing < 0 ? seat.depth * bump(hipOut - seat.out, seat.breadth) * bump(y - seat.y, seat.rise) : 0;
       const depth = (((front - back) / 2) * outline - sink + glute) * turn;
       out = lerp(out, hipOut, blend);
       z = lerp(z, (front + back) / 2 + Math.sign(facing) * depth, blend);
@@ -315,38 +459,37 @@ function onePieceLeg(gender: VisitorGender, shirt: Profile, leg: Profile, side: 
   }, 40, rows);
 }
 
+/** Dark inside of a trouser cuff, closed above the ankle, so a lifted heel never shows through the leg. */
+function cuffLining(leg: Profile): THREE.BufferGeometry {
+  const bottom = CUFF_RINGS[0][0] + 0.004;
+  const top = 0.135;
+  const [, , back, front] = section(leg, top);
+  const middle = (front + back) / 2;
+  return loft((u, v) => {
+    // Running round the other way turns the surface to face inwards and down.
+    const p = leg.point((1 - u * 2) * Math.PI, lerp(bottom, top, Math.min(1, v / 0.6)), -CUFF_LIP);
+    const open = 1 - 0.98 * smoothstep(v, 0.6, 1);
+    return p.set(p.x * open, p.y, lerp(middle, p.z, open));
+  }, 28, 10);
+}
+
 function addLegs(batch: BodyBatch, gender: VisitorGender, trunk: Profile): void {
   const body = BODY_SHAPES[gender];
-  const { hem } = VISITOR_BUILDS[gender];
   const leg = legProfile(gender);
-  const onePiece = gender === 'female';
-  if (!onePiece) {
-    // The hips never get wider than the thighs they run into, so no shelf forms at the join.
-    const hipHalf = body.legX + section(leg, 0.8)[1] - 0.004;
-    const hips = new Profile(body.hips.map(([y, w, b, f]): Ring => [y, Math.min(w, hipHalf), b, f]), 2.25);
-    batch.add('bottom', tuck(loftProfile(hips, 0.8, hem + 0.06, 44, 18, 0.002), trunk, hem, WAIST_GAP), only(PELVIS));
-  }
   const cuffY = CUFF_RINGS[0][0];
-  const rows = 48;
   const shoe = new Profile(SHOE_RINGS, 2.4);
+  // The legs follow the pelvis sooner at the midline, so the two halves stay together in a stride.
+  const hold = (across: number) => 0.06 * (1 - smoothstep(Math.abs(across), 0, 0.06));
   SIDES.forEach((side, index) => {
     const x = side * body.legX;
-    // Rows crowd towards the cuff; the first one tucks inwards as a rounded fabric edge.
-    const trouser = onePiece ? onePieceLeg(gender, trunk, leg, side) : tuck(loft((u, v) => leg.point(
-      (u * 2 - 1) * Math.PI,
-      v === 0 ? cuffY + 0.004 : lerp(cuffY, 0.88, Math.max(0, (v * rows - 1) / (rows - 1)) ** 1.4),
-      v === 0 ? -0.006 : 0,
-    ), 28, rows).translate(x, 0, 0), trunk, hem, THIGH_GAP);
-    // One-piece legs follow the pelvis sooner at the midline, so the halves stay together in a stride.
-    const hold = (across: number) => (onePiece ? 0.03 * (1 - smoothstep(Math.abs(across), 0, 0.06)) : 0);
-    // The thigh bends wholly below the hem, so a stride cannot push it through the shirt.
-    batch.add('bottom', trouser, (across, y) => (y > 0.65
-      ? [THIGH + index, PELVIS, smoothstep(y + hold(across), 0.7, 0.84)]
+    batch.add('bottom', onePieceLeg(gender, trunk, leg, side), (across, y) => (y > 0.57
+      ? [THIGH + index, PELVIS, smoothstep(y + hold(across), HIP_BEND[0], HIP_BEND[1])]
       : [SHIN + index, THIGH + index, smoothstep(y, KNEE_Y - 0.05, KNEE_Y + 0.05)]),
     (_x, y) => (y < cuffY + 0.01 ? 0.82 : 1));
-    // Sock: fills the shoe opening under the cuff when the ankle bends.
-    batch.add('shoe', ellipsoid(0.032, 0.032, 0.053, 0, 0.094, -0.008, 16)
-      .scale(body.shoeScale, 1, body.shoeScale).rotateY(side * 0.12).translate(x, 0, 0), only(FOOT + index), () => 0.7);
+    batch.add('bottom', cuffLining(leg).translate(x, 0, 0), only(SHIN + index), () => 0.2);
+    // Sock: fills the shoe opening under the cuff when the ankle bends. Charcoal even on white shoes.
+    batch.add('shoe', ellipsoid(0.0345, 0.034, 0.0575, 0, 0.092, -0.008, 20)
+      .scale(body.shoeScale, 1, body.shoeScale).rotateY(side * 0.12).translate(x, 0, 0), only(FOOT + index), () => 0.05);
     batch.add('shoe', loftProfile(shoe, 0, 0.1, 30, 16)
       .scale(body.shoeScale, 1, body.shoeScale).rotateY(side * 0.12).translate(x, 0, 0), only(FOOT + index), (_x, y) => (y < 0.012 ? 0.45 : 1));
     // Closes the sole, which shows when the heel lifts.
@@ -369,10 +512,11 @@ function visitorTemplate(gender: VisitorGender): Template {
   if (cached) return cached;
   const batch = new BodyBatch();
   const trunk = trunkProfile(gender);
-  addTrunk(batch, gender, trunk);
+  const joins = [new ShoulderJoin(gender, SIDES[0], trunk), new ShoulderJoin(gender, SIDES[1], trunk)] as const;
+  addTrunk(batch, gender, trunk, joins);
   addHead(batch, gender);
   addLegs(batch, gender, trunk);
-  SIDES.forEach((side, index) => addArm(batch, gender, side, index));
+  SIDES.forEach((side, index) => addArm(batch, gender, side, index, joins[index]));
 
   const scale = VISITOR_BUILDS[gender].height / SCULPT_HEIGHT;
   const { legX } = BODY_SHAPES[gender];
