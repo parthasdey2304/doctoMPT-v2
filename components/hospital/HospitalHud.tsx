@@ -22,6 +22,7 @@ interface HospitalHudProps {
   /** Doctor the floor path currently leads to. */
   destination: HospitalDoctor | null;
   staffTarget: StaffTarget | null;
+  isLookActive?: boolean;
   minimap: ReactNode;
   onClearWaypoint: () => void;
   onInteract: (target: StaffTarget) => void;
@@ -29,10 +30,18 @@ interface HospitalHudProps {
 }
 
 export function HospitalHud({
-  zone, destination, staffTarget, minimap, onClearWaypoint, onInteract, onMove,
+  zone, destination, staffTarget, isLookActive = false, minimap, onClearWaypoint, onInteract, onMove,
 }: HospitalHudProps) {
   return (
     <>
+      {isLookActive && (
+        <div
+          className="pointer-events-none fixed inset-0 z-30 flex items-center justify-center"
+          aria-hidden
+        >
+          <span className="block size-2 rounded-full bg-white shadow-[0_0_0_1.5px_rgba(15,23,42,0.85),0_0_10px_rgba(45,212,191,0.7)]" />
+        </div>
+      )}
       <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-3 sm:grid sm:grid-cols-[1fr_auto_1fr] lg:inset-x-5 lg:top-5">
         {minimap}
         <div className={`${PANEL} flex min-w-0 items-center gap-3 px-3 py-2.5 sm:px-4`} role="status">
@@ -91,7 +100,7 @@ export function HospitalHud({
       )}
 
       <p className={`${PANEL} pointer-events-none absolute bottom-5 left-5 hidden px-4 py-2.5 text-xs text-slate-700 md:pointer-fine:block`}>
-        <b>W A S D</b> or arrows to walk, <b>drag</b> to look, <b>Shift</b> to move faster, <b>E</b> to talk
+        <b>W A S D</b> / arrows walk · <b>Left-Click</b> {isLookActive ? 'show cursor' : 'look mode'} · <b>Right-Click</b> select · <b>E</b> chat
       </p>
 
       <div className="absolute right-3 bottom-3 lg:right-5 lg:bottom-5">

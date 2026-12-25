@@ -37,6 +37,8 @@ export interface HospitalCallbacks {
   onEnterRoom?: (doctor: HospitalDoctor) => void;
   onLeaveRoom?: (roomCode: RoomCode) => void;
   onDoorHover: (hovering: boolean) => void;
+  /** Fires when Valorant-style mouse-look mode toggles on/off. */
+  onLookModeChange?: (active: boolean) => void;
   /** The entrance camera glide has just finished in front of reception. */
   onArrive: () => void;
   /** Staff member the player is pointing at or standing next to. */
@@ -117,7 +119,17 @@ export class HospitalEngine {
     this.scene.add(this.entrance.group);
     this.crowd = new VisitorCrowd(this.scene);
 
-    this.controls = new FirstPersonControls(canvas, { onClick: this.handleClick });
+    this.controls = new FirstPersonControls(canvas, {
+      onSelect: this.handleClick,
+      onPrimaryClick: (ndc) => {
+        if (this.phase === 'outside' && this.isIdle && this.hitsEntrance(ndc)) {
+          this.enter();
+          return true;
+        }
+        return false;
+      },
+      onLookModeChange: (active) => this.callbacks.onLookModeChange?.(active),
+    });
     this.controls.position.x = CAMERA_START.position.x;
     this.controls.position.z = CAMERA_START.position.z;
     this.controls.lookAt(toVector(CAMERA_START.position), toVector(CAMERA_START.target));

@@ -59,6 +59,7 @@ export default function HospitalExperience() {
   const [phase, setPhase] = useState<HospitalPhase>('outside');
   const [zone, setZone] = useState<TriggerZone | null>(null);
   const [doorHover, setDoorHover] = useState(false);
+  const [isLookActive, setIsLookActive] = useState(false);
   const [staffTarget, setStaffTarget] = useState<StaffTarget | null>(null);
   const [overlay, setOverlay] = useState<'reception' | 'floorPlan' | 'chatModal' | null>(null);
   const [activeDoctor, setActiveDoctor] = useState<HospitalDoctor | null>(null);
@@ -328,6 +329,7 @@ export default function HospitalExperience() {
       onPhase: setPhase,
       onZone: setZone,
       onDoorHover: setDoorHover,
+      onLookModeChange: setIsLookActive,
       onArrive: () => {
         if (!checkedInRef.current) setOverlay((current) => current ?? 'reception');
       },
@@ -425,8 +427,9 @@ export default function HospitalExperience() {
     <div className="fixed inset-0 z-50 overflow-hidden bg-slate-200 font-sans select-none">
       <canvas
         ref={canvasRef}
-        className="block h-full w-full cursor-grab touch-none active:cursor-grabbing"
-        aria-label="3D view of the DoctoMPT Medical Center. Use W A S D or arrow keys to walk, drag to look around and E to talk to staff."
+        onContextMenu={(event) => event.preventDefault()}
+        className={`block h-full w-full touch-none ${isLookActive ? 'cursor-none' : 'cursor-pointer'}`}
+        aria-label="3D view of the DoctoMPT Medical Center. Left-click to toggle mouse look, right-click to select doctors or doors, use W A S D or arrow keys to walk, and press E to chat."
       />
 
       {ready && phase === 'outside' && (
@@ -449,6 +452,7 @@ export default function HospitalExperience() {
           zone={zone}
           destination={waypoint ? doctorByRoom(waypoint) : null}
           staffTarget={modalOpen || activeDoctor ? null : staffTarget}
+          isLookActive={isLookActive}
           onClearWaypoint={clearWaypoint}
           onInteract={interactWith}
           onMove={move}
