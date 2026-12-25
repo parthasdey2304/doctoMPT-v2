@@ -24,7 +24,7 @@ import {
   buildReceptionistInstruction,
   resolveHospitalDoctorVoice,
 } from './hospital-consultation-helpers';
-import type { TriggerZone, Vec2 } from './hospital-layout';
+import { RECEPTION, type TriggerZone, type Vec2 } from './hospital-layout';
 import { InRoomLiveBar } from './InRoomLiveBar';
 import type { PatientIntake } from './ReceptionModal';
 import type { StaffTarget } from './StaffCast';
@@ -82,6 +82,7 @@ export default function HospitalExperience() {
   const pendingWakePromptRef = useRef<string | null>(null);
   const patientIntakeRef = useRef<PatientIntake | null>(null);
   const isConnectedRef = useRef(false);
+  const waypointRef = useRef<RoomCode | null>(null);
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [phase, setPhase] = useState<HospitalPhase>('outside');
@@ -112,6 +113,9 @@ export default function HospitalExperience() {
   useEffect(() => {
     activeSpeakerRef.current = activeSpeaker;
   }, [activeSpeaker]);
+  useEffect(() => {
+    waypointRef.current = waypoint;
+  }, [waypoint]);
 
   const effectiveIntake = patientIntake ?? WALK_IN;
   const activeDoctor =
@@ -523,6 +527,19 @@ export default function HospitalExperience() {
         prompt.style.transform = `translate(${doorAnchor.x.toFixed(1)}px, ${doorAnchor.y.toFixed(1)}px) translate(-50%, -50%)`;
       }
     }
+    // Distance check: the instant the player steps away from the Reception desk,
+    // hide the bottom call bar and put Gemini 4 Live into silent muted standby (keeps connection alive!)
+    if (activeSpeakerRef.current === 'reception' && overlayRef.current !== 'reception') {
+      const dist = Math.hypot(
+        player.x - RECEPTION.receptionist.x,
+        player.z - RECEPTION.receptionist.z
+      );
+      if (dist > 5.2) {
+        silenceRef.current(false);
+        const wp = waypointRef.current;
+        if (wp) prewarmDoctorRef.current(wp);
+      }
+    }
   }, []);
 
   const wakeReceptionRef = useRef(activateReceptionVoice);
@@ -580,16 +597,17 @@ export default function HospitalExperience() {
     };
   }, [handleFrame]);
 
-  // If the user walks away from Reception after checking in, silence & pre-warm the routed doctor!
+  // If the user leaves the Reception zone (lobby, plaza, corridor, or a room),
+  // hide the bottom call bar and put Gemini 4 Live into silent muted standby (connection stays open!)
   useEffect(() => {
-    if (activeSpeaker !== 'reception') return;
-    if (zone && zone.id !== 'reception' && zone.id !== 'plaza' && zone.id !== 'lobby') {
+    if (activeSpeaker !== 'reception' || overlay === 'reception') return;
+    if (!zone || zone.id !== 'reception') {
       silenceToStandby(false);
       if (waypoint) {
         prewarmDoctorStandby(waypoint);
       }
     }
-  }, [zone, activeSpeaker, waypoint, silenceToStandby, prewarmDoctorStandby]);
+  }, [zone, activeSpeaker, overlay, waypoint, silenceToStandby, prewarmDoctorStandby]);
 
   const modalOpen = overlay !== null;
 
