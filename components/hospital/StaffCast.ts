@@ -33,7 +33,7 @@ export class StaffCast {
       const ring = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
         color: accent, transparent: true, opacity: 0, depthWrite: false,
       }));
-      ring.position.set(rig.object.position.x, RING_Y, rig.object.position.z);
+      ring.position.set(rig.object.position.x, rig.object.position.y + RING_Y, rig.object.position.z);
       ring.visible = false;
       parent.add(ring);
       return { target, rig, ring };
@@ -58,14 +58,16 @@ export class StaffCast {
   }
 
   /** Refreshes `nearby` and `hovered`. Pass `idle: false` while a modal or camera move is running. */
-  aim(player: Vec2, raycaster: THREE.Raycaster | null, idle: boolean): void {
-    this.nearby = idle ? this.findNearby(player)?.target ?? null : null;
-    this.hovered = idle && raycaster ? this.pick(player, raycaster) : null;
+  aim(player: Vec2, playerFloorY: number, raycaster: THREE.Raycaster | null, idle: boolean): void {
+    this.nearby = idle ? this.findNearby(player, playerFloorY)?.target ?? null : null;
+    this.hovered = idle && raycaster ? this.pick(player, playerFloorY, raycaster) : null;
   }
 
   /** Staff member under the ray, if the player is close enough to talk to them. */
-  pick(player: Vec2, raycaster: THREE.Raycaster): StaffTarget | null {
-    const candidate = this.findNearby(player) ?? (this.canSeeReception(player) ? this.reception : null);
+  pick(player: Vec2, playerFloorY: number, raycaster: THREE.Raycaster): StaffTarget | null {
+    const candidate =
+      this.findNearby(player, playerFloorY) ??
+      (playerFloorY < 1.8 && this.canSeeReception(player) ? this.reception : null);
     if (!candidate) return null;
     raycaster.far = 12;
     return raycaster.intersectObject(candidate.rig.hitTarget, false).length > 0 ? candidate.target : null;
@@ -91,11 +93,12 @@ export class StaffCast {
     }
   }
 
-  private findNearby(player: Vec2): StaffMember | null {
-    if (contains(RECEPTION_ZONE, player)) return this.reception;
+  private findNearby(player: Vec2, playerFloorY: number): StaffMember | null {
+    if (playerFloorY < 1.8 && contains(RECEPTION_ZONE, player)) return this.reception;
     return this.members.find(({ target }) => {
       if (target.kind !== 'doctor') return false;
-      const { bounds, door } = target.room;
+      const { bounds, door, floorY } = target.room;
+      if (Math.abs(playerFloorY - floorY) > 1.8) return false;
       return contains(bounds, player) || Math.hypot(player.x - door.x, player.z - door.z) < DOORWAY_REACH;
     }) ?? null;
   }

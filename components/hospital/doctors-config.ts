@@ -1,5 +1,5 @@
 export type DoctorGender = 'male' | 'female';
-export type RoomCode = '101' | '102' | '103' | '201' | '202' | '203';
+export type RoomCode = '101' | '102' | '103' | '201' | '202' | '203' | '301' | '302';
 
 export interface HospitalDoctor {
   id: string;
@@ -9,11 +9,12 @@ export interface HospitalDoctor {
   gender: DoctorGender;
   avatarUrl: string;
   roomCode: RoomCode;
+  floor: 0 | 1;
   /** Department accent used on signage, nameplates and the minimap. */
   accent: string;
 }
 
-/** Fixed 3 male / 3 female split, matching the cutouts in /public/hospital/doctors. */
+/** Ground floor (3 male / 3 female) + First floor (1 male Nutritionist / 1 female Urologist). */
 export const HOSPITAL_DOCTORS: readonly HospitalDoctor[] = [
   {
     id: 'doc-general',
@@ -23,6 +24,7 @@ export const HOSPITAL_DOCTORS: readonly HospitalDoctor[] = [
     gender: 'male',
     avatarUrl: '/hospital/doctors/doc-general.png',
     roomCode: '101',
+    floor: 0,
     accent: '#0d9488',
   },
   {
@@ -33,6 +35,7 @@ export const HOSPITAL_DOCTORS: readonly HospitalDoctor[] = [
     gender: 'female',
     avatarUrl: '/hospital/doctors/doc-pediatrics.png',
     roomCode: '102',
+    floor: 0,
     accent: '#0284c7',
   },
   {
@@ -43,6 +46,7 @@ export const HOSPITAL_DOCTORS: readonly HospitalDoctor[] = [
     gender: 'female',
     avatarUrl: '/hospital/doctors/doc-gynecology.png',
     roomCode: '103',
+    floor: 0,
     accent: '#db2777',
   },
   {
@@ -53,6 +57,7 @@ export const HOSPITAL_DOCTORS: readonly HospitalDoctor[] = [
     gender: 'male',
     avatarUrl: '/hospital/doctors/doc-cardiology.png',
     roomCode: '201',
+    floor: 0,
     accent: '#dc2626',
   },
   {
@@ -63,6 +68,7 @@ export const HOSPITAL_DOCTORS: readonly HospitalDoctor[] = [
     gender: 'male',
     avatarUrl: '/hospital/doctors/doc-orthopedics.png',
     roomCode: '202',
+    floor: 0,
     accent: '#ea580c',
   },
   {
@@ -73,7 +79,30 @@ export const HOSPITAL_DOCTORS: readonly HospitalDoctor[] = [
     gender: 'female',
     avatarUrl: '/hospital/doctors/doc-neurology.png',
     roomCode: '203',
+    floor: 0,
     accent: '#7c3aed',
+  },
+  {
+    id: 'doc-nutrition',
+    name: 'Dr. Siddharth Verma',
+    specialty: 'Nutritionist',
+    department: 'Nutrition',
+    gender: 'male',
+    avatarUrl: '/hospital/doctors/doc-general.png',
+    roomCode: '301',
+    floor: 1,
+    accent: '#16a34a',
+  },
+  {
+    id: 'doc-urology',
+    name: 'Dr. Nandini Kulkarni',
+    specialty: 'Urologist',
+    department: 'Urology',
+    gender: 'female',
+    avatarUrl: '/hospital/doctors/doc-gynecology.png',
+    roomCode: '302',
+    floor: 1,
+    accent: '#0891b2',
   },
 ];
 

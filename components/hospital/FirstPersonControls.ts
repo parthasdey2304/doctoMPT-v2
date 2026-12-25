@@ -67,6 +67,8 @@ interface FirstPersonOptions {
  */
 export class FirstPersonControls {
   readonly position: Vec2 = { x: 0, z: 0 };
+  /** Current floor elevation in world meters (0 = Ground, smooth ramp on stairs, FIRST_FLOOR_Y = First). */
+  floorY = 0;
   /** Hover/aim position in NDC: (0,0) center crosshair in look mode, cursor NDC when unlocked. */
   pointer: THREE.Vector2 | null = null;
   yaw = 0;
@@ -182,9 +184,9 @@ export class FirstPersonControls {
     return this.enabled && !isTyping(document.activeElement);
   }
 
-  /** Current camera height, including the walking bob. */
+  /** Current camera height, including the walking bob and current floor elevation. */
   get eyeY(): number {
-    return EYE_HEIGHT + Math.sin(this.bob * 4.4) * 0.014;
+    return this.floorY + EYE_HEIGHT + Math.sin(this.bob * 4.4) * 0.014;
   }
 
   press(key: MoveKey, down: boolean): void {

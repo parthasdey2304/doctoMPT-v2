@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useEffect, type Ref } from 'react';
+import { memo, useEffect, useState, type Ref } from 'react';
 import type { RoomCode } from './doctors-config';
 import { DARK_PLAN, PlanBase, PlanPlayer, PlanRoute, ReceptionMarker } from './FloorPlanLayers';
 import { ROOMS, type TriggerZone, type Vec2 } from './hospital-layout';
@@ -20,6 +20,7 @@ export function clampToRadar({ x, z }: Vec2): Vec2 {
 interface HospitalMinimapProps {
   zone: TriggerZone | null;
   waypoint: RoomCode | null;
+  floor: 0 | 1;
   expanded: boolean;
   /** The engine moves these markers directly each frame, so React never re-renders for motion. */
   playerRef: Ref<SVGGElement>;
@@ -30,12 +31,17 @@ interface HospitalMinimapProps {
 }
 
 export const HospitalMinimap = memo(function HospitalMinimap({
-  zone, waypoint, expanded, playerRef, visitorsRef, visitorCount, onToggleExpand, onCollapse,
+  zone, waypoint, floor, expanded, playerRef, visitorsRef, visitorCount, onToggleExpand, onCollapse,
 }: HospitalMinimapProps) {
   const { x, z, radius } = RADAR;
+  const [peekFloor, setPeekFloor] = useState<0 | 1 | null>(null);
+  const shownFloor: 0 | 1 = expanded && peekFloor !== null ? peekFloor : floor;
 
   useEffect(() => {
-    if (!expanded) return undefined;
+    if (!expanded) {
+      setPeekFloor(null);
+      return undefined;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onCollapse();
     };
@@ -45,9 +51,9 @@ export const HospitalMinimap = memo(function HospitalMinimap({
 
   const mapSvg = (
     <svg viewBox={`${x - radius} ${z - radius} ${radius * 2} ${radius * 2}`} className="block size-full" aria-hidden>
-      <PlanBase theme={DARK_PLAN} activeRoom={zone?.id ?? null} />
-      <PlanRoute waypoint={waypoint} theme={DARK_PLAN} width={expanded ? 0.55 : 0.65} />
-      {ROOMS.map(({ code, center, side, doctor }) => (
+      <PlanBase theme={DARK_PLAN} activeRoom={zone?.id ?? null} floor={shownFloor} />
+      <PlanRoute waypoint={waypoint} theme={DARK_PLAN} width={expanded ? 0.55 : 0.65} floor={shownFloor} />
+      {ROOMS.filter((r) => r.floor === shownFloor).map(({ code, center, side, doctor }) => (
         <g key={code} transform={`translate(${center.x + side * 0.8} ${center.z})`}>
           <rect
             x={expanded ? -3.2 : -2.6}
@@ -79,18 +85,20 @@ export const HospitalMinimap = memo(function HospitalMinimap({
               fill="#ffffff"
               fillOpacity={0.95}
             >
-              {doctor.department.slice(0, 7)}
+              {doctor.department.slice(0, 8)}
             </text>
           )}
         </g>
       ))}
-      <ReceptionMarker radius={1.5} />
-      <g ref={visitorsRef}>
+      {shownFloor === 0 && <ReceptionMarker radius={1.5} />}
+      <g ref={visitorsRef} style={{ opacity: shownFloor === 0 ? 1 : 0 }}>
         {Array.from({ length: visitorCount }, (_, i) => (
           <circle key={i} r={expanded ? 0.45 : 0.4} fill="#e2e8f0" fillOpacity={0.75} />
         ))}
       </g>
-      <PlanPlayer theme={DARK_PLAN} ref={playerRef} scale={expanded ? 1.1 : 1.25} />
+      <g style={{ opacity: shownFloor === floor ? 1 : 0.25 }}>
+        <PlanPlayer theme={DARK_PLAN} ref={playerRef} scale={expanded ? 1.1 : 1.25} />
+      </g>
       <circle
         cx={x} cy={z} r={radius - 0.9} fill="none" stroke="#2dd4bf" strokeOpacity={0.55}
         strokeWidth={0.7} strokeDasharray="0.25 2.2"
@@ -104,7 +112,7 @@ export const HospitalMinimap = memo(function HospitalMinimap({
         {/* Keep layout slot stable so the top-center pill does not jump */}
         <div className="size-24 shrink-0 sm:size-28 lg:size-36" aria-hidden />
         <div
-          className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]"
+          className="pointer-events-auto fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-slate-950/45 p-4 backdrop-blur-[2px]"
           onClick={onCollapse}
           role="dialog"
           aria-modal="true"
@@ -122,6 +130,23 @@ export const HospitalMinimap = memo(function HospitalMinimap({
           >
             {mapSvg}
           </button>
+          <div
+            className="flex items-center gap-1 rounded-full bg-slate-950/85 p-1 shadow-lg ring-1 ring-white/15 backdrop-blur-md"
+            onClick={(event) => event.stopPropagation()}
+          >
+            {([0, 1] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setPeekFloor(f)}
+                className={`cursor-pointer rounded-full px-3.5 py-1 text-xs font-bold transition-colors ${
+                  shownFloor === f ? 'bg-teal-500 text-slate-950' : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {f === 0 ? 'Ground (G)' : 'First (1F)'}
+              </button>
+            ))}
+          </div>
         </div>
       </>
     );
@@ -131,11 +156,14 @@ export const HospitalMinimap = memo(function HospitalMinimap({
     <button
       type="button"
       onClick={onToggleExpand}
-      aria-label={`Expand map circle. You are in ${zone?.label ?? 'the hospital'}.`}
+      aria-label={`Expand map circle. Floor ${floor === 1 ? '1F' : 'G'}. You are in ${zone?.label ?? 'the hospital'}.`}
       title="Tap to enlarge map"
-      className="pointer-events-auto block size-24 shrink-0 cursor-pointer overflow-hidden rounded-full bg-slate-950/75 shadow-lg ring-2 ring-teal-400/60 backdrop-blur-md transition-all duration-200 hover:ring-4 hover:ring-teal-300 focus-visible:ring-4 focus-visible:ring-teal-300 focus-visible:outline-none sm:size-28 lg:size-36"
+      className="pointer-events-auto relative block size-24 shrink-0 cursor-pointer overflow-hidden rounded-full bg-slate-950/75 shadow-lg ring-2 ring-teal-400/60 backdrop-blur-md transition-all duration-200 hover:ring-4 hover:ring-teal-300 focus-visible:ring-4 focus-visible:ring-teal-300 focus-visible:outline-none sm:size-28 lg:size-36"
     >
       {mapSvg}
+      <span className="pointer-events-none absolute right-1.5 bottom-1.5 rounded-full bg-teal-400 px-1.5 py-0.5 text-[9px] font-extrabold leading-none text-slate-950 shadow">
+        {floor === 1 ? '1F' : 'G'}
+      </span>
     </button>
   );
 });

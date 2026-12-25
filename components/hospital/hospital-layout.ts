@@ -24,12 +24,51 @@ export interface Collider extends Rect {
   kind: ColliderKind;
   /** Rendered height. Collision is 2D, so this only matters to the scene builders. */
   height: number;
+  /** Which floor owns this collider (0 = Ground, 1 = First). Defaults to 0. */
+  floor?: 0 | 1;
 }
 
 export const EYE_HEIGHT = 1.65;
 export const PLAYER_RADIUS = 0.3;
 export const LOBBY_CEILING = 4.8;
 export const WING_CEILING = 3.4;
+export const FIRST_FLOOR_Y = 3.65;
+export const FIRST_FLOOR_SLAB = FIRST_FLOOR_Y - WING_CEILING;
+export const FIRST_FLOOR_CEILING = FIRST_FLOOR_Y + WING_CEILING;
+
+/** Central grand staircase climbing North (-Z) from Ground Floor (Y=0) to First Floor (Y=3.65). */
+export const STAIRCASE = {
+  minX: -2.0,
+  maxX: 2.0,
+  startZ: -2.5,
+  endZ: -9.0,
+  width: 4.0,
+  steps: 18,
+  railHalf: 2.1,
+} as const;
+
+export const STAIRWELL: Rect = {
+  minX: -STAIRCASE.railHalf,
+  maxX: STAIRCASE.railHalf,
+  minZ: STAIRCASE.endZ,
+  maxZ: STAIRCASE.startZ + 0.1,
+};
+
+/** Returns true if `(x, z)` is horizontally on the staircase ramp footprint. */
+export function onStairFootprint(p: Vec2): boolean {
+  return (
+    p.x >= STAIRCASE.minX &&
+    p.x <= STAIRCASE.maxX &&
+    p.z <= STAIRCASE.startZ + 0.08 &&
+    p.z >= STAIRCASE.endZ - 0.08
+  );
+}
+
+/** Smooth floor elevation along the staircase ramp (`0` at startZ to `FIRST_FLOOR_Y` at endZ). */
+export function stairElevationAt(p: Vec2): number {
+  const t = (STAIRCASE.startZ - p.z) / (STAIRCASE.startZ - STAIRCASE.endZ);
+  return Math.max(0, Math.min(1, t)) * FIRST_FLOOR_Y;
+}
 
 export const PLAZA: Rect = { minX: -16, maxX: 16, minZ: 15.2, maxZ: 28 };
 export const LOBBY: Rect = { minX: -15, maxX: 15, minZ: 2, maxZ: 15 };
@@ -75,6 +114,10 @@ export const ROOM_BACK_X = 14.5;
 export interface HospitalRoom {
   code: HospitalDoctor['roomCode'];
   doctor: HospitalDoctor;
+  /** 0 = Ground Floor, 1 = First Floor. */
+  floor: 0 | 1;
+  /** Floor slab Y elevation in world meters. */
+  floorY: number;
   /** -1 for the west wing, +1 for the east wing. */
   side: -1 | 1;
   /** X direction the door faces (towards the corridor). */
@@ -97,14 +140,24 @@ const ROOM_Z_RANGES: Record<string, readonly [number, number]> = {
 };
 
 function makeRoom(doctor: HospitalDoctor): HospitalRoom {
-  const side = doctor.roomCode.startsWith('1') ? -1 : 1;
-  const facing = side === -1 ? 1 : -1;
-  const [minZ, maxZ] = ROOM_Z_RANGES[doctor.roomCode[2]];
+  const isFirst = doctor.floor === 1;
+  const side: -1 | 1 = isFirst
+    ? doctor.roomCode === '301'
+      ? -1
+      : 1
+    : doctor.roomCode.startsWith('1')
+      ? -1
+      : 1;
+  const facing: -1 | 1 = side === -1 ? 1 : -1;
+  // First-floor rooms 301 & 302 sit symmetrically beside the landing above rooms 102 & 202.
+  const [minZ, maxZ] = isFirst ? ROOM_Z_RANGES['2'] : ROOM_Z_RANGES[doctor.roomCode[2]];
   const z = (minZ + maxZ) / 2;
   const deskX = side * 10.5 + facing * 0.4;
   return {
     code: doctor.roomCode,
     doctor,
+    floor: doctor.floor,
+    floorY: doctor.floor === 1 ? FIRST_FLOOR_Y : 0,
     side,
     facing,
     bounds: {
@@ -127,6 +180,8 @@ function makeRoom(doctor: HospitalDoctor): HospitalRoom {
 }
 
 export const ROOMS: readonly HospitalRoom[] = HOSPITAL_DOCTORS.map(makeRoom);
+export const GROUND_ROOMS: readonly HospitalRoom[] = ROOMS.filter((r) => r.floor === 0);
+export const FIRST_FLOOR_ROOMS: readonly HospitalRoom[] = ROOMS.filter((r) => r.floor === 1);
 
 /* -------------------------------------------------------------- Furniture */
 
@@ -172,12 +227,13 @@ function rect(
   minZ: number,
   maxZ: number,
   height: number,
+  floor: 0 | 1 = 0,
 ): Collider {
-  return { id, kind, minX: Math.min(x1, x2), maxX: Math.max(x1, x2), minZ, maxZ, height };
+  return { id, kind, minX: Math.min(x1, x2), maxX: Math.max(x1, x2), minZ, maxZ, height, floor };
 }
 
-function around(id: string, p: Vec2, sizeX: number, sizeZ: number, height: number): Collider {
-  return rect(id, 'furniture', p.x - sizeX / 2, p.x + sizeX / 2, p.z - sizeZ / 2, p.z + sizeZ / 2, height);
+function around(id: string, p: Vec2, sizeX: number, sizeZ: number, height: number, floor: 0 | 1 = 0): Collider {
+  return rect(id, 'furniture', p.x - sizeX / 2, p.x + sizeX / 2, p.z - sizeZ / 2, p.z + sizeZ / 2, height, floor);
 }
 
 const GLASS_HALF = 0.06;
@@ -204,8 +260,8 @@ function roomGlass(room: HospitalRoom): Collider[] {
   const x2 = room.door.x + GLASS_HALF;
   const half = ROOM_DOOR_WIDTH / 2;
   return [
-    rect(`${room.code}-glass-n`, 'glass', x1, x2, room.bounds.minZ, room.door.z - half, WING_CEILING),
-    rect(`${room.code}-glass-s`, 'glass', x1, x2, room.door.z + half, room.bounds.maxZ, WING_CEILING),
+    rect(`${room.code}-glass-n`, 'glass', x1, x2, room.bounds.minZ, room.door.z - half, WING_CEILING, room.floor),
+    rect(`${room.code}-glass-s`, 'glass', x1, x2, room.door.z + half, room.bounds.maxZ, WING_CEILING, room.floor),
   ];
 }
 
@@ -213,9 +269,15 @@ export const WALL_COLLIDERS: readonly Collider[] = [
   ...wingWalls(-1),
   ...wingWalls(1),
   rect('north-end', 'wall', -ROOM_GLASS_X, ROOM_GLASS_X, -14.3, -14.1, WING_CEILING),
-  { id: 'reception-accent', kind: 'wood', height: LOBBY_CEILING, ...RECEPTION.accentWall },
+  { id: 'reception-accent', kind: 'wood', height: LOBBY_CEILING, floor: 0, ...RECEPTION.accentWall },
   rect('plaza-south-bound', 'bound', -16.4, 16.4, 28, 28.4, 0),
-  ...ROOMS.flatMap(roomGlass),
+  ...GROUND_ROOMS.flatMap(roomGlass),
+];
+
+const STAIR_SIDE_COLLIDERS: readonly Collider[] = [
+  rect('stair-side-w', 'glass', -STAIRCASE.railHalf - 0.08, -STAIRCASE.railHalf + 0.04, STAIRCASE.endZ, STAIRCASE.startZ, 1.1, 0),
+  rect('stair-side-e', 'glass', STAIRCASE.railHalf - 0.04, STAIRCASE.railHalf + 0.08, STAIRCASE.endZ, STAIRCASE.startZ, 1.1, 0),
+  rect('stair-back-under', 'wall', -STAIRCASE.railHalf, STAIRCASE.railHalf, STAIRCASE.endZ - 0.2, STAIRCASE.endZ + 0.05, WING_CEILING, 0),
 ];
 
 export const FURNITURE_COLLIDERS: readonly Collider[] = [
@@ -223,7 +285,7 @@ export const FURNITURE_COLLIDERS: readonly Collider[] = [
   rect('reception-return-w', 'furniture', -3.2, -2.6, 4.35, 7.2, RECEPTION.height),
   rect('reception-return-e', 'furniture', 2.6, 3.2, 4.35, 7.2, RECEPTION.height),
   ...FURNITURE.map((f, i) => around(`${f.type}-${i}`, f, f.sizeX, f.sizeZ, 0.8)),
-  ...ROOMS.flatMap((r) => [
+  ...GROUND_ROOMS.flatMap((r) => [
     around(`${r.code}-desk`, r.desk, 0.8, 1.9, 0.76),
     around(`${r.code}-doctor`, r.doctorSpot, 0.5, 0.6, 1.7),
     around(`${r.code}-office-chair`, r.officeChair, 0.6, 0.6, 1.1),
@@ -232,24 +294,75 @@ export const FURNITURE_COLLIDERS: readonly Collider[] = [
   ]),
 ];
 
-export const STATIC_COLLIDERS: readonly Collider[] = [...WALL_COLLIDERS, ...FURNITURE_COLLIDERS];
+export const STATIC_COLLIDERS: readonly Collider[] = [
+  ...WALL_COLLIDERS,
+  ...FURNITURE_COLLIDERS,
+  ...STAIR_SIDE_COLLIDERS,
+];
+
+function firstFloorWingWalls(s: -1 | 1): Collider[] {
+  const tag = s === -1 ? '1f-west' : '1f-east';
+  const front = s * (ROOM_GLASS_X - GLASS_HALF);
+  const back = s * ROOM_BACK_X;
+  return [
+    rect(`${tag}-outer`, 'wall', back, s * 15.1, -7.8, -2.6, WING_CEILING, 1),
+    rect(`${tag}-north`, 'wall', front, back, -8.0, -7.6, WING_CEILING, 1),
+    rect(`${tag}-south`, 'wall', front, back, -2.8, -2.4, WING_CEILING, 1),
+    // Close gallery side spans north & south of the single room on each side
+    rect(`${tag}-gallery-n`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -14.3, -7.6, WING_CEILING, 1),
+    rect(`${tag}-gallery-s`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -2.8, 3.0, WING_CEILING, 1),
+  ];
+}
+
+export const FIRST_FLOOR_WALL_COLLIDERS: readonly Collider[] = [
+  ...firstFloorWingWalls(-1),
+  ...firstFloorWingWalls(1),
+  rect('1f-north-end', 'wall', -ROOM_GLASS_X, ROOM_GLASS_X, -14.3, -14.1, WING_CEILING, 1),
+  // Balcony balustrade overlooking the double-height lobby
+  rect('1f-lobby-rail', 'glass', -ROOM_GLASS_X, ROOM_GLASS_X, 2.74, 2.9, 1.15, 1),
+  // Stairwell glass balustrades (north top edge at Z=-9.0 stays wide open for stair access!)
+  rect('1f-stair-rail-w', 'glass', -STAIRCASE.railHalf - 0.08, -STAIRCASE.railHalf + 0.04, STAIRCASE.endZ, STAIRCASE.startZ + 0.1, 1.15, 1),
+  rect('1f-stair-rail-e', 'glass', STAIRCASE.railHalf - 0.04, STAIRCASE.railHalf + 0.08, STAIRCASE.endZ, STAIRCASE.startZ + 0.1, 1.15, 1),
+  rect('1f-stair-rail-s', 'glass', -STAIRCASE.railHalf, STAIRCASE.railHalf, STAIRCASE.startZ, STAIRCASE.startZ + 0.12, 1.15, 1),
+  ...FIRST_FLOOR_ROOMS.flatMap(roomGlass),
+];
+
+export const FIRST_FLOOR_FURNITURE_COLLIDERS: readonly Collider[] = FIRST_FLOOR_ROOMS.flatMap((r) => [
+  around(`${r.code}-desk`, r.desk, 0.8, 1.9, 0.76, 1),
+  around(`${r.code}-doctor`, r.doctorSpot, 0.5, 0.6, 1.7, 1),
+  around(`${r.code}-office-chair`, r.officeChair, 0.6, 0.6, 1.1, 1),
+  around(`${r.code}-couch`, r.couch, 0.75, 1.95, 0.7, 1),
+  ...r.chairs.map((c, i) => around(`${r.code}-chair-${i}`, c, 0.5, 0.5, 0.85, 1)),
+]);
+
+export const FIRST_FLOOR_COLLIDERS: readonly Collider[] = [
+  ...FIRST_FLOOR_WALL_COLLIDERS,
+  ...FIRST_FLOOR_FURNITURE_COLLIDERS,
+];
+
+/** Active colliders for the staircase ramp itself so walking up/down never snags slab edges. */
+export const STAIR_RAMP_COLLIDERS: readonly Collider[] = [
+  rect('ramp-rail-w', 'glass', -STAIRCASE.railHalf - 0.08, -STAIRCASE.railHalf + 0.04, STAIRCASE.endZ - 0.3, STAIRCASE.startZ + 0.3, 1.15),
+  rect('ramp-rail-e', 'glass', STAIRCASE.railHalf - 0.04, STAIRCASE.railHalf + 0.08, STAIRCASE.endZ - 0.3, STAIRCASE.startZ + 0.3, 1.15),
+];
 
 /** Blocks the entrance only while the leaves are too closed to walk through. */
 export const ENTRANCE_DOOR_COLLIDER: Collider = rect(
-  'entrance-leaves', 'glass', -ENTRANCE.halfWidth, ENTRANCE.halfWidth, 14.8, 14.92, ENTRANCE.height,
+  'entrance-leaves', 'glass', -ENTRANCE.halfWidth, ENTRANCE.halfWidth, 14.8, 14.92, ENTRANCE.height, 0,
 );
 
 export function roomDoorCollider(room: HospitalRoom): Collider {
   const half = ROOM_DOOR_WIDTH / 2;
   const { x, z } = room.door;
-  return rect(`${room.code}-leaf`, 'glass', x - GLASS_HALF, x + GLASS_HALF, z - half, z + half, 2.4);
+  return rect(`${room.code}-leaf`, 'glass', x - GLASS_HALF, x + GLASS_HALF, z - half, z + half, 2.4, room.floor);
 }
 
 /* ---------------------------------------------------------- Trigger zones */
 
 export interface TriggerZone extends Rect {
   id: string;
-  kind: 'plaza' | 'lobby' | 'reception' | 'corridor' | 'room';
+  kind: 'plaza' | 'lobby' | 'reception' | 'corridor' | 'stairs' | 'room';
+  floor: 0 | 1;
   label: string;
   detail: string;
   accent: string;
@@ -258,6 +371,7 @@ export interface TriggerZone extends Rect {
 export const RECEPTION_ZONE: TriggerZone = {
   id: 'reception',
   kind: 'reception',
+  floor: 0,
   label: 'Reception',
   detail: 'Information & admitting',
   accent: '#0d9488',
@@ -267,26 +381,35 @@ export const RECEPTION_ZONE: TriggerZone = {
 export const ROOM_ZONES: readonly TriggerZone[] = ROOMS.map((r) => ({
   id: r.code,
   kind: 'room',
-  label: `Room ${r.code} · ${r.doctor.department}`,
+  floor: r.floor,
+  label: `Room ${r.code} · ${r.doctor.department}${r.floor === 1 ? ' (1F)' : ''}`,
   detail: r.doctor.name,
   accent: r.doctor.accent,
   ...r.bounds,
 }));
 
-/** Ordered most specific first; `zoneAt` returns the first hit. */
+/** Ordered most specific first; `zoneAt` filters by floor elevation first so 1F and G never collide. */
 export const TRIGGER_ZONES: readonly TriggerZone[] = [
   RECEPTION_ZONE,
   ...ROOM_ZONES,
   {
-    id: 'corridor', kind: 'corridor', label: 'Specialist Corridor', detail: 'Rooms 101–103 west, 201–203 east',
+    id: 'stairs', kind: 'stairs', floor: 0, label: 'Staircase', detail: 'Ground Floor ↔ First Floor (301 · 302)',
+    accent: '#0f766e', ...STAIRWELL,
+  },
+  {
+    id: '1f-corridor', kind: 'corridor', floor: 1, label: 'First Floor Gallery', detail: '301 Nutrition · 302 Urology',
+    accent: '#16a34a', minX: -6.5, maxX: 6.5, minZ: -14.2, maxZ: 2.8,
+  },
+  {
+    id: 'corridor', kind: 'corridor', floor: 0, label: 'Specialist Corridor', detail: '101–103 west · 201–203 east · Stairs ↑ 1F',
     accent: '#0284c7', minX: -6.5, maxX: 6.5, minZ: -14.2, maxZ: 2.8,
   },
   {
-    id: 'lobby', kind: 'lobby', label: 'Main Lobby', detail: 'Reception is straight ahead',
+    id: 'lobby', kind: 'lobby', floor: 0, label: 'Main Lobby', detail: 'Reception is straight ahead',
     accent: '#0d9488', minX: -15, maxX: 15, minZ: 2.8, maxZ: 15,
   },
   {
-    id: 'plaza', kind: 'plaza', label: 'Entry Plaza', detail: 'Main entrance',
+    id: 'plaza', kind: 'plaza', floor: 0, label: 'Entry Plaza', detail: 'Main entrance',
     accent: '#64748b', minX: -16, maxX: 16, minZ: 15, maxZ: 28,
   },
 ];
@@ -295,6 +418,10 @@ export function contains(r: Rect, p: Vec2): boolean {
   return p.x >= r.minX && p.x <= r.maxX && p.z >= r.minZ && p.z <= r.maxZ;
 }
 
-export function zoneAt(p: Vec2): TriggerZone | null {
-  return TRIGGER_ZONES.find((zone) => contains(zone, p)) ?? null;
+export function zoneAt(p: Vec2, floorY = 0): TriggerZone | null {
+  if (onStairFootprint(p) && floorY > 0.2 && floorY < FIRST_FLOOR_Y - 0.2) {
+    return TRIGGER_ZONES.find((z) => z.id === 'stairs') ?? null;
+  }
+  const activeFloor: 0 | 1 = floorY >= FIRST_FLOOR_Y * 0.55 ? 1 : 0;
+  return TRIGGER_ZONES.find((zone) => zone.floor === activeFloor && contains(zone, p)) ?? null;
 }

@@ -46,6 +46,18 @@ const RULES: readonly TriageRule[] = [
       [/\b(headaches?|migraines?|seizures?|dizz(y|iness)|numb(ness)?|tingling|nerves?|strokes?|memory|tremors?|neuro(logy|logist)?)\b/, 3],
     ],
   },
+  {
+    room: '301',
+    patterns: [
+      [/\b(nutrition(ist)?|diet(ician|itian)?|meal ?plan|weight (loss|gain)|obesity|vitamins?|protein|malnutrition|cholesterol|calories|keto|fasting)\b/, 4],
+    ],
+  },
+  {
+    room: '302',
+    patterns: [
+      [/\b(urolog(y|ist)|urin(e|ary|ating|ation)|uti|bladder|kidney ?stones?|prostate|penis|penile|foreskin|testic(le|ular)|scrotum|burning pee)\b/, 4],
+    ],
+  },
 ];
 
 const URGENT = /\bchest (pain|tightness|pressure)\b|\bpain in (my |the )?chest\b|\b(strokes?|seizures?|breathless(ness)?|short(ness)? of breath)\b/;
