@@ -2,14 +2,41 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isValidConsultation(data) {
+      return data.keys().hasAll(['id', 'createdAt', 'patientName'])
+        && data.id is string
+        && data.id.size() > 0
+        && data.id.size() <= 128
+        && (data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() > 0))
+        && data.patientName is string
+        && data.patientName.size() >= 1
+        && data.patientName.size() <= 120;
+    }
+
+    function isValidTranscriptTurn(data) {
+      return data.keys().hasAll(['role', 'text', 'turnIndex'])
+        && data.role in ['doctor', 'patient']
+        && data.text is string
+        && data.text.size() > 0
+        && data.turnIndex is int
+        && data.turnIndex >= 0
+        && data.turnIndex < 2000;
+    }
+
     match /consultations/{consultationId} {
-      allow read, create, update: if true;
+      allow read: if true;
+      allow create, update: if isValidConsultation(request.resource.data);
       allow delete: if false;
 
       match /transcripts/{turnId} {
-        allow read, create, update: if true;
+        allow read: if true;
+        allow create, update: if isValidTranscriptTurn(request.resource.data);
         allow delete: if false;
       }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
