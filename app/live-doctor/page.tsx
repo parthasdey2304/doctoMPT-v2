@@ -38,6 +38,7 @@ import {
   PhoneCall,
   Paperclip,
   FlaskConical,
+  Hospital,
 } from 'lucide-react';
 import { useLiveDoctor } from '@/hooks/useLiveDoctor';
 import { ThreeDoctorAvatar } from '@/components/ThreeDoctorAvatar';
@@ -1424,16 +1425,15 @@ export default function LiveDoctorPage() {
               <span className="hidden sm:inline">Old Doctor</span>
             </Link>
 
-            <button
-              type="button"
-              onClick={() => setShowPrescriptionModal(true)}
-              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-emerald-300/70 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-xs font-semibold transition-colors cursor-pointer"
-              title="Open Medical Prescription (Rx)"
+            <Link
+              href="/hospital"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-teal-200 dark:border-teal-500/30 bg-teal-50/80 dark:bg-teal-950/40 text-teal-800 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900/40 transition-all cursor-pointer shadow-xs text-xs font-semibold"
+              title="Open 3D Hospital (/hospital)"
+              aria-label="Open 3D Hospital"
             >
-              <Pill className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Prescription</span>
-              <span className="sm:hidden">Rx</span>
-            </button>
+              <Hospital className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-teal-600 dark:text-teal-400" />
+              <span className="hidden sm:inline">Hospital</span>
+            </Link>
 
             <Link
               href="/records"
@@ -1442,19 +1442,6 @@ export default function LiveDoctorPage() {
               <FileText className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
               <span>Records</span>
             </Link>
-
-            <button
-              type="button"
-              onClick={() => {
-                setDraftApiKey(apiKey);
-                setShowSettingsModal(true);
-              }}
-              className="p-2 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 hover:bg-slate-100 dark:hover:bg-neutral-800 transition-colors cursor-pointer"
-              title="Settings"
-              aria-label="Open Live Doctor Settings"
-            >
-              <Settings className="w-4 h-4 text-slate-600 dark:text-neutral-300" />
-            </button>
 
             <button
               type="button"
