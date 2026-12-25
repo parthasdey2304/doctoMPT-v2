@@ -227,6 +227,10 @@ export class HospitalEngine {
     this.controls.press(key, down);
   }
 
+  setJoystick(strafe: number, forward: number): void {
+    this.controls.setJoystick(strafe, forward);
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;

@@ -7,6 +7,7 @@ import type { HospitalDoctor } from './doctors-config';
 import type { MoveKey } from './FirstPersonControls';
 import type { TriggerZone } from './hospital-layout';
 import { MovementPad } from './MovementPad';
+import { MobileJoystick } from './MobileJoystick';
 import type { StaffTarget } from './StaffCast';
 
 const PANEL = 'rounded-xl bg-white/90 text-slate-900 shadow-lg ring-1 ring-slate-900/10 backdrop-blur-sm';
@@ -23,14 +24,17 @@ interface HospitalHudProps {
   destination: HospitalDoctor | null;
   staffTarget: StaffTarget | null;
   isLookActive?: boolean;
+  /** When true, lifts the phone joystick cleanly above the bottom voice bar. */
+  hasLiveBar?: boolean;
   minimap: ReactNode;
   onClearWaypoint: () => void;
   onInteract: (target: StaffTarget) => void;
   onMove: (key: MoveKey, down: boolean) => void;
+  onJoystick?: (strafe: number, forward: number) => void;
 }
 
 export function HospitalHud({
-  zone, destination, staffTarget, isLookActive = false, minimap, onClearWaypoint, onInteract, onMove,
+  zone, destination, staffTarget, isLookActive = false, hasLiveBar = false, minimap, onClearWaypoint, onInteract, onMove, onJoystick,
 }: HospitalHudProps) {
   return (
     <>
@@ -103,7 +107,11 @@ export function HospitalHud({
         <b>W A S D</b> / arrows walk · <b>Left-Click</b> {isLookActive ? 'show cursor' : 'look mode'} · <b>Right-Click</b> select · <b>E</b> chat
       </p>
 
-      <div className="absolute right-3 bottom-3 lg:right-5 lg:bottom-5">
+      {/* Phone-only PUBG/BGMI/FreeFire dual-circle virtual joystick (replaces the 4 arrows) */}
+      {onJoystick && <MobileJoystick onChange={onJoystick} lift={hasLiveBar} />}
+
+      {/* Desktop-only 4-button directional pad */}
+      <div className="hidden md:block absolute right-3 bottom-3 lg:right-5 lg:bottom-5">
         <MovementPad onPress={onMove} />
       </div>
     </>
