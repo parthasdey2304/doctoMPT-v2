@@ -11,6 +11,7 @@ import {
   Mic,
   MicOff,
   PhoneOff,
+  RefreshCw,
   SwitchCamera,
   Volume2,
   X,
@@ -78,6 +79,10 @@ export function InRoomLiveBar({
 }: InRoomLiveBarProps) {
   const [camExpanded, setCamExpanded] = useState(false);
   const shortLine = latestOneSentence(latestSpeakerLine);
+  const isDisconnected = !isConnected && !isConnecting;
+  const roleLabel = isReception
+    ? 'Front Desk'
+    : (speakerSubtitle || '').replace(/\s*·\s*3D Live$/i, '').trim() || 'Doctor';
 
   return (
     <>
@@ -234,80 +239,96 @@ export function InRoomLiveBar({
               />
             )}
             <div className="text-left leading-tight min-w-0">
-              <div className="text-sm font-bold truncate md:text-[11px] md:font-semibold">
+              <div className="text-sm font-bold truncate md:text-xs md:font-semibold">
                 {speakerName}
-                <span className="hidden md:inline"> · {speakerSubtitle || '3D Live'}</span>
               </div>
-              <div className="text-[11px] text-teal-200/90 truncate md:text-[10px] md:text-slate-300 md:max-w-[175px]">
-                {isConnecting
-                  ? 'Connecting Gemini 4 Live...'
-                  : visualState === 'speaking'
-                  ? 'Speaking...'
-                  : isConnected && !isMuted
-                  ? 'Listening live'
-                  : isConnected && isMuted
-                  ? 'Standby (muted)'
-                  : statusText}
-              </div>
-              <div className="text-[10px] text-slate-400 truncate md:hidden">
-                {isReception ? 'Front Desk' : (speakerSubtitle || '3D Live')}
-              </div>
+              {isDisconnected ? (
+                <div className="text-[11px] text-teal-200/90 truncate">
+                  {roleLabel}
+                </div>
+              ) : (
+                <>
+                  <div className="text-[11px] text-teal-200/90 truncate md:text-[10px] md:text-slate-300 md:max-w-[175px]">
+                    {isConnecting
+                      ? 'Connecting Gemini 4 Live...'
+                      : visualState === 'speaking'
+                      ? 'Speaking...'
+                      : !isMuted
+                      ? 'Listening live'
+                      : 'Standby (muted)'}
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate md:hidden">
+                    {roleLabel}
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
           <div className="hidden md:block h-5 w-px bg-white/15" />
 
-          <div className="flex items-center gap-1.5 shrink-0 md:gap-2">
+          {isDisconnected ? (
             <button
               type="button"
-              onClick={onToggleMute}
-              title={isMuted ? 'Unmute microphone' : 'Mute microphone'}
-              aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
-              className={`p-2 rounded-full border transition-colors cursor-pointer ${
-                isMuted
-                  ? 'bg-rose-500 border-rose-400 text-white'
-                  : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
-              }`}
+              onClick={onReconnect}
+              className="flex shrink-0 items-center gap-1.5 rounded-full bg-teal-600 hover:bg-teal-500 px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
             >
-              {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Reconnect</span>
             </button>
-
-            {!isReception && (
+          ) : (
+            <div className="flex items-center gap-1.5 shrink-0 md:gap-2">
               <button
                 type="button"
-                onClick={onToggleCamera}
-                title={isCameraActive ? 'Turn off camera' : 'Show camera to doctor'}
-                aria-label={isCameraActive ? 'Turn off camera' : 'Show camera to doctor'}
+                onClick={onToggleMute}
+                title={isMuted ? 'Unmute microphone' : 'Mute microphone'}
+                aria-label={isMuted ? 'Unmute microphone' : 'Mute microphone'}
                 className={`p-2 rounded-full border transition-colors cursor-pointer ${
-                  isCameraActive
-                    ? 'bg-teal-500 border-teal-400 text-white'
+                  isMuted
+                    ? 'bg-rose-500 border-rose-400 text-white'
                     : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
                 }`}
               >
-                {isCameraActive ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
+                {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={onOpenChatModal}
-              title={isReception ? 'Open check-in form' : 'Open chat & prescription'}
-              className="flex items-center gap-1.5 rounded-full bg-teal-600 hover:bg-teal-500 px-2.5 py-2 text-xs font-semibold text-white transition-colors cursor-pointer md:px-3 md:py-1.5"
-            >
-              <MessageSquareText className="w-4 h-4 md:w-3.5 md:h-3.5" />
-              <span className="hidden sm:inline">{isReception ? 'Type Form [E]' : 'Chat & Rx [E]'}</span>
-            </button>
+              {!isReception && (
+                <button
+                  type="button"
+                  onClick={onToggleCamera}
+                  title={isCameraActive ? 'Turn off camera' : 'Show camera to doctor'}
+                  aria-label={isCameraActive ? 'Turn off camera' : 'Show camera to doctor'}
+                  className={`p-2 rounded-full border transition-colors cursor-pointer ${
+                    isCameraActive
+                      ? 'bg-teal-500 border-teal-400 text-white'
+                      : 'bg-white/10 hover:bg-white/20 border-white/15 text-white'
+                  }`}
+                >
+                  {isCameraActive ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
+                </button>
+              )}
 
-            <button
-              type="button"
-              onClick={onEnd}
-              title="End live consultation"
-              aria-label="End live consultation"
-              className="p-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer"
-            >
-              <PhoneOff className="w-4 h-4" />
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={onOpenChatModal}
+                title={isReception ? 'Open check-in form' : 'Open chat & prescription'}
+                className="flex items-center gap-1.5 rounded-full bg-teal-600 hover:bg-teal-500 px-2.5 py-2 text-xs font-semibold text-white transition-colors cursor-pointer md:px-3 md:py-1.5"
+              >
+                <MessageSquareText className="w-4 h-4 md:w-3.5 md:h-3.5" />
+                <span className="hidden sm:inline">{isReception ? 'Type Form [E]' : 'Chat & Rx [E]'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onEnd}
+                title="End live consultation"
+                aria-label="End live consultation"
+                className="p-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer"
+              >
+                <PhoneOff className="w-4 h-4" />
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </>

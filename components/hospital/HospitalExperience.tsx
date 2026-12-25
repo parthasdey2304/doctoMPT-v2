@@ -10,6 +10,7 @@ import {
   DEFAULT_CONSULTATION_LANGUAGE,
 } from '@/lib/constants';
 import { formatErrorMessage } from '@/lib/error-utils';
+import type { PrescriptionData } from '@/types/consultation';
 import type { HospitalDoctor, RoomCode } from './doctors-config';
 import { isTyping, type MoveKey } from './FirstPersonControls';
 import { createHospitalEngine, type HospitalEngine, type HospitalFrame, type HospitalPhase } from './HospitalEngine';
@@ -41,6 +42,10 @@ const HospitalFloorPlanModal = dynamic(
 );
 const ReceptionModal = dynamic(
   () => import('./ReceptionModal').then((m) => m.ReceptionModal),
+  { ssr: false }
+);
+const LivePrescriptionCard = dynamic(
+  () => import('@/components/LivePrescriptionCard').then((m) => m.LivePrescriptionCard),
   { ssr: false }
 );
 
@@ -77,7 +82,7 @@ export default function HospitalExperience() {
   const connectedPersonaRef = useRef<'reception' | RoomCode>('reception');
   const activeSpeakerRef = useRef<ActiveSpeaker>('none');
   const standbyStartedRef = useRef(false);
-  const overlayRef = useRef<'reception' | 'floorPlan' | 'chatModal' | null>(null);
+  const overlayRef = useRef<'reception' | 'floorPlan' | 'chatModal' | 'rxModal' | null>(null);
   const seatedConsultationRef = useRef(false);
   const pendingWakePromptRef = useRef<string | null>(null);
   const patientIntakeRef = useRef<PatientIntake | null>(null);
@@ -90,7 +95,7 @@ export default function HospitalExperience() {
   const [doorHover, setDoorHover] = useState(false);
   const [isLookActive, setIsLookActive] = useState(false);
   const [staffTarget, setStaffTarget] = useState<StaffTarget | null>(null);
-  const [overlay, setOverlay] = useState<'reception' | 'floorPlan' | 'chatModal' | null>(null);
+  const [overlay, setOverlay] = useState<'reception' | 'floorPlan' | 'chatModal' | 'rxModal' | null>(null);
   // Active speaker whose 3D voice/mouth is currently engaged (hidden when 'none' / in silent standby)
   const [activeSpeaker, setActiveSpeaker] = useState<ActiveSpeaker>('none');
   // Which persona the underlying Gemini 4 Live session is currently configured for
@@ -103,6 +108,8 @@ export default function HospitalExperience() {
   const [isGeneratingRx, setIsGeneratingRx] = useState(false);
   const [rxStatus, setRxStatus] = useState<string | null>(null);
   const [rxError, setRxError] = useState<string | null>(null);
+  const [prescription, setPrescription] = useState<PrescriptionData | null>(null);
+  const [isSavingRxToDb, setIsSavingRxToDb] = useState(false);
 
   useEffect(() => {
     overlayRef.current = overlay;
@@ -470,41 +477,67 @@ export default function HospitalExperience() {
           clinicName: `DoctoMPT Medical Center — ${doc.department}`,
         }),
       });
-      const data = await res.json();
+      const data = (await res.json()) as PrescriptionData & { error?: string };
       if (!res.ok) throw new Error(data.error || 'Failed to generate prescription.');
 
-      await fetch('/api/save-consultation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          transcript: messages.map((m) => ({
-            id: m.id,
-            role: m.role,
-            text: m.text,
-            timestamp: m.timestamp,
-            ...(m.imagePreview ? { imagePreview: m.imagePreview } : {}),
-            ...(m.imageFormat ? { imageFormat: m.imageFormat } : {}),
-            ...(m.imageCaption ? { imageCaption: m.imageCaption } : {}),
-          })),
-          prescription: data,
-          patientName: intake.name || 'Patient',
-          patientAge: intake.age || 'Not specified',
-          chiefComplaint: intake.symptoms || data?.chiefComplaint,
-          doctorNotes: data?.assessmentNotes,
-          language: selectedLanguage,
-          voiceProfile: resolveHospitalDoctorVoice(doc.gender),
-          audioDevice: `Hospital Room ${doc.roomCode} (${doc.department})`,
-        }),
-      }).catch(() => {});
+      setPrescription(data);
+      // Download exact same A4 portrait PDF as the / route
+      const { generatePrescriptionPdf } = await import('@/lib/prescription-pdf');
+      generatePrescriptionPdf(data, true);
 
-      setRxStatus(`Prescription saved to Firebase (${data?.referenceCode || 'Rx Ready'}).`);
+      // Show official prescription centered right on screen (phone & desktop)
+      setOverlay('rxModal');
+
+      try {
+        setIsSavingRxToDb(true);
+        const saveRes = await fetch('/api/save-consultation', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            transcript: messages.map((m) => ({
+              id: m.id,
+              role: m.role,
+              text: m.text,
+              timestamp: m.timestamp,
+              ...(m.imagePreview ? { imagePreview: m.imagePreview } : {}),
+              ...(m.imageFormat ? { imageFormat: m.imageFormat } : {}),
+              ...(m.imageCaption ? { imageCaption: m.imageCaption } : {}),
+            })),
+            prescription: data,
+            patientName: intake.name || 'Patient',
+            patientAge: intake.age || 'Not specified',
+            chiefComplaint: intake.symptoms || data?.chiefComplaint,
+            doctorNotes: data?.assessmentNotes,
+            language: selectedLanguage,
+            voiceProfile: resolveHospitalDoctorVoice(doc.gender),
+            audioDevice: `Hospital Room ${doc.roomCode} (${doc.department})`,
+          }),
+        });
+        if (saveRes.ok) {
+          const saveResult = await saveRes.json();
+          setRxStatus(
+            saveResult.source === 'firebase'
+              ? `Prescription saved to Firebase (${data?.referenceCode || 'Rx Ready'}) & PDF downloaded.`
+              : `Prescription ready (${data?.referenceCode || 'Rx Ready'}) & PDF downloaded.`
+          );
+        } else {
+          setRxStatus(`Prescription ready (${data?.referenceCode || 'Rx Ready'}) & PDF downloaded.`);
+        }
+      } catch {
+        setRxStatus(`Prescription ready (${data?.referenceCode || 'Rx Ready'}) & PDF downloaded.`);
+      } finally {
+        setIsSavingRxToDb(false);
+      }
+
+      // Close active voice session so bottom bar shows Doctor Name + Department + single Reconnect button
+      disconnectLive(true, true);
     } catch (err) {
       setRxError(formatErrorMessage(err));
       setRxStatus(null);
     } finally {
       setIsGeneratingRx(false);
     }
-  }, [isGeneratingRx, messages, selectedLanguage]);
+  }, [disconnectLive, isGeneratingRx, messages, selectedLanguage]);
 
   useEffect(() => {
     generateRxRef.current = () => {
@@ -546,7 +579,8 @@ export default function HospitalExperience() {
     } else if (
       currentSpeaker !== 'none' &&
       currentSpeaker !== 'reception' &&
-      overlayRef.current !== 'chatModal'
+      overlayRef.current !== 'chatModal' &&
+      overlayRef.current !== 'rxModal'
     ) {
       const room = ROOMS.find((r) => r.code === currentSpeaker.roomCode);
       if (room) {
@@ -635,7 +669,7 @@ export default function HospitalExperience() {
       }
       return;
     }
-    if (overlay === 'chatModal') return;
+    if (overlay === 'chatModal' || overlay === 'rxModal') return;
     if (!zone || zone.id !== activeSpeaker.roomCode) {
       silenceToStandby(false);
     }
@@ -771,7 +805,7 @@ export default function HospitalExperience() {
       )}
 
       {/* MODE 1: Live 3D In-Room / Front-Desk Voice Bar (NO modal popup blocking the 3D scene!) */}
-      {ready && activeSpeaker !== 'none' && overlay !== 'chatModal' && overlay !== 'reception' && (
+      {ready && activeSpeaker !== 'none' && overlay !== 'chatModal' && overlay !== 'reception' && overlay !== 'rxModal' && (
         <InRoomLiveBar
           speakerName={activeSpeaker === 'reception' ? 'Receptionist' : activeSpeaker.name}
           speakerSubtitle={activeSpeaker === 'reception' ? 'Front Desk · Live' : `${activeSpeaker.department} · 3D Live`}
@@ -849,6 +883,30 @@ export default function HospitalExperience() {
           rxError={rxError}
           onBackTo3D={backTo3DRoom}
           onEndConsultation={() => silenceToStandby(true)}
+        />
+      )}
+
+      {/* Centered Official Prescription Modal (matching the / route A4 portrait sheet + PDF download) */}
+      {overlay === 'rxModal' && (
+        <LivePrescriptionCard
+          prescription={prescription}
+          isGenerating={isGeneratingRx}
+          error={rxError}
+          savedMessage={rxStatus}
+          isSavingToDb={isSavingRxToDb}
+          canGenerate={messages.length > 0 && Boolean(activeDoctor)}
+          onGenerate={() => void handleGenerateRx()}
+          onStartNew={() => {
+            setPrescription(null);
+            setRxStatus(null);
+            setRxError(null);
+            setOverlay(null);
+            if (activeDoctor) {
+              activateDoctorVoice(activeDoctor);
+            }
+          }}
+          onSaveToDb={() => void handleGenerateRx()}
+          onClose={() => setOverlay(null)}
         />
       )}
 
