@@ -15,6 +15,11 @@ export default function LiveDoctorLayout({
   return (
     <>
       <link
+        rel="preconnect"
+        href="https://generativelanguage.googleapis.com"
+        crossOrigin="anonymous"
+      />
+      <link
         rel="preload"
         as="image"
         href="/dr-doctompt-live.jpg"

@@ -30,12 +30,14 @@ export interface LiveDoctorMessage {
   source?: 'live' | 'vision';
   kind?: 'text' | 'prescription' | 'snapshot';
   prescription?: PrescriptionData;
+  isInterim?: boolean;
 }
 
 interface UseLiveDoctorOptions {
   customApiKey?: string;
   consultationLanguage?: ConsultationLanguage;
   frameIntervalMs?: number;
+  onPrescriptionRequested?: (reason?: string) => void;
 }
 
 const LIVE_DOCTOR_SYSTEM_INSTRUCTION = `You are the Doctor conducting a real-time LIVE video and voice medical consultation, just like a live visual attending physician. Always introduce yourself by saying "Hi, I am the Doctor" and never pronounce "DoctoMPT" out loud.
@@ -62,9 +64,12 @@ LIVE DOCTOR PLATFORM CAPABILITIES & RULES (YOU ARE FULLY AWARE OF THESE ON-SCREE
 5. ON-SCREEN DOCUMENT UPLOAD BUTTONS (TOP OF DOCTOR CHAT):
    - "Upload Doctor Rx": Ask patients who visited a physical doctor or clinic before to upload their previous handwritten prescription (PDF or image) here for OCR review.
    - "Upload Lab & Tests": Ask patients who have blood tests, X-rays, scans, or lab reports to upload them (PDF or image) here for clinical review.
-6. STRICT PRESCRIPTION CONFIRMATION GATE (CRITICAL):
-   - Do NOT prepare, generate, or say you are downloading a medical prescription until you have explicitly asked: "Would you like me to prepare your medical prescription now?" AND the patient explicitly replies YES (e.g., "yes", "yes please", "sure", "haan", "bana do").
-   - If the patient says "no", "no, it's okay", "not yet", "maybe later", or declines in any way, respect their decision immediately — do NOT say you are preparing or downloading a prescription, and kindly let them know you can still answer questions or prepare it later whenever they ask.
+6. STRICT PRESCRIPTION CONFIRMATION GATE & TOOL (generate_prescription):
+   - Do NOT prepare, generate, or call \`generate_prescription\` until EITHER:
+     (a) you explicitly asked "Would you like me to prepare your medical prescription now?" AND the patient explicitly replied YES (e.g., "yes", "yes please", "sure", "haan", "bana do"), OR
+     (b) the patient directly asks you to make, create, generate, give, or download their prescription right now.
+   - When confirmed or directly requested, call the \`generate_prescription\` tool immediately and warmly reply: "Certainly, I am preparing and downloading your medical prescription right now."
+   - If the patient says "no", "no, it's okay", "not yet", "maybe later", or declines in any way, do NOT call \`generate_prescription\` and respect their decision immediately.
    - Never say "DoctoMPT" out loud; always refer to yourself as "the Doctor" ("Hi, I am the Doctor").`;
 
 const CAPTURE_PATIENT_PHOTO_TOOL = {
@@ -85,10 +90,28 @@ const CAPTURE_PATIENT_PHOTO_TOOL = {
   },
 };
 
+const GENERATE_PRESCRIPTION_TOOL = {
+  name: 'generate_prescription',
+  behavior: Behavior.NON_BLOCKING,
+  description:
+    'Triggers generation and automatic PDF download of the patient official medical prescription from the consultation transcript. Call ONLY when the patient explicitly confirms YES to preparing the prescription OR directly asks you to make/generate/give their prescription right now. Never call if the patient declined or said not yet.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      reason: {
+        type: Type.STRING,
+        description:
+          'Brief note of patient confirmation (e.g., Patient confirmed yes to prescription offer, or Patient directly requested prescription).',
+      },
+    },
+  },
+};
+
 export function useLiveDoctor({
   customApiKey = '',
   consultationLanguage = DEFAULT_CONSULTATION_LANGUAGE,
   frameIntervalMs = 1000,
+  onPrescriptionRequested,
 }: UseLiveDoctorOptions = {}) {
   // Connection & session state
   const [isConnected, setIsConnected] = useState(false);
@@ -128,6 +151,17 @@ export function useLiveDoctor({
   const prefetchInFlightRef = useRef<Promise<string | null> | null>(null);
   const connectAttemptIdRef = useRef<number>(0);
   const resumptionHandleRef = useRef<string | null>(null);
+  const scriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
+  const recognitionRef = useRef<any>(null);
+  const recognitionActiveRef = useRef<boolean>(false);
+  const speechWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const geminiHasUserDeltaRef = useRef<boolean>(false);
+  const onPrescriptionRequestedRef = useRef<((reason?: string) => void) | undefined>(
+    onPrescriptionRequested
+  );
+  useEffect(() => {
+    onPrescriptionRequestedRef.current = onPrescriptionRequested;
+  }, [onPrescriptionRequested]);
   const takeClinicalSnapshotRef = useRef<
     (
       reason?: string,
@@ -718,14 +752,46 @@ export function useLiveDoctor({
     activeSourcesRef.current = [];
     speechLipSync.clear();
 
+    if (speechWatchdogRef.current) {
+      clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
+
+    if (recognitionRef.current) {
+      recognitionActiveRef.current = false;
+      try {
+        recognitionRef.current.onresult = null;
+        recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore
+      }
+      recognitionRef.current = null;
+    }
+
     if (micStreamRef.current) {
       micStreamRef.current.getTracks().forEach((t) => t.stop());
       micStreamRef.current = null;
     }
 
     if (workletNodeRef.current) {
-      workletNodeRef.current.disconnect();
+      try {
+        workletNodeRef.current.disconnect();
+      } catch {
+        // Ignore
+      }
       workletNodeRef.current = null;
+    }
+
+    if (scriptProcessorRef.current) {
+      try {
+        scriptProcessorRef.current.disconnect();
+        scriptProcessorRef.current.onaudioprocess = null;
+      } catch {
+        // Ignore
+      }
+      scriptProcessorRef.current = null;
     }
 
     if (masterGainRef.current) {
@@ -765,11 +831,22 @@ export function useLiveDoctor({
     });
     activeSourcesRef.current = [];
     speechLipSync.clear();
+    if (speechWatchdogRef.current) {
+      clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
     isDoctorSpeakingRef.current = false;
     if (micStreamRef.current && !isMutedRef.current) {
       micStreamRef.current.getAudioTracks().forEach((t) => {
         t.enabled = true;
       });
+    }
+    if (recognitionActiveRef.current && recognitionRef.current && !isMutedRef.current) {
+      try {
+        recognitionRef.current.start();
+      } catch {
+        // Already running
+      }
     }
     if (audioContextRef.current) {
       nextPlayTimeRef.current = audioContextRef.current.currentTime;
@@ -778,15 +855,19 @@ export function useLiveDoctor({
     setVisualState((prev) => (prev === 'speaking' ? 'listening' : prev));
   }, [speechLipSync]);
 
-  // Explicitly unlock AudioContext on user click so browsers never mute Gemini 4 Live audio
+  // Explicitly unlock AudioContext on user click so Edge/Chrome/Firefox/Safari never mute doctor audio
   const ensurePlaybackAudioContext = useCallback(() => {
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioCtx) return null;
     if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
       // Use native hardware sample rate — Web Audio resamples our 24kHz PCM buffer cleanly
       const ctx = new AudioCtx();
       const gainNode = ctx.createGain();
       gainNode.gain.value = 1.0;
       gainNode.connect(ctx.destination);
+      ctx.onstatechange = () => {
+        setAudioPlaybackBlocked(ctx.state === 'suspended');
+      };
       audioContextRef.current = ctx;
       masterGainRef.current = gainNode;
       nextPlayTimeRef.current = ctx.currentTime;
@@ -796,10 +877,15 @@ export function useLiveDoctor({
     if (ctx.state === 'suspended') {
       ctx
         .resume()
-        .then(() => setAudioPlaybackBlocked(false))
+        .then(() => setAudioPlaybackBlocked(ctx.state !== 'running'))
         .catch(() => setAudioPlaybackBlocked(true));
     } else {
       setAudioPlaybackBlocked(false);
+    }
+
+    // Also wake microphone AudioContext if present
+    if (micAudioContextRef.current && micAudioContextRef.current.state === 'suspended') {
+      micAudioContextRef.current.resume().catch(() => {});
     }
 
     // Prime with a tiny silent buffer right inside the click gesture
@@ -816,7 +902,52 @@ export function useLiveDoctor({
     return ctx;
   }, []);
 
-  // Play PCM chunk from Gemini 4 Live (handles arbitrary chunk sizes, sample rates, and odd byte alignment)
+  // Automatically unlock suspended AudioContext on the very next tap/key anywhere on the page
+  useEffect(() => {
+    if (!audioPlaybackBlocked) return;
+    const unlock = () => {
+      ensurePlaybackAudioContext();
+    };
+    window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('touchstart', unlock, { once: true, passive: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [audioPlaybackBlocked, ensurePlaybackAudioContext]);
+
+  // Helper: release doctor-speaking gate & re-enable patient mic / live speech recognition
+  const finishDoctorSpeakingTurn = useCallback(() => {
+    if (speechWatchdogRef.current) {
+      clearTimeout(speechWatchdogRef.current);
+      speechWatchdogRef.current = null;
+    }
+    activeSourcesRef.current = [];
+    setSpeakerLevel(0);
+    isDoctorSpeakingRef.current = false;
+    setVisualState((prev) => (prev === 'speaking' ? 'listening' : prev));
+    setStatusText((prev) =>
+      prev.includes('speaking') || prev.includes('Live Doctor')
+        ? 'Live Doctor is watching & listening...'
+        : prev
+    );
+    if (micStreamRef.current && !isMutedRef.current) {
+      micStreamRef.current.getAudioTracks().forEach((t) => {
+        t.enabled = true;
+      });
+    }
+    if (recognitionActiveRef.current && recognitionRef.current && !isMutedRef.current) {
+      try {
+        recognitionRef.current.start();
+      } catch {
+        // Already running
+      }
+    }
+  }, []);
+
+  // Play PCM chunk from Gemini 4 Live (cross-browser Edge/Chrome/Firefox/Safari with resampling & watchdog)
   const playPcmChunk = useCallback((base64Data: string, mimeType?: string) => {
     if (!base64Data) return;
     let ctx = audioContextRef.current;
@@ -827,15 +958,24 @@ export function useLiveDoctor({
       const gainNode = ctx.createGain();
       gainNode.gain.value = 1.0;
       gainNode.connect(ctx.destination);
+      const createdCtx = ctx;
+      createdCtx.onstatechange = () => {
+        setAudioPlaybackBlocked(createdCtx.state === 'suspended');
+      };
       audioContextRef.current = ctx;
       masterGainRef.current = gainNode;
       nextPlayTimeRef.current = ctx.currentTime;
     }
 
     if (ctx.state === 'suspended') {
+      setAudioPlaybackBlocked(true);
       ctx
         .resume()
-        .then(() => setAudioPlaybackBlocked(false))
+        .then(() => {
+          if (ctx && ctx.state === 'running') {
+            setAudioPlaybackBlocked(false);
+          }
+        })
         .catch(() => setAudioPlaybackBlocked(true));
     }
 
@@ -884,8 +1024,25 @@ export function useLiveDoctor({
       setSpeakerLevel(rms);
       setVisualState('speaking');
 
-      const audioBuffer = ctx.createBuffer(1, sampleCount, sampleRate);
-      audioBuffer.getChannelData(0).set(float32Array);
+      // Safari <14.5 / strict hardware fallback: resample manually if createBuffer rejects 24kHz
+      let audioBuffer: AudioBuffer;
+      try {
+        audioBuffer = ctx.createBuffer(1, sampleCount, sampleRate);
+        audioBuffer.getChannelData(0).set(float32Array);
+      } catch {
+        const targetRate = ctx.sampleRate || 48000;
+        const ratio = sampleRate / targetRate;
+        const resampledLen = Math.max(1, Math.round(sampleCount / ratio));
+        audioBuffer = ctx.createBuffer(1, resampledLen, targetRate);
+        const out = audioBuffer.getChannelData(0);
+        for (let i = 0; i < resampledLen; i++) {
+          const srcIdx = i * ratio;
+          const lo = Math.floor(srcIdx);
+          const hi = Math.min(sampleCount - 1, lo + 1);
+          const frac = srcIdx - lo;
+          out[i] = float32Array[lo] * (1 - frac) + float32Array[hi] * frac;
+        }
+      }
 
       const source = ctx.createBufferSource();
       source.buffer = audioBuffer;
@@ -901,12 +1058,35 @@ export function useLiveDoctor({
 
       if (!isDoctorSpeakingRef.current) {
         isDoctorSpeakingRef.current = true;
+        // Pause browser SpeechRecognition while doctor speaks so speaker output is never transcribed as the patient
+        if (recognitionRef.current) {
+          try {
+            recognitionRef.current.stop();
+          } catch {
+            // Ignore
+          }
+        }
         if (micStreamRef.current) {
           micStreamRef.current.getAudioTracks().forEach((t) => {
             t.enabled = false;
           });
         }
       }
+
+      // Watchdog: if AudioContext is suspended and source.onended never fires, release mic/UI cleanly
+      const remainingMs = Math.max(800, (nextPlayTimeRef.current - now) * 1000 + 900);
+      if (speechWatchdogRef.current) {
+        clearTimeout(speechWatchdogRef.current);
+      }
+      speechWatchdogRef.current = setTimeout(() => {
+        if (
+          !audioContextRef.current ||
+          audioContextRef.current.state !== 'running' ||
+          activeSourcesRef.current.length > 0
+        ) {
+          finishDoctorSpeakingTurn();
+        }
+      }, remainingMs);
 
       source.onended = () => {
         const idx = activeSourcesRef.current.indexOf(source);
@@ -916,22 +1096,15 @@ export function useLiveDoctor({
           setSpeakerLevel(0);
           setTimeout(() => {
             if (activeSourcesRef.current.length === 0) {
-              isDoctorSpeakingRef.current = false;
-              setVisualState((prev) => (prev === 'speaking' ? 'listening' : prev));
-              setStatusText('Live Doctor is watching & listening...');
-              if (micStreamRef.current && !isMutedRef.current) {
-                micStreamRef.current.getAudioTracks().forEach((t) => {
-                  t.enabled = true;
-                });
-              }
+              finishDoctorSpeakingTurn();
             }
-          }, 250);
+          }, 220);
         }
       };
     } catch (err) {
       console.error('[Live Doctor] Audio playback error:', err);
     }
-  }, [speechLipSync]);
+  }, [finishDoctorSpeakingTurn, speechLipSync]);
 
   // Periodic video frame sender while connected to Gemini Live
   useEffect(() => {
@@ -995,10 +1168,10 @@ export function useLiveDoctor({
         if (!res.ok) return null;
         const data = await res.json().catch(() => ({}));
         if (!data?.token) return null;
-        // Cache for 90s (well within the server's 2-minute newSessionExpireTime window)
+        // Cache for 60s (tight margin inside the server's 2-minute newSessionExpireTime window)
         prefetchedTokenRef.current = {
           token: data.token,
-          expiresAt: Date.now() + 90_000,
+          expiresAt: Date.now() + 60_000,
           apiKey: keySnapshot,
         };
         return data.token as string;
@@ -1134,6 +1307,7 @@ export function useLiveDoctor({
         handle: string | null,
         timeoutMs = 25_000
       ) => {
+        let lastWsDetail = '';
         const connectPromise = client.live.connect({
           model: 'gemini-4-live',
           config: {
@@ -1148,7 +1322,14 @@ export function useLiveDoctor({
             systemInstruction: {
               parts: [{ text: systemPrompt }],
             },
-            tools: [{ functionDeclarations: [CAPTURE_PATIENT_PHOTO_TOOL] }],
+            tools: [
+              {
+                functionDeclarations: [
+                  CAPTURE_PATIENT_PHOTO_TOOL,
+                  GENERATE_PRESCRIPTION_TOOL,
+                ],
+              },
+            ],
             sessionResumption: handle ? { handle } : {},
             inputAudioTranscription: {},
             outputAudioTranscription: {},
@@ -1204,6 +1385,33 @@ export function useLiveDoctor({
                       message:
                         'The patient camera is not turned on yet. Politely ask the patient to click the Turn On Camera button first so you can examine it live and capture a photo.',
                     },
+                  };
+                }
+                if (call.name === 'generate_prescription') {
+                  const reason =
+                    typeof call.args?.reason === 'string'
+                      ? call.args.reason
+                      : 'Patient requested prescription';
+                  if (onPrescriptionRequestedRef.current) {
+                    setTimeout(() => {
+                      onPrescriptionRequestedRef.current?.(reason);
+                    }, 0);
+                    return {
+                      id: call.id,
+                      name: call.name,
+                      scheduling: FunctionResponseScheduling.SILENT,
+                      response: {
+                        status: 'generating',
+                        message:
+                          'Official medical prescription generation and PDF download has started. Finish your brief warm confirmation naturally.',
+                      },
+                    };
+                  }
+                  return {
+                    id: call.id,
+                    name: call.name,
+                    scheduling: FunctionResponseScheduling.SILENT,
+                    response: { status: 'unavailable' },
                   };
                 }
                 return {
@@ -1309,7 +1517,13 @@ export function useLiveDoctor({
 
             // Stream patient speech immediately and ALWAYS insert BEFORE the active doctor reply
             if (content.inputTranscription?.text) {
-              currentUserTurnRef.current += content.inputTranscription.text;
+              if (!geminiHasUserDeltaRef.current) {
+                // First Gemini transcript chunk for this turn replaces any browser interim preview cleanly
+                geminiHasUserDeltaRef.current = true;
+                currentUserTurnRef.current = content.inputTranscription.text;
+              } else {
+                currentUserTurnRef.current += content.inputTranscription.text;
+              }
               const liveUserText = currentUserTurnRef.current.trimStart();
               if (liveUserText) {
                 if (!currentUserMsgIdRef.current) {
@@ -1324,7 +1538,7 @@ export function useLiveDoctor({
                 setMessages((prev) => {
                   if (prev.some((m) => m.id === userId)) {
                     return prev.map((m) =>
-                      m.id === userId ? { ...m, text: liveUserText } : m
+                      m.id === userId ? { ...m, text: liveUserText, isInterim: false } : m
                     );
                   }
                   const newItem: LiveDoctorMessage = {
@@ -1333,6 +1547,7 @@ export function useLiveDoctor({
                     text: liveUserText,
                     timestamp: ts,
                     source: 'live',
+                    isInterim: false,
                   };
                   if (doctorId) {
                     const docIdx = prev.findIndex((m) => m.id === doctorId);
@@ -1367,7 +1582,7 @@ export function useLiveDoctor({
                 setMessages((prev) => {
                   if (userId && prev.some((m) => m.id === userId)) {
                     return prev.map((m) =>
-                      m.id === userId ? { ...m, text: userText } : m
+                      m.id === userId ? { ...m, text: userText, isInterim: false } : m
                     );
                   }
                   const newItem: LiveDoctorMessage = {
@@ -1379,6 +1594,7 @@ export function useLiveDoctor({
                       minute: '2-digit',
                     }),
                     source: 'live',
+                    isInterim: false,
                   };
                   if (doctorId) {
                     const docIdx = prev.findIndex((m) => m.id === doctorId);
@@ -1390,6 +1606,7 @@ export function useLiveDoctor({
                 });
                 currentUserTurnRef.current = '';
                 currentUserMsgIdRef.current = null;
+                geminiHasUserDeltaRef.current = false;
               }
 
               if (currentDoctorTurnRef.current.trim()) {
@@ -1422,13 +1639,17 @@ export function useLiveDoctor({
           },
             onerror: (err: any) => {
               if (attemptId !== connectAttemptIdRef.current) return;
+              lastWsDetail = err?.message || 'WebSocket error';
               console.warn('[Live Doctor] WebSocket notice:', err);
               setErrorText(
                 'Live stream encountered a connection issue. You can reconnect or use "Snap & Ask".'
               );
             },
-            onclose: () => {
+            onclose: (ev: any) => {
               if (attemptId !== connectAttemptIdRef.current) return;
+              if (ev?.code && ev.code !== 1000) {
+                lastWsDetail = `code ${ev.code}${ev.reason ? `: ${ev.reason}` : ''}`;
+              }
               setIsConnected(false);
               setIsConnecting(false);
               setVisualState('idle');
@@ -1447,7 +1668,9 @@ export function useLiveDoctor({
             timedOut = true;
             reject(
               new Error(
-                'Live Doctor is taking longer than expected to respond. Please tap Reconnect.'
+                lastWsDetail
+                  ? `Connection stalled (${lastWsDetail}). Please tap Reconnect.`
+                  : 'Live Doctor is taking longer than expected to respond. Please check your network and tap Reconnect.'
               )
             );
           }, timeoutMs);
@@ -1595,49 +1818,14 @@ export function useLiveDoctor({
 
         const micCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
         micAudioContextRef.current = micCtx;
+        if (micCtx.state === 'suspended') {
+          await micCtx.resume().catch(() => {});
+        }
         const sourceNode = micCtx.createMediaStreamSource(micStream);
 
-        const workletCode = `
-          class LiveDocPcmProcessor extends AudioWorkletProcessor {
-            constructor() {
-              super();
-              this.inputSampleRate = sampleRate;
-              this.targetSampleRate = 16000;
-              this.chunkSize = 1600;
-              this.buffer = new Float32Array(this.chunkSize);
-              this.bufferIndex = 0;
-            }
-            process(inputs) {
-              const input = inputs[0];
-              if (!input || !input[0]) return true;
-              const channel = input[0];
-              const ratio = this.inputSampleRate / this.targetSampleRate;
-              const newLen = Math.floor(channel.length / ratio);
-              for (let i = 0; i < newLen; i++) {
-                const origIdx = Math.floor(i * ratio);
-                this.buffer[this.bufferIndex++] = channel[origIdx];
-                if (this.bufferIndex >= this.chunkSize) {
-                  this.port.postMessage(this.buffer.slice(0, this.chunkSize));
-                  this.bufferIndex = 0;
-                }
-              }
-              return true;
-            }
-          }
-          registerProcessor('live-doc-pcm-processor', LiveDocPcmProcessor);
-        `;
-
-        const blob = new Blob([workletCode], { type: 'application/javascript' });
-        const url = URL.createObjectURL(blob);
-        await micCtx.audioWorklet.addModule(url);
-        URL.revokeObjectURL(url);
-
-        const workletNode = new AudioWorkletNode(micCtx, 'live-doc-pcm-processor');
-        workletNodeRef.current = workletNode;
-
-        workletNode.port.onmessage = (e) => {
+        // Shared 16kHz PCM chunk sender used by both AudioWorklet and ScriptProcessorNode fallback
+        const sendFloat32Pcm = (samples: Float32Array) => {
           if (isMutedRef.current || isDoctorSpeakingRef.current || !sessionRef.current) return;
-          const samples: Float32Array = e.data;
           if (!samples || samples.length === 0) return;
 
           const pcm = new Int16Array(samples.length);
@@ -1665,7 +1853,159 @@ export function useLiveDoctor({
           }
         };
 
-        sourceNode.connect(workletNode);
+        try {
+          if (!micCtx.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+            throw new Error('AudioWorklet unavailable');
+          }
+          const workletCode = `
+            class LiveDocPcmProcessor extends AudioWorkletProcessor {
+              constructor() {
+                super();
+                this.inputSampleRate = sampleRate;
+                this.targetSampleRate = 16000;
+                this.chunkSize = 1600;
+                this.buffer = new Float32Array(this.chunkSize);
+                this.bufferIndex = 0;
+              }
+              process(inputs) {
+                const input = inputs[0];
+                if (!input || !input[0]) return true;
+                const channel = input[0];
+                const ratio = this.inputSampleRate / this.targetSampleRate;
+                const newLen = Math.floor(channel.length / ratio);
+                for (let i = 0; i < newLen; i++) {
+                  const origIdx = Math.floor(i * ratio);
+                  this.buffer[this.bufferIndex++] = channel[origIdx];
+                  if (this.bufferIndex >= this.chunkSize) {
+                    this.port.postMessage(this.buffer.slice(0, this.chunkSize));
+                    this.bufferIndex = 0;
+                  }
+                }
+                return true;
+              }
+            }
+            registerProcessor('live-doc-pcm-processor', LiveDocPcmProcessor);
+          `;
+
+          const blob = new Blob([workletCode], { type: 'application/javascript' });
+          const url = URL.createObjectURL(blob);
+          await micCtx.audioWorklet.addModule(url);
+          URL.revokeObjectURL(url);
+
+          const workletNode = new AudioWorkletNode(micCtx, 'live-doc-pcm-processor');
+          workletNodeRef.current = workletNode;
+          workletNode.port.onmessage = (e) => sendFloat32Pcm(e.data);
+          sourceNode.connect(workletNode);
+        } catch {
+          // Cross-browser fallback for Firefox / older Safari / CSP-restricted browsers
+          const processor = micCtx.createScriptProcessor(4096, 1, 1);
+          const ratio = (micCtx.sampleRate || 48000) / 16000;
+          scriptProcessorRef.current = processor;
+          processor.onaudioprocess = (ev) => {
+            const input = ev.inputBuffer.getChannelData(0);
+            const newLen = Math.floor(input.length / ratio);
+            const downsampled = new Float32Array(newLen);
+            for (let i = 0; i < newLen; i++) {
+              downsampled[i] = input[Math.floor(i * ratio)];
+            }
+            sendFloat32Pcm(downsampled);
+          };
+          sourceNode.connect(processor);
+          // Connect through a silent gain node so browsers actually invoke onaudioprocess without feedback
+          const silentSink = micCtx.createGain();
+          silentSink.gain.value = 0;
+          processor.connect(silentSink);
+          silentSink.connect(micCtx.destination);
+        }
+
+        // Start instant browser SpeechRecognition (Chrome, Edge, Safari) so patient words stream live line-by-line
+        const SpeechRec =
+          (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+        if (SpeechRec) {
+          try {
+            const recognition = new SpeechRec();
+            recognition.continuous = true;
+            recognition.interimResults = true;
+            recognition.maxAlternatives = 1;
+            recognition.lang =
+              consultationLanguage === 'benglish' ? 'bn-IN' : 'en-IN';
+            recognitionActiveRef.current = true;
+            recognitionRef.current = recognition;
+
+            recognition.onresult = (event: any) => {
+              if (
+                attemptId !== connectAttemptIdRef.current ||
+                isDoctorSpeakingRef.current ||
+                isMutedRef.current
+              ) {
+                return;
+              }
+              const parts: string[] = [];
+              for (let i = 0; i < event.results.length; i++) {
+                const chunk = event.results[i][0]?.transcript || '';
+                if (chunk) parts.push(chunk.trim());
+              }
+              const fullLiveText = parts.join(' ').replace(/\s+/g, ' ').trim();
+              if (!fullLiveText || geminiHasUserDeltaRef.current) return;
+
+              currentUserTurnRef.current = fullLiveText;
+              if (!currentUserMsgIdRef.current) {
+                currentUserMsgIdRef.current = `ld_pat_live_${Date.now()}`;
+              }
+              const userId = currentUserMsgIdRef.current;
+              const doctorId = currentDoctorMsgIdRef.current;
+              const ts = new Date().toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              });
+              setMessages((prev) => {
+                if (prev.some((m) => m.id === userId)) {
+                  return prev.map((m) =>
+                    m.id === userId ? { ...m, text: fullLiveText, isInterim: true } : m
+                  );
+                }
+                const newItem: LiveDoctorMessage = {
+                  id: userId,
+                  role: 'patient',
+                  text: fullLiveText,
+                  timestamp: ts,
+                  source: 'live',
+                  isInterim: true,
+                };
+                if (doctorId) {
+                  const docIdx = prev.findIndex((m) => m.id === doctorId);
+                  if (docIdx !== -1) {
+                    return [...prev.slice(0, docIdx), newItem, ...prev.slice(docIdx)];
+                  }
+                }
+                return [...prev, newItem];
+              });
+            };
+
+            recognition.onerror = () => {
+              // Ignore no-speech / aborted errors silently — Gemini inputAudioTranscription still backs us up
+            };
+
+            recognition.onend = () => {
+              if (
+                recognitionActiveRef.current &&
+                attemptId === connectAttemptIdRef.current &&
+                !isDoctorSpeakingRef.current &&
+                !isMutedRef.current
+              ) {
+                try {
+                  recognition.start();
+                } catch {
+                  // Ignore if already started
+                }
+              }
+            };
+
+            recognition.start();
+          } catch {
+            // Gracefully skip if browser rejects SpeechRecognition
+          }
+        }
       } catch {
         setStatusText('Live vision active (microphone unavailable — use text box below).');
       }
@@ -1733,6 +2073,17 @@ export function useLiveDoctor({
         micStreamRef.current.getAudioTracks().forEach((t) => {
           t.enabled = !next;
         });
+      }
+      if (recognitionRef.current) {
+        try {
+          if (next) {
+            recognitionRef.current.stop();
+          } else if (recognitionActiveRef.current && !isDoctorSpeakingRef.current) {
+            recognitionRef.current.start();
+          }
+        } catch {
+          // Ignore browser state exceptions
+        }
       }
       return next;
     });

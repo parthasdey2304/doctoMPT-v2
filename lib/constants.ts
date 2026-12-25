@@ -158,24 +158,40 @@ export function shouldAutoTriggerRx(
       text
     );
 
+  const isDirectPrescriptionRequest = (text: string): boolean => {
+    const cleaned = text
+      .replace(
+        /\b(no\s+other\s+(symptoms?|issues?|problems?|questions?|concerns?|complaints?)|nothing\s+else|no\s+more\s+(symptoms?|issues?|questions?))\b/gi,
+        ''
+      )
+      .trim();
+    // Explicitly refuse if the patient is negating prescription creation (e.g., "don't generate my prescription")
+    if (/\b(don'?t|do not|never|not now|not yet|skip|no\s+(?:need|thanks|prescription))\b/i.test(cleaned)) {
+      return false;
+    }
+    return (
+      /\b(generate|download|prepare|make|create|give|write|send|issue|draft|need|want|get)\b(?:\s+\w+){0,3}\s+\b(prescr?iption|pdf)\b/i.test(
+        cleaned
+      ) ||
+      /\b(prescr?iption|dawai|dawa|parchi)\s*(?:please|pls|bana\s*(?:do|de|dijiye)|baniye\s*(?:dao|din)|likh\s*(?:do|de|dijiye)|de\s*(?:do|dijiye)|kar\s*(?:do|dijiye)|ready\s*kar\s*do)\b/i.test(
+        cleaned
+      ) ||
+      /(prescription|pdf|दवा|पर्ची|প্রেসক্রিপশন)\s*(बना|डाउनलोड|दे|तैयार|বানিয়ে)/i.test(
+        cleaned
+      )
+    );
+  };
+
   // Case 1: Patient explicitly confirmed the immediately preceding doctor's prescription offer
   if (lastTurn.role === 'patient') {
     const patientText = lastTurn.text.trim();
     if (!patientText) return false;
 
+    // Case 2: Patient directly requests prescription creation or PDF (even if they began with "no other symptoms, ...")
+    if (isDirectPrescriptionRequest(patientText)) return true;
+
     // Never trigger on a refusal or decline ("No, it's okay.", "Not yet", "Don't generate")
     const hasNegation = isNegationText(patientText);
-
-    // Case 2: Patient directly requests prescription creation or PDF (unless negated)
-    const isDirectRequest =
-      !hasNegation &&
-      (/(generate|download|prepare|make|create|give me|write)\s+(?:my\s+|the\s+|a\s+)?(?:medical\s+)?(prescr?iption|pdf)/i.test(
-        patientText
-      ) ||
-        /(prescription|pdf|दवा|पर्ची|প্রেসক্রিপশন)\s*(बना|डाउनलोड|दे|तैयार|বানিয়ে)/i.test(
-          patientText
-        ));
-    if (isDirectRequest) return true;
 
     const prevTurn = transcript[transcript.length - 2];
     if (prevTurn && prevTurn.role === 'doctor' && isPrescriptionOfferQuestion(prevTurn.text)) {
@@ -205,23 +221,22 @@ export function shouldAutoTriggerRx(
     const prevPatientTurn = [...transcript.slice(0, -1)]
       .reverse()
       .find((t) => t.role === 'patient');
-    if (!prevPatientTurn || isNegationText(prevPatientTurn.text)) {
+    if (!prevPatientTurn) return false;
+
+    const directReq = isDirectPrescriptionRequest(prevPatientTurn.text);
+    if (!directReq && isNegationText(prevPatientTurn.text)) {
       return false;
     }
 
-    const patientConfirmed =
-      isStrongAffirmation(prevPatientTurn.text) ||
-      /(generate|download|prepare|make|create|give me|write)\s+(?:my\s+|the\s+|a\s+)?(?:medical\s+)?(prescr?iption|pdf)/i.test(
-        prevPatientTurn.text
-      );
+    const patientConfirmed = directReq || isStrongAffirmation(prevPatientTurn.text);
     if (!patientConfirmed) return false;
 
     const isDoctorPreparing =
-      /(i am|i'm|we are|now)\s+(preparing|generating|downloading)\s+(?:and\s+downloading\s+)?(?:your\s+)?(?:official\s+|medical\s+)?prescr?iption/i.test(
+      /(i am|i'm|we are|now|i will|i'll|let me)\s+(preparing|generating|downloading|making|creating|prepare|generate|make)\s+(?:and\s+downloading\s+)?(?:your\s+)?(?:official\s+|medical\s+)?prescr?iption/i.test(
         doctorText
       ) ||
       (/prescr?iption/i.test(doctorText) &&
-        /(preparing and downloading|downloading right now|preparing right now)/i.test(
+        /(preparing and downloading|downloading right now|preparing right now|making your prescription|creating your prescription)/i.test(
           doctorText
         ));
 
