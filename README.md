@@ -1,4 +1,16 @@
-# DoctoMPT — Real-Time AI Doctor & Interactive 3D Hospital Platform
+# 🩺 DoctoMPT — Real-Time AI Doctor & Interactive 3D Hospital Platform
+
+<p align="left">
+  <a href="https://doctompt-v2.vercel.app"><img src="https://img.shields.io/badge/Live%20Demo-doctompt--v2.vercel.app-0d9488?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Demo" /></a>
+  <img src="https://img.shields.io/badge/Next.js-16.4.6-000000?style=for-the-badge&logo=nextdotjs&logoColor=white" alt="Next.js" />
+  <img src="https://img.shields.io/badge/React-19.3.0-149eca?style=for-the-badge&logo=react&logoColor=white" alt="React" />
+  <img src="https://img.shields.io/badge/TypeScript-5-3178c6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Bun-1.4.4-f472b6?style=for-the-badge&logo=bun&logoColor=white" alt="Bun" />
+  <img src="https://img.shields.io/badge/Three.js-0.188.0-111827?style=for-the-badge&logo=threedotjs&logoColor=white" alt="Three.js" />
+  <img src="https://img.shields.io/badge/Gemini-4%20Live-4285f4?style=for-the-badge&logo=googlegemini&logoColor=white" alt="Gemini 4 Live" />
+  <img src="https://img.shields.io/badge/Tailwind%20CSS-4.3.3-38bdf8?style=for-the-badge&logo=tailwindcss&logoColor=white" alt="Tailwind CSS" />
+  <img src="https://img.shields.io/badge/Firebase-Firestore-ffca28?style=for-the-badge&logo=firebase&logoColor=1f2937" alt="Firebase Firestore" />
+</p>
 
 **DoctoMPT** is a full-stack virtual healthcare consultation platform built with **Next.js 16 (App Router, Turbopack, TypeScript)**, **Bun**, **Three.js**, **Gemini 4 Live**, **Gemini 3.5 Flash Lite**, **Hugging Face Medical OCR**, and **Firebase Cloud Firestore** — deployed live at **[https://doctompt-v2.vercel.app](https://doctompt-v2.vercel.app)**.
 
@@ -39,22 +51,22 @@ It combines two primary consultation experiences in one web app:
 
 Built with **Three.js (`^0.188.0`)** and modular scene builders under `components/hospital/`, sharing a single coordinate source of truth (`hospital-layout.ts`) across 3D geometry, collision detection, NPC routing, and the 2D minimap.
 
-### Highlights
-- **Motorized Dual-Sliding Glass Entrance (`SlidingGlassDoor.ts`):** Overhead aluminum drive header, motion sensor LED, frosted safety stripes, and automatic dual-leaf opening triggered by both animated visitors and player clicks. Clicking `"Click Glass Entrance to Enter Hospital"` smoothly glides the camera through the atrium right up to the Reception Desk.
-- **Two-Floor Layout & Central Staircase (`build-first-floor.ts`):** Ground Floor (`Y = 0m`) plaza, lobby, lounge sofas, framed medical knowledge posters (*Daily Health & Wellness Guide* and *Emergency & First Aid Awareness*), and 6 specialist wings, connected by an **18-step terrazzo-and-oak staircase** to the First Floor (`Y = 3.65m`) gallery and 2 additional specialist rooms.
-- **Articulated 3D Staff & Living Crowd (`DoctorRig3D.ts`, `StaffCast.ts`, `VisitorCrowd.ts`):**
+### ✨ Highlights
+- **🚪 Motorized Dual-Sliding Glass Entrance (`SlidingGlassDoor.ts`):** Overhead aluminum drive header, motion sensor LED, frosted safety stripes, and automatic dual-leaf opening triggered by both animated visitors and player clicks. Clicking `"Click Glass Entrance to Enter Hospital"` smoothly glides the camera through the atrium right up to the Reception Desk.
+- **🏢 Two-Floor Layout & Central Staircase (`build-first-floor.ts`):** Ground Floor (`Y = 0m`) plaza, lobby, lounge sofas, framed medical knowledge posters (*Daily Health & Wellness Guide* and *Emergency & First Aid Awareness*), and 6 specialist wings, connected by an **18-step terrazzo-and-oak staircase** to the First Floor (`Y = 3.65m`) gallery and 2 additional specialist rooms.
+- **🧑 Articulated 3D Staff & Living Crowd (`DoctorRig3D.ts`, `StaffCast.ts`, `VisitorCrowd.ts`):**
   - Sculpted male and female base bodies (`DoctorBodyProfiles.ts`, `rig-*.ts`) with clothing, blinking, subtle breathing, eye tracking, and **60 FPS real-time lip-sync** driven directly by Gemini audio.
   - **13 animated visitors** walking both floors via the staircase, lounging on lobby sofas, and visiting non-reserved doctor chambers while keeping the Reception-assigned room and whichever room the player is inside strictly exclusive.
   - Continuous ramp elevation (`visitorStairY`) prevents sunken ankles on step nosings, nearest-face cheek-wall bounds keep ground walkers outside the staircase underside, and a 2-pass symmetric separation solver prevents overlapping walkers.
-- **Live Voice Receptionist & Binary Voice Lock:**
+- **🎙️ Live Voice Receptionist & Binary Voice Lock:**
   - Gemini 4 Live pre-connects in silent standby and wakes automatically when you reach Reception or walk inside a doctor's chamber — and smoothly returns to silent muted standby when you step away.
   - Receptionist collects name, age, optional gender, and symptoms (via voice or the `[E]` check-in modal), then invokes `route_patient_to_doctor` to set your active room waypoint and reserve that chamber.
   - **Strict binary voice mapping:** All male doctors use **`Charon`**; the Receptionist and all female doctors use **`Aoede`**.
-- **Navigation & Controls:**
+- **🎮 Navigation & Controls:**
   - **Desktop / Laptop:** `W A S D` / Arrow keys walk · `Space` jump · `Left-Click` toggles Valorant-style look mode · `Right-Click` selects doors/staff · `E` opens chat/check-in form · compact on-screen directional pad.
   - **Phone / Tablet:** Dual-circle PUBG/BGMI-style virtual joystick (`MobileJoystick.tsx`), full-width compact bottom voice bar, vertical `3:4` expandable live camera PiP with front/rear camera switching, and 1-line live captions.
   - **Minimap & Wayfinding:** Expandable top-left circular minimap (`HospitalMinimap.tsx`) with `G` / `1F` floor toggle plus a 60 FPS animated top-center **yellow directional arrow** that tracks cross-floor stair routes and updates left/center/right/behind dynamically as you turn.
-- **In-Character Boundary Reaction (`gaze-callout.ts`):** For male patients (default; disabled if patient selects `Female` at Reception check-in or mentions it verbally), sustained gazing (`>1.2s`) at a female doctor's or Receptionist's chest or lower torso/back triggers an immediate alert toast, smooth turn-to-face reaction with eye contact (`5.5s`), and a firm in-character live voice reminder redirecting back to the consultation.
+- **🛑 In-Character Boundary Reaction (`gaze-callout.ts`):** For male patients (default; disabled if patient selects `Female` at Reception check-in or mentions it verbally), sustained gazing (`>1.2s`) at a female doctor's or Receptionist's chest or lower torso/back triggers an immediate alert toast, smooth turn-to-face reaction with eye contact (`5.5s`), and a firm in-character live voice reminder redirecting back to the consultation.
 
 ### Specialist Directory (All 8 Rooms)
 
@@ -241,3 +253,53 @@ doctoMPT-v2/
 ├── backend/                         # Optional FastAPI + LangGraph + Neo4j GraphRAG backend
 └── README.md
 ```
+
+---
+
+## 🤝 Contributing
+
+Contributions, bug reports, UI polish, and clinical/3D improvements are always welcome!
+
+1. **Fork** this repository on GitHub.
+2. Create a focused branch from `main`:
+   ```bash
+   git checkout -b feat/your-feature-name
+   ```
+3. Run verification checks before pushing:
+   ```bash
+   bun run typecheck
+   bun run lint
+   bun test
+   ```
+4. Open a **Pull Request** referencing the issue number and summarizing what changed.
+
+Found a bug or have a feature idea? **[Open an Issue](https://github.com/parthasdey2304/doctoMPT-v2/issues)**!
+
+---
+
+## ⚠️ Medical Disclaimer
+
+DoctoMPT is an AI-assisted virtual health triage, educational, and interactive prototype platform. It **does not replace licensed in-person physicians, emergency services, or definitive diagnostic testing**. For sudden, severe, or life-threatening symptoms (e.g., chest pain, trouble breathing, stroke signs, severe bleeding), **contact your local emergency number immediately** (e.g., **112** in India / **911** in the US).
+
+---
+
+## 🌟 Acknowledgements
+
+Special thanks to the open-source ecosystem and AI platforms powering DoctoMPT:
+- **[Next.js](https://nextjs.org/)**, **[React](https://react.dev/)**, **[Tailwind CSS](https://tailwindcss.com/)**, **[Lucide Icons](https://lucide.dev/)**, and **[Bun](https://bun.sh/)**
+- **[Three.js](https://threejs.org/)** for the real-time 3D WebGL hospital environment
+- **[Google Gemini](https://ai.google.dev/)** (`gemini-4-live`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`) & **[Hugging Face](https://huggingface.co/)** for multimodal voice, vision, and medical OCR
+- **[Firebase](https://firebase.google.com/)** & **[Vercel](https://vercel.com/)** for cloud persistence and deployment
+- **Graphify** & **Archify** for AST codebase intelligence and interactive call-flow diagrams
+- **[jsPDF](https://github.com/parallax/jsPDF)** for crisp A4 portrait prescription export
+
+---
+
+## 💖 Thank You!
+
+Thank you for checking out **DoctoMPT**! If you found the Live Doctor or interactive 3D Hospital helpful, fun, or inspiring:
+- ⭐ **Star the repository** on GitHub to support future updates
+- 🐛 **Report issues or share ideas** via [GitHub Issues](https://github.com/parthasdey2304/doctoMPT-v2/issues)
+- 🚀 **Share it** with builders exploring real-time multimodal AI and WebGL apps
+
+<p align="center">Built with ❤️ by <a href="https://github.com/parthasdey2304">Partha Sarathi Dey</a> &amp; contributors.</p>
