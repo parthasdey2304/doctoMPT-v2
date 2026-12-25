@@ -145,6 +145,188 @@ function addSideWalls(batch: StaticBatch, m: HospitalMaterials): void {
   }
 }
 
+function addPosterCard(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  accent: string,
+  badge: string,
+  title: string,
+  lines: readonly string[],
+): void {
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(x, y, w, h);
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(x, y, w, h);
+  ctx.fillStyle = accent;
+  ctx.fillRect(x, y, 14, h);
+  ctx.fillRect(x + 34, y + 26, 62, 62);
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 32px ${SIGN_FONT}`;
+  ctx.fillText(badge, x + 65, y + 58);
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#0f172a';
+  fitText(ctx, title, x + 118, y + 66, w - 144, 34, 700);
+
+  ctx.fillStyle = '#334155';
+  lines.forEach((line, i) => {
+    fitText(ctx, line, x + 36, y + 132 + i * 44, w - 62, 24, 500);
+  });
+}
+
+function addMedicalWallPosters(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMaterials): void {
+  const posterW = 5.8;
+  const posterH = 2.75;
+  const centerY = 2.22;
+  const wallZ = 3.01;
+
+  const posters = [
+    {
+      x: -10.75,
+      headerBg: '#0f766e',
+      accentBar: '#14b8a6',
+      kicker: 'PREVENTIVE CARE · PATIENT EDUCATION',
+      heading: 'Daily Health & Wellness Guide',
+      footer: 'Wash hands for 20 sec  ·  Walk 30 min daily  ·  Stay hydrated  ·  Complete prescribed courses',
+      cards: [
+        {
+          accent: '#0d9488',
+          badge: 'H₂O',
+          title: 'Hydration & Nutrition',
+          lines: ['• Drink 2.5–3 L of clean water daily', '• Fill half your plate with veggies & fruits', '• Limit ultra-processed sugar & excess salt'],
+        },
+        {
+          accent: '#0284c7',
+          badge: 'BP',
+          title: 'Healthy Adult Vitals',
+          lines: ['• Blood Pressure: below 120 / 80 mmHg', '• Resting Heart Rate: 60 – 100 bpm', '• Oxygen (SpO₂): 95 – 100% on room air'],
+        },
+        {
+          accent: '#7c3aed',
+          badge: 'Zzz',
+          title: 'Rest & Mental Balance',
+          lines: ['• Adults: 7–9 hrs · Kids: 9–12 hrs sleep', '• Pause screens 45 min before bedtime', '• Practice slow deep breathing under stress'],
+        },
+        {
+          accent: '#16a34a',
+          badge: 'Rx',
+          title: 'Routine Screenings',
+          lines: ['• Annual CBC, glucose & lipid blood panel', '• Keep immunizations up to date', '• Bring past reports to every check-up'],
+        },
+      ],
+    },
+    {
+      x: 10.75,
+      headerBg: '#1e3a5f',
+      accentBar: '#dc2626',
+      kicker: 'CLINICAL SAFETY · QUICK REFERENCE',
+      heading: 'Emergency & First Aid Awareness',
+      footer: 'First Floor (Central Stairs ↑):  Room 301 Nutrition  ·  Room 302 Urology  ·  Ask Reception for help',
+      cards: [
+        {
+          accent: '#dc2626',
+          badge: 'HR',
+          title: 'Heart Attack Warning Signs',
+          lines: ['• Chest pressure, tightness, or squeezing', '• Pain radiating to arm, neck, jaw, or back', '• Cold sweat, nausea, or breathlessness'],
+        },
+        {
+          accent: '#ea580c',
+          badge: 'ST',
+          title: 'Stroke — Remember F.A.S.T.',
+          lines: ['• F: Face drooping on one side', '• A: Arm drifting weak when raised', '• S: Slurred speech  ·  T: Time to get ER care'],
+        },
+        {
+          accent: '#0891b2',
+          badge: '+',
+          title: 'First Aid: Burns & Cuts',
+          lines: ['• Cool minor burns 15 min in running water', '• Never apply ice, toothpaste, or butter', '• Press bleeding cuts with clean sterile gauze'],
+        },
+        {
+          accent: '#b91c1c',
+          badge: '!',
+          title: 'Seek Urgent Care For',
+          lines: ['• Fever above 103°F (39.4°C) or stiff neck', '• Trouble breathing, blue lips, or fainting', '• Sudden numbness, confusion, or severe pain'],
+        },
+      ],
+    },
+  ] as const;
+
+  for (const poster of posters) {
+    // Sleek warm-oak outer frame + subtle dark inner mat behind the high-res canvas poster
+    batch.box(m.oakPlain, posterW + 0.16, posterH + 0.16, 0.05, poster.x, centerY - posterH / 2 - 0.08, wallZ, flat);
+    batch.box(m.black, posterW + 0.04, posterH + 0.04, 0.055, poster.x, centerY - posterH / 2 - 0.02, wallZ, flat);
+
+    const mesh = signMesh(
+      posterW,
+      posterH,
+      (ctx, w, h) => {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(0, 0, w, h);
+
+        // Header banner
+        const headerH = h * 0.23;
+        ctx.fillStyle = poster.headerBg;
+        ctx.fillRect(0, 0, w, headerH);
+        ctx.fillStyle = poster.accentBar;
+        ctx.fillRect(0, headerH - 8, w, 8);
+
+        ctx.textAlign = 'left';
+        ctx.fillStyle = '#e2e8f0';
+        fitText(ctx, poster.kicker, 48, headerH * 0.34, w - 180, 20, 700);
+        ctx.fillStyle = '#ffffff';
+        fitText(ctx, poster.heading, 48, headerH * 0.78, w - 180, 50, 700);
+
+        // Clean medical cross emblem on header right
+        ctx.fillStyle = 'rgba(255,255,255,0.16)';
+        ctx.fillRect(w - 118, headerH * 0.2, 74, 74);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(w - 89, headerH * 0.2 + 16, 16, 42);
+        ctx.fillRect(w - 102, headerH * 0.2 + 29, 42, 16);
+
+        // 2x2 grid of clear patient education cards
+        const padX = 44;
+        const gap = 28;
+        const gridTop = headerH + 30;
+        const footerH = h * 0.11;
+        const cardW = (w - padX * 2 - gap) / 2;
+        const cardH = (h - gridTop - footerH - 30 - gap) / 2;
+        poster.cards.forEach((card, i) => {
+          const col = i % 2;
+          const row = Math.floor(i / 2);
+          addPosterCard(
+            ctx,
+            padX + col * (cardW + gap),
+            gridTop + row * (cardH + gap),
+            cardW,
+            cardH,
+            card.accent,
+            card.badge,
+            card.title,
+            card.lines,
+          );
+        });
+
+        // Footer strip
+        ctx.fillStyle = '#0f172a';
+        ctx.fillRect(0, h - footerH, w, footerH);
+        ctx.fillStyle = '#f8fafc';
+        ctx.textAlign = 'center';
+        fitText(ctx, poster.footer, w / 2, h - footerH * 0.34, w - 80, 24, 600);
+      },
+      { density: 280 },
+    );
+    mesh.position.set(poster.x, centerY, wallZ + 0.062);
+    parent.add(mesh);
+  }
+}
+
 export function buildLobby(parent: THREE.Object3D, m: HospitalMaterials): { receptionist: DoctorRig3D } {
   const batch = new StaticBatch();
 
@@ -173,6 +355,7 @@ export function buildLobby(parent: THREE.Object3D, m: HospitalMaterials): { rece
   addDirectionSigns(parent, batch, m);
   addCeiling(batch, m);
   addSideWalls(batch, m);
+  addMedicalWallPosters(parent, batch, m);
   addFurniture(batch, m, FURNITURE);
   batch.flush(parent);
 
