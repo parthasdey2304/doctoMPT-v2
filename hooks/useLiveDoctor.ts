@@ -2422,6 +2422,13 @@ export function useLiveDoctor({
     prefetchLiveToken();
   }, [prefetchLiveToken, stopAudio, stopLocalSpeech]);
 
+  // Cancel any currently playing doctor/receptionist audio without closing the live WebSocket
+  const silencePlayback = useCallback(() => {
+    handleInterruption();
+    stopLocalSpeech();
+    setVisualState((prev) => (prev === 'speaking' ? 'idle' : prev));
+  }, [handleInterruption, stopLocalSpeech]);
+
   // Explicit mute/unmute setter (used for instant standby <-> active speaker switching)
   const setMutedState = useCallback((muted: boolean) => {
     setIsMuted(muted);
@@ -2706,6 +2713,7 @@ export function useLiveDoctor({
     resetSessionResumption,
     toggleMute,
     setMutedState,
+    silencePlayback,
     sendLivePrompt,
     startDictation,
     stopDictation,

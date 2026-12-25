@@ -24,7 +24,7 @@ import {
   buildReceptionistInstruction,
   resolveHospitalDoctorVoice,
 } from './hospital-consultation-helpers';
-import { RECEPTION, type TriggerZone, type Vec2 } from './hospital-layout';
+import { RECEPTION, ROOMS, type TriggerZone, type Vec2 } from './hospital-layout';
 import { InRoomLiveBar } from './InRoomLiveBar';
 import type { PatientIntake } from './ReceptionModal';
 import type { StaffTarget } from './StaffCast';
@@ -230,6 +230,7 @@ export default function HospitalExperience() {
     prefetchLiveToken,
     toggleMute,
     setMutedState,
+    silencePlayback,
     sendLivePrompt,
     startDictation,
     stopDictation,
@@ -421,13 +422,14 @@ export default function HospitalExperience() {
     [connectLive, disconnectLive, sendLivePrompt, setMessages, setMutedState, stopCamera, stopDictation]
   );
 
-  // Return to silent muted standby (Gemini stays running, hears NOTHING, replies to NOTHING!)
+  // Return to silent muted standby (Gemini stays connected, stops listening AND stops talking!)
   const silenceToStandby = useCallback(
     (standUp = false) => {
       pendingWakePromptRef.current = null;
       stopDictation();
       stopCamera();
       setMutedState(true);
+      silencePlayback();
       setActiveSpeaker('none');
       activeSpeakerRef.current = 'none';
       if (overlayRef.current === 'chatModal') {
@@ -438,7 +440,7 @@ export default function HospitalExperience() {
         engineRef.current?.exitConsultation();
       }
     },
-    [setMutedState, stopCamera, stopDictation]
+    [setMutedState, silencePlayback, stopCamera, stopDictation]
   );
 
   const handleGenerateRx = useCallback(async () => {
@@ -527,17 +529,40 @@ export default function HospitalExperience() {
         prompt.style.transform = `translate(${doorAnchor.x.toFixed(1)}px, ${doorAnchor.y.toFixed(1)}px) translate(-50%, -50%)`;
       }
     }
-    // Distance check: the instant the player steps away from the Reception desk,
-    // hide the bottom call bar and put Gemini 4 Live into silent muted standby (keeps connection alive!)
-    if (activeSpeakerRef.current === 'reception' && overlayRef.current !== 'reception') {
+    // Frame-accurate distance check for BOTH Receptionist AND Doctors:
+    // Whenever you step ~2m+ away from the speaker (or leave their room/zone),
+    // hide the bottom call bar, silence playback, and mute mic into silent Gemini 4 Live standby!
+    const currentSpeaker = activeSpeakerRef.current;
+    if (currentSpeaker === 'reception' && overlayRef.current !== 'reception') {
       const dist = Math.hypot(
         player.x - RECEPTION.receptionist.x,
         player.z - RECEPTION.receptionist.z
       );
-      if (dist > 5.2) {
+      if (dist > 4.6) {
         silenceRef.current(false);
         const wp = waypointRef.current;
         if (wp) prewarmDoctorRef.current(wp);
+      }
+    } else if (
+      currentSpeaker !== 'none' &&
+      currentSpeaker !== 'reception' &&
+      overlayRef.current !== 'chatModal'
+    ) {
+      const room = ROOMS.find((r) => r.code === currentSpeaker.roomCode);
+      if (room) {
+        const outsideBounds =
+          player.x < room.bounds.minX - 0.1 ||
+          player.x > room.bounds.maxX + 0.1 ||
+          player.z < room.bounds.minZ - 0.1 ||
+          player.z > room.bounds.maxZ + 0.1;
+        const dist = Math.hypot(
+          player.x - room.doctorSpot.x,
+          player.z - room.doctorSpot.z
+        );
+        // Doorway is ~3.6m from doctorSpot; outside room or >4.2m away immediately silences to standby
+        if (outsideBounds || dist > 4.2) {
+          silenceRef.current(false);
+        }
       }
     }
   }, []);
@@ -597,15 +622,22 @@ export default function HospitalExperience() {
     };
   }, [handleFrame]);
 
-  // If the user leaves the Reception zone (lobby, plaza, corridor, or a room),
-  // hide the bottom call bar and put Gemini 4 Live into silent muted standby (connection stays open!)
+  // Zone fallback: leaving Reception OR leaving an active Doctor's room immediately hides the bar & mutes
   useEffect(() => {
-    if (activeSpeaker !== 'reception' || overlay === 'reception') return;
-    if (!zone || zone.id !== 'reception') {
-      silenceToStandby(false);
-      if (waypoint) {
-        prewarmDoctorStandby(waypoint);
+    if (activeSpeaker === 'none') return;
+    if (activeSpeaker === 'reception') {
+      if (overlay === 'reception') return;
+      if (!zone || zone.id !== 'reception') {
+        silenceToStandby(false);
+        if (waypoint) {
+          prewarmDoctorStandby(waypoint);
+        }
       }
+      return;
+    }
+    if (overlay === 'chatModal') return;
+    if (!zone || zone.id !== activeSpeaker.roomCode) {
+      silenceToStandby(false);
     }
   }, [zone, activeSpeaker, overlay, waypoint, silenceToStandby, prewarmDoctorStandby]);
 
