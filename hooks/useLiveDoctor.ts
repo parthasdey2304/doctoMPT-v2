@@ -18,6 +18,7 @@ import {
 } from '@/lib/constants';
 import { formatErrorMessage } from '@/lib/error-utils';
 import { MouthPose, SpeechLipSync, TextLipSync } from '@/lib/lip-sync';
+import { buildChatReconnectContext } from '@/lib/patient-memory';
 
 export interface LiveDoctorMessage {
   id: string;
@@ -37,6 +38,8 @@ interface UseLiveDoctorOptions {
   customApiKey?: string;
   consultationLanguage?: ConsultationLanguage;
   frameIntervalMs?: number;
+  externalPatientContext?: string;
+  activePrescription?: PrescriptionData | null;
   onPrescriptionRequested?: (reason?: string) => void;
 }
 
@@ -70,7 +73,11 @@ LIVE DOCTOR PLATFORM CAPABILITIES & RULES (YOU ARE FULLY AWARE OF THESE ON-SCREE
      (b) the patient directly asks you to make, create, generate, give, or download their prescription right now.
    - When confirmed or directly requested, call the \`generate_prescription\` tool immediately and warmly reply: "Certainly, I am preparing and downloading your medical prescription right now."
    - If the patient says "no", "no, it's okay", "not yet", "maybe later", or declines in any way, do NOT call \`generate_prescription\` and respect their decision immediately.
-   - Never say "DoctoMPT" out loud; always refer to yourself as "the Doctor" ("Hi, I am the Doctor").`;
+   - Never say "DoctoMPT" out loud; always refer to yourself as "the Doctor" ("Hi, I am the Doctor").
+7. PATIENT MEMORY, RECONNECT CONTINUITY & FIREBASE HISTORY TOOL (get_patient_history):
+   - As soon as a patient shares their name (and optionally age), OR asks whether you remember their earlier conversation/visit, OR says you reconnected, call the \`get_patient_history\` tool with their \`patient_name\` and \`patient_age\` to fetch their past consultations, Doctor Chat history, saved .webp clinical photos, symptoms, and prescriptions from Firebase Firestore.
+   - If the patient has previous consultations matching their name/age, greet them warmly as a returning patient, summarize relevant prior details accurately, and connect anything common or recurring between their past visit and today's complaint (including asking how they responded to earlier medicines or photos).
+   - If your system instructions already include CURRENT CONSULTATION MEMORY or PATIENT PAST MEDICAL HISTORY, use it directly and accurately — NEVER claim that you lost their previous symptoms or record when it is available above.`;
 
 const CAPTURE_PATIENT_PHOTO_TOOL = {
   name: 'capture_patient_photo',
@@ -107,10 +114,33 @@ const GENERATE_PRESCRIPTION_TOOL = {
   },
 };
 
+const GET_PATIENT_HISTORY_TOOL = {
+  name: 'get_patient_history',
+  behavior: Behavior.NON_BLOCKING,
+  description:
+    'Looks up the patient previous consultations, Doctor Chat notes, saved .webp clinical photo captions, symptoms, and prescriptions from Firebase Firestore using their name and optional age. Call immediately once the patient gives their name/age or asks whether you remember a previous visit or earlier symptoms.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      patient_name: {
+        type: Type.STRING,
+        description: 'The patient full name or first name (e.g., Parth, Rahul Sharma).',
+      },
+      patient_age: {
+        type: Type.STRING,
+        description: 'Optional patient age (e.g., 22, 34 years).',
+      },
+    },
+    required: ['patient_name'],
+  },
+};
+
 export function useLiveDoctor({
   customApiKey = '',
   consultationLanguage = DEFAULT_CONSULTATION_LANGUAGE,
   frameIntervalMs = 1000,
+  externalPatientContext = '',
+  activePrescription = null,
   onPrescriptionRequested,
 }: UseLiveDoctorOptions = {}) {
   // Connection & session state
@@ -196,6 +226,28 @@ export function useLiveDoctor({
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  const patientNameRef = useRef('');
+  const patientAgeRef = useRef('');
+  const externalPatientContextRef = useRef(externalPatientContext);
+  const activePrescriptionRef = useRef<PrescriptionData | null>(activePrescription);
+  const [loadedHistorySummary, setLoadedHistorySummary] = useState('');
+  const loadedHistorySummaryRef = useRef('');
+  useEffect(() => {
+    patientNameRef.current = patientName;
+  }, [patientName]);
+  useEffect(() => {
+    patientAgeRef.current = patientAge;
+  }, [patientAge]);
+  useEffect(() => {
+    externalPatientContextRef.current = externalPatientContext;
+  }, [externalPatientContext]);
+  useEffect(() => {
+    activePrescriptionRef.current = activePrescription;
+  }, [activePrescription]);
+  useEffect(() => {
+    loadedHistorySummaryRef.current = loadedHistorySummary;
+  }, [loadedHistorySummary]);
 
   // DOM & WebRTC/Audio refs
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -1540,10 +1592,25 @@ export function useLiveDoctor({
         httpOptions: { apiVersion: 'v1alpha' },
       });
 
+      const reconnectMemory = buildChatReconnectContext(messagesRef.current, {
+        patientName: patientNameRef.current || undefined,
+        patientAge: patientAgeRef.current || undefined,
+        prescription: activePrescriptionRef.current,
+        maxTurns: 40,
+      });
+
+      const memoryBlocks = [
+        externalPatientContextRef.current?.trim() || '',
+        loadedHistorySummaryRef.current?.trim() || '',
+        reconnectMemory.trim(),
+      ].filter(Boolean);
+
       const systemPrompt = `${buildSystemInstructionWithLanguage(
         DEFAULT_DOCTOR_SYSTEM_INSTRUCTION,
         consultationLanguage
-      )}${LIVE_DOCTOR_SYSTEM_AWARENESS}`;
+      )}${LIVE_DOCTOR_SYSTEM_AWARENESS}${
+        memoryBlocks.length > 0 ? `\n\n${memoryBlocks.join('\n\n')}` : ''
+      }`;
 
       const existingHandle = resumptionHandleRef.current;
       const hasPriorConversation = messagesRef.current.length > 0;
@@ -1574,6 +1641,7 @@ export function useLiveDoctor({
                 functionDeclarations: [
                   CAPTURE_PATIENT_PHOTO_TOOL,
                   GENERATE_PRESCRIPTION_TOOL,
+                  GET_PATIENT_HISTORY_TOOL,
                 ],
               },
             ],
@@ -1602,7 +1670,74 @@ export function useLiveDoctor({
               // Handle Gemini 4 Live tool calls (e.g., doctor captures a .webp photo from live camera)
             const functionCalls = msg.toolCall?.functionCalls;
             if (Array.isArray(functionCalls) && functionCalls.length > 0) {
-              const responses = functionCalls.map((call: any) => {
+              const syncResponses: any[] = [];
+              for (const call of functionCalls) {
+                if (call.name === 'get_patient_history') {
+                  const queryName =
+                    typeof call.args?.patient_name === 'string' && call.args.patient_name.trim()
+                      ? call.args.patient_name.trim()
+                      : patientNameRef.current;
+                  const queryAge =
+                    typeof call.args?.patient_age === 'string' && call.args.patient_age.trim()
+                      ? call.args.patient_age.trim()
+                      : patientAgeRef.current;
+                  if (queryName) {
+                    setPatientName(queryName);
+                  }
+                  if (queryAge) {
+                    setPatientAge(queryAge);
+                  }
+                  void (async () => {
+                    try {
+                      const params = new URLSearchParams();
+                      if (queryName) params.set('name', queryName);
+                      if (queryAge) params.set('age', queryAge);
+                      const res = await fetch(`/api/patient-history?${params.toString()}`);
+                      const data = await res.json();
+                      const summary = typeof data?.summary === 'string' ? data.summary : '';
+                      if (summary) {
+                        setLoadedHistorySummary(summary);
+                        loadedHistorySummaryRef.current = summary;
+                      }
+                      sessionRef.current?.sendToolResponse({
+                        functionResponses: [
+                          {
+                            id: call.id,
+                            name: call.name,
+                            scheduling: FunctionResponseScheduling.WHEN_IDLE,
+                            response: {
+                              status: 'ok',
+                              source: data?.source || 'firebase',
+                              totalFound: data?.totalFound ?? 0,
+                              summary:
+                                summary ||
+                                `No previous consultations found in Firebase Firestore for ${queryName || 'this patient'}. Proceed as a new visit.`,
+                            },
+                          },
+                        ],
+                      });
+                    } catch {
+                      try {
+                        sessionRef.current?.sendToolResponse({
+                          functionResponses: [
+                            {
+                              id: call.id,
+                              name: call.name,
+                              scheduling: FunctionResponseScheduling.WHEN_IDLE,
+                              response: {
+                                status: 'unavailable',
+                                summary: 'Could not query previous records right now. Continue with the current Doctor Chat.',
+                              },
+                            },
+                          ],
+                        });
+                      } catch {
+                        // Socket may be closing
+                      }
+                    }
+                  })();
+                  continue;
+                }
                 if (call.name === 'capture_patient_photo') {
                   const reason =
                     typeof call.args?.reason === 'string'
@@ -1610,7 +1745,7 @@ export function useLiveDoctor({
                       : 'Clinical examination photo';
                   const snap = takeClinicalSnapshotRef.current(reason, 'doctor');
                   if (snap.ok) {
-                    return {
+                    syncResponses.push({
                       id: call.id,
                       name: call.name,
                       scheduling: FunctionResponseScheduling.SILENT,
@@ -1621,9 +1756,10 @@ export function useLiveDoctor({
                         message:
                           'Saved silently as .webp inside Doctor Chat. Do NOT interrupt or restart your current sentence to announce this photo; continue naturally.',
                       },
-                    };
+                    });
+                    continue;
                   }
-                  return {
+                  syncResponses.push({
                     id: call.id,
                     name: call.name,
                     scheduling: FunctionResponseScheduling.WHEN_IDLE,
@@ -1632,7 +1768,8 @@ export function useLiveDoctor({
                       message:
                         'The patient camera is not turned on yet. Politely ask the patient to click the Turn On Camera button first so you can examine it live and capture a photo.',
                     },
-                  };
+                  });
+                  continue;
                 }
                 if (call.name === 'generate_prescription') {
                   const reason =
@@ -1643,7 +1780,7 @@ export function useLiveDoctor({
                     setTimeout(() => {
                       onPrescriptionRequestedRef.current?.(reason);
                     }, 0);
-                    return {
+                    syncResponses.push({
                       id: call.id,
                       name: call.name,
                       scheduling: FunctionResponseScheduling.SILENT,
@@ -1652,28 +1789,32 @@ export function useLiveDoctor({
                         message:
                           'Official medical prescription generation and PDF download has started. Finish your brief warm confirmation naturally.',
                       },
-                    };
+                    });
+                    continue;
                   }
-                  return {
+                  syncResponses.push({
                     id: call.id,
                     name: call.name,
                     scheduling: FunctionResponseScheduling.SILENT,
                     response: { status: 'unavailable' },
-                  };
+                  });
+                  continue;
                 }
-                return {
+                syncResponses.push({
                   id: call.id,
                   name: call.name,
                   response: { status: 'unknown_tool' },
-                };
-              });
-
-              try {
-                sessionRef.current?.sendToolResponse({
-                  functionResponses: responses,
                 });
-              } catch {
-                // Socket may be closing
+              }
+
+              if (syncResponses.length > 0) {
+                try {
+                  sessionRef.current?.sendToolResponse({
+                    functionResponses: syncResponses,
+                  });
+                } catch {
+                  // Socket may be closing
+                }
               }
             }
 
@@ -1998,17 +2139,19 @@ export function useLiveDoctor({
       if (!resumedSession) {
         try {
           if (hasPriorConversation) {
-            const recent = messagesRef.current
-              .slice(-8)
-              .map((m) => `${m.role === 'doctor' ? 'Doctor' : 'Patient'}: ${m.text}`)
-              .join('\n');
+            const fullMemory = buildChatReconnectContext(messagesRef.current, {
+              patientName: patientNameRef.current || undefined,
+              patientAge: patientAgeRef.current || undefined,
+              prescription: activePrescriptionRef.current,
+              maxTurns: 40,
+            });
             session.sendClientContent({
               turns: [
                 {
                   role: 'user',
                   parts: [
                     {
-                      text: `Our live audio briefly reconnected. Here is our recent conversation so far — do NOT re-introduce yourself or ask for language/name/age again. Briefly acknowledge we are back online and continue naturally from where we left off:\n${recent}`,
+                      text: `Our live audio just reconnected or resumed. Do NOT re-introduce yourself or ask for language/name/age again. You have our full conversation memory below — acknowledge briefly that we are back online and continue naturally (and if the patient asks what they already told you, list their exact symptoms from this record accurately):\n\n${fullMemory}`,
                     },
                   ],
                 },
@@ -2429,6 +2572,10 @@ export function useLiveDoctor({
     // Messages
     messages,
     setMessages,
+    setPatientName,
+    setPatientAge,
+    loadedHistorySummary,
+    setLoadedHistorySummary,
     // Actions
     startCamera,
     stopCamera,

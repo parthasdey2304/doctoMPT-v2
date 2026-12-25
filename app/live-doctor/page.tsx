@@ -60,8 +60,10 @@ import {
   PrescriptionData,
   PhysicalPrescriptionOCR,
   LabReportOCR,
+  SavedConsultation,
 } from '@/types/consultation';
 import { formatErrorMessage } from '@/lib/error-utils';
+import { buildResumedRecordContext, normalizeResumedTranscript } from '@/lib/patient-memory';
 
 const QUICK_PROMPTS = [
   'Check this skin rash or redness',
@@ -116,6 +118,8 @@ export default function LiveDoctorPage() {
   const [prescriptionError, setPrescriptionError] = useState<string | null>(null);
   const [savedSuccessMessage, setSavedSuccessMessage] = useState<string | null>(null);
   const [isSavingToDb, setIsSavingToDb] = useState(false);
+  const [resumedContext, setResumedContext] = useState('');
+  const resumedHydratedRef = useRef(false);
   const lastAutoTriggeredMsgIdRef = useRef<string | null>(null);
   const generateRxCallbackRef = useRef<() => void>(() => {});
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -160,6 +164,8 @@ export default function LiveDoctorPage() {
     setSpeakRepliesInVisionMode,
     messages,
     setMessages,
+    setPatientName,
+    setPatientAge,
     startCamera,
     stopCamera,
     flipCamera,
@@ -179,6 +185,8 @@ export default function LiveDoctorPage() {
     customApiKey: apiKey,
     consultationLanguage: selectedLanguage,
     frameIntervalMs,
+    externalPatientContext: resumedContext,
+    activePrescription: prescription,
     onPrescriptionRequested: () => {
       generateRxCallbackRef.current();
     },
@@ -482,6 +490,64 @@ export default function LiveDoctorPage() {
       setIsSavingToDb(false);
     }
   }, [messages, prescription, patientName, patientAge, selectedLanguage, deviceInfo.label]);
+
+  // Hydrate resumed consultation from /records (?resumeId=...) including .webp photos & Firebase history
+  useEffect(() => {
+    if (resumedHydratedRef.current) return;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const resumeId = params.get('resumeId');
+    if (!resumeId) return;
+
+    resumedHydratedRef.current = true;
+    try {
+      const raw = localStorage.getItem('doctompt_resumed_consultation');
+      if (!raw) return;
+      const record = JSON.parse(raw) as SavedConsultation;
+      if (!record || (record.id && record.id !== resumeId)) return;
+
+      const restoredMessages = normalizeResumedTranscript(record.transcript || []);
+      if (restoredMessages.length > 0) {
+        setMessages(restoredMessages);
+      }
+      if (record.patientName && record.patientName !== 'Demo Patient') {
+        setPatientName(record.patientName);
+      }
+      if (record.patientAge && record.patientAge !== 'Not specified') {
+        setPatientAge(record.patientAge);
+      }
+      if (record.prescription) {
+        setPrescription(record.prescription);
+      }
+
+      const baseCtx = buildResumedRecordContext(record);
+      setResumedContext(baseCtx);
+      setHasStartedConversation(true);
+      setStatusText(`Continuing consultation for ${record.patientName || 'patient'} — tap Reconnect to talk.`);
+      localStorage.removeItem('doctompt_resumed_consultation');
+
+      // Also fetch any OTHER past Firebase Firestore visits for this same patient
+      if (record.patientName && record.patientName !== 'Demo Patient') {
+        const q = new URLSearchParams({
+          name: record.patientName,
+          excludeId: record.id,
+        });
+        if (record.patientAge && record.patientAge !== 'Not specified') {
+          q.set('age', record.patientAge);
+        }
+        fetch(`/api/patient-history?${q.toString()}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data) => {
+            if (data?.summary) {
+              setResumedContext(`${baseCtx}\n\n${data.summary}`);
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Ignore invalid localStorage payload
+    }
+  }, [setMessages, setPatientName, setPatientAge, setStatusText]);
 
   // Keep latest handleGeneratePrescription wired for Gemini Live generate_prescription tool calls
   useEffect(() => {
