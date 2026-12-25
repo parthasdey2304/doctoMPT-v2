@@ -38,6 +38,9 @@ interface UseLiveDoctorOptions {
   customApiKey?: string;
   consultationLanguage?: ConsultationLanguage;
   frameIntervalMs?: number;
+  voiceName?: 'Charon' | 'Aoede';
+  customSystemInstruction?: string;
+  initialGreetingPrompt?: string;
   externalPatientContext?: string;
   activePrescription?: PrescriptionData | null;
   onPrescriptionRequested?: (reason?: string) => void;
@@ -139,6 +142,9 @@ export function useLiveDoctor({
   customApiKey = '',
   consultationLanguage = DEFAULT_CONSULTATION_LANGUAGE,
   frameIntervalMs = 1000,
+  voiceName = 'Charon',
+  customSystemInstruction,
+  initialGreetingPrompt,
   externalPatientContext = '',
   activePrescription = null,
   onPrescriptionRequested,
@@ -229,10 +235,22 @@ export function useLiveDoctor({
 
   const patientNameRef = useRef('');
   const patientAgeRef = useRef('');
+  const voiceNameRef = useRef<'Charon' | 'Aoede'>(voiceName);
+  const customSystemInstructionRef = useRef(customSystemInstruction);
+  const initialGreetingPromptRef = useRef(initialGreetingPrompt);
   const externalPatientContextRef = useRef(externalPatientContext);
   const activePrescriptionRef = useRef<PrescriptionData | null>(activePrescription);
   const [loadedHistorySummary, setLoadedHistorySummary] = useState('');
   const loadedHistorySummaryRef = useRef('');
+  useEffect(() => {
+    voiceNameRef.current = voiceName;
+  }, [voiceName]);
+  useEffect(() => {
+    customSystemInstructionRef.current = customSystemInstruction;
+  }, [customSystemInstruction]);
+  useEffect(() => {
+    initialGreetingPromptRef.current = initialGreetingPrompt;
+  }, [initialGreetingPrompt]);
   useEffect(() => {
     patientNameRef.current = patientName;
   }, [patientName]);
@@ -1605,8 +1623,11 @@ export function useLiveDoctor({
         reconnectMemory.trim(),
       ].filter(Boolean);
 
+      const baseSystemInstruction =
+        customSystemInstructionRef.current?.trim() || DEFAULT_DOCTOR_SYSTEM_INSTRUCTION;
+
       const systemPrompt = `${buildSystemInstructionWithLanguage(
-        DEFAULT_DOCTOR_SYSTEM_INSTRUCTION,
+        baseSystemInstruction,
         consultationLanguage
       )}${LIVE_DOCTOR_SYSTEM_AWARENESS}${
         memoryBlocks.length > 0 ? `\n\n${memoryBlocks.join('\n\n')}` : ''
@@ -1629,7 +1650,7 @@ export function useLiveDoctor({
             speechConfig: {
               voiceConfig: {
                 prebuiltVoiceConfig: {
-                  voiceName: 'Charon',
+                  voiceName: voiceNameRef.current,
                 },
               },
             },
@@ -2163,7 +2184,13 @@ export function useLiveDoctor({
               turns: [
                 {
                   role: 'user',
-                  parts: [{ text: getGreetingPrompt(consultationLanguage) }],
+                  parts: [
+                    {
+                      text:
+                        initialGreetingPromptRef.current?.trim() ||
+                        getGreetingPrompt(consultationLanguage),
+                    },
+                  ],
                 },
               ],
               turnComplete: true,
@@ -2585,6 +2612,7 @@ export function useLiveDoctor({
     refreshVideoDevices,
     connectLive,
     disconnectLive,
+    prefetchLiveToken,
     resetSessionResumption,
     toggleMute,
     startDictation,
