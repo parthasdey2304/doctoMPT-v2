@@ -440,6 +440,7 @@ class Visitor implements Vec2 {
     body.pelvis.rotation.set(0, 0, 0);
     body.pelvis.position.x = 0;
     for (const i of [0, 1] as const) {
+      const side = i === 0 ? -1 : 1;
       const cycle = gait + i * Math.PI;
       const swing = Math.sin(cycle);
       const lift = Math.max(0, Math.cos(cycle + 0.35)) ** 2;
@@ -449,18 +450,24 @@ class Visitor implements Vec2 {
       const walkArm = (0.36 * swing + 0.02) * stride;
       const walkFore = -0.16 - (0.2 + 0.2 * Math.max(0, -swing)) * stride;
 
-      // Seated leg/arm targets: thighs horizontal across the 0.48m cushion, shins vertical down to the rug, hands resting in lap
+      // Seated posture: thighs flat on cushion, shoes planted on rug, upper arms down beside torso,
+      // forearms angled downward and turned gently inward so hands rest squarely on top of the thighs.
       const sitHip = -1.48;
-      const sitKnee = 1.44;
-      const sitFoot = 0.04;
-      const sitArm = -0.32 + breath * 0.015;
-      const sitFore = -0.92;
+      const sitKnee = 1.46;
+      const sitFoot = 0.02;
+      const sitArmX = 0.04 + breath * 0.01;
+      const sitArmZ = -side * 0.09;
+      const sitForeX = -1.16;
+      const sitForeY = -side * 0.34;
 
+      body.forearms[i].rotation.order = 'YXZ';
       body.thighs[i].rotation.x = THREE.MathUtils.lerp(walkHip, sitHip, s);
       body.shins[i].rotation.x = THREE.MathUtils.lerp(walkKnee, sitKnee, s);
       body.feet[i].rotation.x = THREE.MathUtils.lerp(walkFoot, sitFoot, s);
-      body.arms[i].rotation.x = THREE.MathUtils.lerp(walkArm, sitArm, s);
-      body.forearms[i].rotation.x = THREE.MathUtils.lerp(walkFore, sitFore, s);
+      body.arms[i].rotation.x = THREE.MathUtils.lerp(walkArm, sitArmX, s);
+      body.arms[i].rotation.z = THREE.MathUtils.lerp(0, sitArmZ, s);
+      body.forearms[i].rotation.x = THREE.MathUtils.lerp(walkFore, sitForeX, s);
+      body.forearms[i].rotation.y = THREE.MathUtils.lerp(0, sitForeY, s);
     }
 
     const twist = Math.sin(gait) * stride * (1 - s);
@@ -484,8 +491,8 @@ class Visitor implements Vec2 {
     body.plantFeet();
     if (s > 0) {
       const standingPelvisY = body.pelvis.position.y;
-      // Local Y of hip center resting comfortably on the 0.48m cushion (with soft ~1.5cm cushion dip)
-      const seatedPelvisY = SEAT_TOP_Y / this.totalScale + 0.12 * this.genderScale;
+      // Local Y of hip center resting naturally into the 0.48m cushion so shoes sit flush on the rug
+      const seatedPelvisY = SEAT_TOP_Y / this.totalScale + 0.102 * this.genderScale;
       body.pelvis.position.y = THREE.MathUtils.lerp(standingPelvisY, seatedPelvisY, s);
     }
   }
