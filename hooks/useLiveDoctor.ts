@@ -148,6 +148,21 @@ const GET_PATIENT_HISTORY_TOOL = {
   },
 };
 
+const RX_CONFIRM_PHRASE_RE =
+  /\b(?:preparing|generating|creating|putting\s+together|issuing)\s+(?:and\s+downloading\s+)?your\s+(?:official\s+)?(?:medical\s+)?prescription\b/i;
+
+/** Strips leaked malformed UI/tool JSON fragments (e.g. `focusable": false}], "type": "Button"}`) from live output text. */
+function sanitizeDoctorTranscript(raw: string): string {
+  return raw
+    // Cut at leaked JSON property suffixes appended to a spoken sentence (no opening brace)
+    .replace(/\s*[a-zA-Z_][a-zA-Z0-9_]*":\s*(?:true|false|null|-?\d+|"[^"]*"|\[|\{)[\s\S]*$/g, '')
+    // Remove stray inline JSON object/array blocks mentioning UI/tool keys
+    .replace(/\s*[\[{][^\]\}]*"(?:type|focusable|button|tool|action|name)"\s*:[\s\S]*$/gi, '')
+    // Remove trailing unmatched JSON bracket/brace junk
+    .replace(/\s*[}\]]+\s*$/g, '')
+    .trimStart();
+}
+
 export function useLiveDoctor({
   customApiKey = '',
   consultationLanguage = DEFAULT_CONSULTATION_LANGUAGE,
@@ -298,6 +313,7 @@ export function useLiveDoctor({
   const signalCheckTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const triedDeviceIdsRef = useRef<Set<string>>(new Set());
   const isFlippingCameraRef = useRef(false);
+  const rxTriggeredForTurnRef = useRef(false);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const frameTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -1933,9 +1949,12 @@ export function useLiveDoctor({
                       ? call.args.reason
                       : 'Patient requested prescription';
                   if (onPrescriptionRequestedRef.current) {
-                    setTimeout(() => {
-                      onPrescriptionRequestedRef.current?.(reason);
-                    }, 0);
+                    if (!rxTriggeredForTurnRef.current) {
+                      rxTriggeredForTurnRef.current = true;
+                      setTimeout(() => {
+                        onPrescriptionRequestedRef.current?.(reason);
+                      }, 0);
+                    }
                     syncResponses.push({
                       id: call.id,
                       name: call.name,
@@ -2037,8 +2056,20 @@ export function useLiveDoctor({
 
             if (doctorDelta) {
               currentDoctorTurnRef.current += doctorDelta;
-              const liveText = currentDoctorTurnRef.current.trimStart();
+              const liveText = sanitizeDoctorTranscript(currentDoctorTurnRef.current);
               if (liveText) {
+                // Safety net: if Gemini speaks the prescription confirmation phrase without emitting the toolCall,
+                // automatically trigger prescription generation once for this turn so the user never has to click Rx manually.
+                if (
+                  !rxTriggeredForTurnRef.current &&
+                  onPrescriptionRequestedRef.current &&
+                  RX_CONFIRM_PHRASE_RE.test(liveText)
+                ) {
+                  rxTriggeredForTurnRef.current = true;
+                  setTimeout(() => {
+                    onPrescriptionRequestedRef.current?.('Doctor confirmed prescription generation');
+                  }, 300);
+                }
                 if (!currentDoctorMsgIdRef.current) {
                   currentDoctorMsgIdRef.current = `ld_doc_live_${Date.now()}`;
                 }
@@ -2102,6 +2133,7 @@ export function useLiveDoctor({
             }
 
             if (content.turnComplete || content.generationComplete) {
+              rxTriggeredForTurnRef.current = false;
               if (currentUserTurnRef.current.trim()) {
                 const userText = currentUserTurnRef.current.trim();
                 const userId = currentUserMsgIdRef.current;
@@ -2151,7 +2183,7 @@ export function useLiveDoctor({
               }
 
               if (currentDoctorTurnRef.current.trim()) {
-                const docText = currentDoctorTurnRef.current.trim();
+                const docText = sanitizeDoctorTranscript(currentDoctorTurnRef.current).trim();
                 const activeId = currentDoctorMsgIdRef.current;
                 setMessages((prev) => {
                   if (activeId && prev.some((m) => m.id === activeId)) {
