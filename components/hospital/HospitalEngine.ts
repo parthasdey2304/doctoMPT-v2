@@ -1,0 +1,368 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import {
+  CAMERA_ARRIVAL, CAMERA_START, ENTRANCE, ENTRANCE_DOOR_COLLIDER, EYE_HEIGHT, ROOMS, STATIC_COLLIDERS, zoneAt,
+  type Collider, type HospitalRoom, type TriggerZone, type Vec2,
+} from './hospital-layout';
+import { CameraGlide, SEAT_SECONDS, STAND_SECONDS, doctorFace, seatPath, standPath } from './ConsultationCamera';
+import type { HospitalDoctor, RoomCode } from './doctors-config';
+import { FirstPersonControls, type MoveKey } from './FirstPersonControls';
+import { FloorGuidePath } from './FloorGuidePath';
+import { SlidingGlassDoor } from './SlidingGlassDoor';
+import { StaffCast, type StaffTarget } from './StaffCast';
+import { VisitorCrowd } from './VisitorCrowd';
+import { buildClinicWings, type RoomDoor } from './build-clinic-wings';
+import { buildExterior } from './build-exterior';
+import { addLights } from './build-lights';
+import { buildLobby } from './build-lobby';
+import { createMaterials, disposeScene } from './scene-kit';
+
+export type HospitalPhase = 'outside' | 'entering' | 'inside';
+
+export interface HospitalFrame {
+  player: Vec2;
+  yaw: number;
+  visitors: readonly Vec2[];
+  /** Door centre in CSS pixels, or null when it is behind the camera. */
+  doorAnchor: { x: number; y: number } | null;
+}
+
+export interface HospitalCallbacks {
+  onReady: () => void;
+  onError: () => void;
+  onPhase: (phase: HospitalPhase) => void;
+  onZone: (zone: TriggerZone | null) => void;
+  onDoorHover: (hovering: boolean) => void;
+  /** The entrance camera glide has just finished in front of reception. */
+  onArrive: () => void;
+  /** Staff member the player is pointing at or standing next to. */
+  onStaffTarget: (target: StaffTarget | null) => void;
+  onOpenReception: () => void;
+  /** The camera has settled into the patient's seat. */
+  onOpenConsultation: (doctor: HospitalDoctor) => void;
+  onFrame: (frame: HospitalFrame) => void;
+}
+
+const MAX_DPR = 1.75;
+const ENTER_SECONDS = 5.2;
+const CLICK_RANGE_INSIDE = 8;
+
+interface Walk {
+  path: THREE.CatmullRomCurve3;
+  fromTarget: THREE.Vector3;
+  elapsed: number;
+  duration: number;
+}
+
+const toVector = (p: { x: number; y: number; z: number }) => new THREE.Vector3(p.x, p.y, p.z);
+
+export class HospitalEngine {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.PerspectiveCamera(64, 1, 0.08, 260);
+  private readonly controls: FirstPersonControls;
+  private readonly entrance: SlidingGlassDoor;
+  private readonly roomDoors: RoomDoor[];
+  private readonly crowd: VisitorCrowd;
+  private readonly staff: StaffCast;
+  private readonly guide = new FloorGuidePath(this.scene);
+  private readonly environment: THREE.WebGLRenderTarget;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly resizeObserver: ResizeObserver;
+  private readonly anchor = new THREE.Vector3();
+  private phase: HospitalPhase = 'outside';
+  private zone: TriggerZone | null = null;
+  private walk: Walk | null = null;
+  private glide: CameraGlide | null = null;
+  private consultingRoom: HospitalRoom | null = null;
+  private staffTarget: StaffTarget | null = null;
+  private hovering = false;
+  private inputLocked = false;
+  private disposed = false;
+  private lastTime = 0;
+
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly callbacks: HospitalCallbacks) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    const manager = new THREE.LoadingManager(() => {
+      if (!this.disposed) callbacks.onReady();
+    });
+    const loader = new THREE.TextureLoader(manager);
+    const materials = createMaterials(loader);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const studio = new RoomEnvironment();
+    this.environment = pmrem.fromScene(studio, 0.04);
+    studio.dispose();
+    pmrem.dispose();
+    this.scene.environment = this.environment.texture;
+    this.scene.environmentIntensity = 0.5;
+
+    addLights(this.scene);
+    buildExterior(this.scene, materials);
+    const { receptionist } = buildLobby(this.scene, loader, materials);
+    const { doors, doctors } = buildClinicWings(this.scene, loader, materials);
+    this.roomDoors = doors;
+    this.staff = new StaffCast(this.scene, receptionist, doctors);
+    this.entrance = new SlidingGlassDoor(materials);
+    this.scene.add(this.entrance.group);
+    this.crowd = new VisitorCrowd(this.scene);
+
+    this.controls = new FirstPersonControls(canvas, { onClick: this.handleClick });
+    this.controls.position.x = CAMERA_START.position.x;
+    this.controls.position.z = CAMERA_START.position.z;
+    this.controls.lookAt(toVector(CAMERA_START.position), toVector(CAMERA_START.target));
+
+    // Only static geometry casts shadows, so the map is rendered once and reused.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+
+    this.resizeObserver = new ResizeObserver(this.resize);
+    this.resizeObserver.observe(canvas.parentElement ?? canvas);
+    this.resize();
+    this.renderer.setAnimationLoop(this.tick);
+  }
+
+  /** Opens the entrance and walks the camera from wherever the player stands to reception. */
+  enter(): void {
+    if (this.phase !== 'outside' || this.walk) return;
+    const { x, z } = this.controls.position;
+    const from = new THREE.Vector3(x, EYE_HEIGHT, z);
+    const points = [from];
+    // Line up with the opening first, which also steers around the planter beds.
+    if (z > 20) points.push(new THREE.Vector3(x * 0.15, EYE_HEIGHT, 19.4));
+    if (z > 17) points.push(new THREE.Vector3(0, EYE_HEIGHT, 16.4));
+    points.push(new THREE.Vector3(0, EYE_HEIGHT, 13), toVector(CAMERA_ARRIVAL.position));
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const direction = new THREE.Vector3();
+    this.camera.getWorldDirection(direction);
+    this.walk = {
+      path: new THREE.CatmullRomCurve3(points, false, 'centripetal'),
+      fromTarget: from.clone().addScaledVector(direction, 10),
+      elapsed: 0,
+      duration: reduceMotion ? 0 : ENTER_SECONDS,
+    };
+    this.syncControls();
+    this.entrance.trigger(ENTER_SECONDS);
+    this.setPhase('entering');
+  }
+
+  /** Suspends movement and look while a form or modal is open. */
+  setInputLocked(locked: boolean): void {
+    this.inputLocked = locked;
+    this.syncControls();
+  }
+
+  /** Lights the floor path to a room, or clears it. */
+  setWaypoint(roomCode: RoomCode | null): void {
+    const room = ROOMS.find(({ code }) => code === roomCode);
+    if (room) this.guide.show(room);
+    else this.guide.clear();
+  }
+
+  /** Talks to whoever is within reach; bound to the E key. */
+  interact(): void {
+    if (this.isIdle && this.staff.nearby) this.engage(this.staff.nearby);
+  }
+
+  /** Seats the camera across the desk from the room's doctor, then opens the consultation. */
+  consultDoctor(roomCode: RoomCode): void {
+    const room = ROOMS.find(({ code }) => code === roomCode);
+    if (!room || this.phase !== 'inside' || this.walk || this.consultingRoom) return;
+    this.consultingRoom = room;
+    const path = seatPath(room, this.controls.position, this.controls.eyeY);
+    this.glide = new CameraGlide(this.controls, path, doctorFace(room), SEAT_SECONDS, () => {
+      this.callbacks.onOpenConsultation(room.doctor);
+    });
+    this.syncControls();
+  }
+
+  /** Stands the player back up in front of the desk and returns movement to them. */
+  exitConsultation(): void {
+    const room = this.consultingRoom;
+    if (!room) return;
+    const path = standPath(room, this.camera.position, this.controls.eyeY);
+    this.glide = new CameraGlide(this.controls, path, doctorFace(room), STAND_SECONDS, () => {
+      this.consultingRoom = null;
+      this.syncControls();
+    });
+  }
+
+  press(key: MoveKey, down: boolean): void {
+    this.controls.press(key, down);
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.renderer.setAnimationLoop(null);
+    this.resizeObserver.disconnect();
+    this.controls.dispose();
+    this.guide.clear();
+    disposeScene(this.scene);
+    this.environment.dispose();
+    this.renderer.dispose();
+  }
+
+  private readonly resize = () => {
+    const host = this.canvas.parentElement ?? this.canvas;
+    const width = Math.max(1, host.clientWidth);
+    const height = Math.max(1, host.clientHeight);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, MAX_DPR));
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    // Widen the vertical field of view on portrait screens so the entrance still fits.
+    this.camera.fov = width < height ? 78 : 64;
+    this.camera.updateProjectionMatrix();
+  };
+
+  private readonly tick = (time: number) => {
+    const dt = Math.min(0.05, this.lastTime ? (time - this.lastTime) / 1000 : 0.016);
+    this.lastTime = time;
+
+    if (this.walk) this.advanceWalk(this.walk, dt);
+    else if (this.glide) this.advanceGlide(this.glide, dt);
+    else if (!this.consultingRoom) {
+      this.controls.update(dt, this.activeColliders());
+      this.controls.applyTo(this.camera);
+    }
+    const player = this.controls.position;
+    this.crowd.update(dt, player);
+    const people = [player, ...this.crowd.visitors];
+    this.entrance.update(dt, people);
+    for (const door of this.roomDoors) door.update(dt, people);
+    this.guide.update(dt, time / 1000);
+
+    if (this.phase === 'outside' && player.z < ENTRANCE.z - 0.6) this.setPhase('inside');
+    else if (this.phase === 'inside' && player.z > ENTRANCE.z + 0.6) this.setPhase('outside');
+    this.updateZone(player);
+    this.updateHover();
+    this.staff.update(dt, time / 1000, player);
+    this.renderer.render(this.scene, this.camera);
+    this.callbacks.onFrame({
+      player,
+      yaw: this.controls.yaw,
+      visitors: this.crowd.visitors,
+      doorAnchor: this.projectDoor(),
+    });
+  };
+
+  private activeColliders(): Collider[] {
+    const colliders = [...STATIC_COLLIDERS];
+    if (!this.entrance.isPassable) colliders.push(ENTRANCE_DOOR_COLLIDER);
+    for (const door of this.roomDoors) if (!door.isPassable) colliders.push(door.collider);
+    return colliders;
+  }
+
+  private advanceWalk(walk: Walk, dt: number): void {
+    this.entrance.trigger();
+    // Wait on the plaza until the leaves have cleared the path.
+    if (walk.elapsed === 0 && !this.entrance.isPassable && walk.duration > 0) return;
+    walk.elapsed += dt;
+    const t = walk.duration === 0 ? 1 : Math.min(1, walk.elapsed / walk.duration);
+    const eased = THREE.MathUtils.smootherstep(t, 0, 1);
+    const position = walk.path.getPointAt(eased);
+    this.controls.position.x = position.x;
+    this.controls.position.z = position.z;
+    const target = walk.fromTarget.clone().lerp(toVector(CAMERA_ARRIVAL.target), THREE.MathUtils.smoothstep(t, 0, 0.7));
+    this.controls.lookAt(position, target);
+    this.controls.applyTo(this.camera);
+    this.camera.position.y += Math.sin(walk.elapsed * 8.5) * 0.012 * Math.sin(Math.PI * t);
+    if (t < 1) return;
+    this.walk = null;
+    this.syncControls();
+    this.setPhase('inside');
+    this.callbacks.onArrive();
+  }
+
+  private advanceGlide(glide: CameraGlide, dt: number): void {
+    if (!glide.advance(dt, this.camera)) return;
+    this.glide = null;
+    glide.onDone();
+  }
+
+  /** True when the player is free to walk and interact. */
+  private get isIdle(): boolean {
+    return !this.inputLocked && !this.walk && !this.consultingRoom;
+  }
+
+  private syncControls(): void {
+    this.controls.setEnabled(this.isIdle);
+  }
+
+  private engage(target: StaffTarget): void {
+    if (target.kind === 'reception') this.callbacks.onOpenReception();
+    else this.consultDoctor(target.room.code);
+  }
+
+  private hitsEntrance(ndc: THREE.Vector2): boolean {
+    this.raycaster.setFromCamera(ndc, this.camera);
+    this.raycaster.far = this.phase === 'inside' ? CLICK_RANGE_INSIDE : 30;
+    return this.raycaster.intersectObject(this.entrance.hitTarget, false).length > 0;
+  }
+
+  private readonly handleClick = (ndc: THREE.Vector2) => {
+    if (!this.isIdle) return;
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const target = this.staff.pick(this.controls.position, this.raycaster);
+    if (target) this.engage(target);
+    else if (!this.hitsEntrance(ndc)) return;
+    else if (this.phase === 'outside') this.enter();
+    else this.entrance.trigger(3);
+  };
+
+  private updateHover(): void {
+    const { pointer, position } = this.controls;
+    if (pointer) this.raycaster.setFromCamera(pointer, this.camera);
+    this.staff.aim(position, pointer && this.raycaster, this.isIdle);
+    const { hovered, nearby } = this.staff;
+    const target = hovered ?? nearby;
+    if (target !== this.staffTarget) {
+      this.staffTarget = target;
+      this.callbacks.onStaffTarget(target);
+    }
+
+    const hovering = this.isIdle && !hovered && pointer !== null && this.hitsEntrance(pointer);
+    const cursor = hovering || hovered ? 'pointer' : '';
+    if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
+    if (hovering === this.hovering) return;
+    this.hovering = hovering;
+    this.callbacks.onDoorHover(hovering);
+  }
+
+  private projectDoor(): { x: number; y: number } | null {
+    this.anchor.set(0, 1.95, ENTRANCE.z).project(this.camera);
+    if (this.anchor.z > 1) return null;
+    return {
+      x: ((this.anchor.x + 1) / 2) * this.canvas.clientWidth,
+      y: ((1 - this.anchor.y) / 2) * this.canvas.clientHeight,
+    };
+  }
+
+  private updateZone(player: Vec2): void {
+    const zone = zoneAt(player);
+    if (zone === this.zone) return;
+    this.zone = zone;
+    this.callbacks.onZone(zone);
+  }
+
+  private setPhase(phase: HospitalPhase): void {
+    if (phase === this.phase) return;
+    this.phase = phase;
+    this.callbacks.onPhase(phase);
+  }
+}
+
+/** Returns null (after reporting the error) when WebGL is unavailable. */
+export function createHospitalEngine(canvas: HTMLCanvasElement, callbacks: HospitalCallbacks): HospitalEngine | null {
+  try {
+    return new HospitalEngine(canvas, callbacks);
+  } catch {
+    callbacks.onError();
+    return null;
+  }
+}
