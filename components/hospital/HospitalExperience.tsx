@@ -18,8 +18,11 @@ import { HospitalHud } from './HospitalHud';
 import { HospitalLoadingScreen } from './HospitalLoadingScreen';
 import { HospitalMinimap, clampToRadar } from './HospitalMinimap';
 import {
+  ROUTE_PATIENT_TO_DOCTOR_TOOL,
   buildHospitalDoctorInstruction,
   buildHospitalGreetingPrompt,
+  buildReceptionistGreetingPrompt,
+  buildReceptionistInstruction,
   resolveHospitalDoctorVoice,
 } from './hospital-consultation-helpers';
 import type { TriggerZone, Vec2 } from './hospital-layout';
@@ -29,7 +32,10 @@ import type { StaffTarget } from './StaffCast';
 import { doctorByRoom } from './triage';
 import { VISITOR_COUNT } from './VisitorCrowd';
 
-/** Used when the patient walks straight to a doctor without checking in. */
+type ActiveSpeaker = 'none' | 'reception' | HospitalDoctor;
+
+const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203'];
+
 const WALK_IN: PatientIntake = {
   name: 'Guest Patient',
   symptoms: 'Not provided. The patient did not check in at reception.',
@@ -42,6 +48,11 @@ function placeMarker(marker: SVGGElement | null, { x, z }: Vec2, yaw: number): v
   );
 }
 
+function normalizeRoomCode(raw: unknown): RoomCode {
+  const s = String(raw || '').trim();
+  return (VALID_ROOMS as readonly string[]).includes(s) ? (s as RoomCode) : '101';
+}
+
 export default function HospitalExperience() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<HospitalEngine | null>(null);
@@ -49,11 +60,16 @@ export default function HospitalExperience() {
   const playerRef = useRef<SVGGElement>(null);
   const planPlayerRef = useRef<SVGGElement>(null);
   const visitorsRef = useRef<SVGGElement>(null);
-  const checkedInRef = useRef(false);
-  const activeDoctorRef = useRef<HospitalDoctor | null>(null);
+
+  // Refs for instant, zero-stale-closure standby <-> active speaker handoff
+  const connectedPersonaRef = useRef<'reception' | RoomCode>('reception');
+  const activeSpeakerRef = useRef<ActiveSpeaker>('none');
+  const standbyStartedRef = useRef(false);
   const overlayRef = useRef<'reception' | 'floorPlan' | 'chatModal' | null>(null);
-  const liveSessionRoomRef = useRef<RoomCode | null>(null);
   const seatedConsultationRef = useRef(false);
+  const pendingWakePromptRef = useRef<string | null>(null);
+  const patientIntakeRef = useRef<PatientIntake | null>(null);
+  const isConnectedRef = useRef(false);
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [phase, setPhase] = useState<HospitalPhase>('outside');
@@ -62,7 +78,10 @@ export default function HospitalExperience() {
   const [isLookActive, setIsLookActive] = useState(false);
   const [staffTarget, setStaffTarget] = useState<StaffTarget | null>(null);
   const [overlay, setOverlay] = useState<'reception' | 'floorPlan' | 'chatModal' | null>(null);
-  const [activeDoctor, setActiveDoctor] = useState<HospitalDoctor | null>(null);
+  // Active speaker whose 3D voice/mouth is currently engaged (hidden when 'none' / in silent standby)
+  const [activeSpeaker, setActiveSpeaker] = useState<ActiveSpeaker>('none');
+  // Which persona the underlying Gemini 4 Live session is currently configured for
+  const [sessionPersona, setSessionPersona] = useState<'reception' | HospitalDoctor>('reception');
   const [waypoint, setWaypoint] = useState<RoomCode | null>(null);
   const [patientIntake, setPatientIntake] = useState<PatientIntake | null>(null);
   const [selectedLanguage, setSelectedLanguage] = useState<ConsultationLanguage>(
@@ -73,49 +92,103 @@ export default function HospitalExperience() {
   const [rxError, setRxError] = useState<string | null>(null);
 
   useEffect(() => {
-    activeDoctorRef.current = activeDoctor;
-  }, [activeDoctor]);
-  useEffect(() => {
     overlayRef.current = overlay;
   }, [overlay]);
+  useEffect(() => {
+    patientIntakeRef.current = patientIntake;
+  }, [patientIntake]);
+  useEffect(() => {
+    activeSpeakerRef.current = activeSpeaker;
+  }, [activeSpeaker]);
 
   const effectiveIntake = patientIntake ?? WALK_IN;
-  const lockedVoice: 'Charon' | 'Aoede' = activeDoctor
-    ? resolveHospitalDoctorVoice(activeDoctor.gender)
-    : 'Charon';
+  const activeDoctor =
+    activeSpeaker !== 'none' && activeSpeaker !== 'reception' ? activeSpeaker : null;
+
+  // Strict binary voice lock: Receptionist & Female doctors -> 'Aoede', Male doctors -> 'Charon'
+  const lockedVoice: 'Charon' | 'Aoede' =
+    sessionPersona === 'reception'
+      ? 'Aoede'
+      : resolveHospitalDoctorVoice(sessionPersona.gender);
 
   const customSystemInstruction = useMemo(
     () =>
-      activeDoctor
-        ? buildHospitalDoctorInstruction(activeDoctor, effectiveIntake)
-        : undefined,
-    [activeDoctor, effectiveIntake]
+      sessionPersona === 'reception'
+        ? buildReceptionistInstruction()
+        : buildHospitalDoctorInstruction(sessionPersona, effectiveIntake),
+    [sessionPersona, effectiveIntake]
   );
 
   const initialGreetingPrompt = useMemo(
     () =>
-      activeDoctor
-        ? buildHospitalGreetingPrompt(activeDoctor, effectiveIntake)
-        : undefined,
-    [activeDoctor, effectiveIntake]
+      sessionPersona === 'reception'
+        ? buildReceptionistGreetingPrompt(patientIntake)
+        : buildHospitalGreetingPrompt(sessionPersona, effectiveIntake),
+    [sessionPersona, patientIntake, effectiveIntake]
   );
 
   const externalPatientContext = useMemo(() => {
-    if (!activeDoctor) return '';
+    if (sessionPersona === 'reception') {
+      return 'Role: Hospital Front-Desk Receptionist (Indian female). Collect Name, Age, and Symptoms, then call route_patient_to_doctor.';
+    }
     return [
-      `Active Specialist Room: ${activeDoctor.roomCode} — ${activeDoctor.department} (${activeDoctor.name})`,
+      `Active Specialist Room: ${sessionPersona.roomCode} — ${sessionPersona.department} (${sessionPersona.name})`,
       effectiveIntake.name ? `Patient Name: ${effectiveIntake.name}` : '',
       effectiveIntake.age ? `Patient Age: ${effectiveIntake.age}` : '',
-      effectiveIntake.symptoms ? `Reception Chief Complaint: ${effectiveIntake.symptoms}` : '',
+      effectiveIntake.symptoms ? `Symptoms shared at Reception: ${effectiveIntake.symptoms}` : '',
     ]
       .filter(Boolean)
       .join('\n');
-  }, [activeDoctor, effectiveIntake]);
+  }, [sessionPersona, effectiveIntake]);
+
+  const extraTools = useMemo(() => [ROUTE_PATIENT_TO_DOCTOR_TOOL], []);
 
   const generateRxRef = useRef<() => void>(() => {});
+  const prewarmDoctorRef = useRef<(roomCode: RoomCode) => void>(() => {});
 
-  // Single shared Gemini 4 Live session powering BOTH Mode 1 (in-room 3D live + mouth lip-sync)
-  // AND Mode 2 (full chat & portrait modal toggled via E or button) with zero reconnect delay.
+  // Receptionist voice tool handler: saves intake, lights up 3D path + minimap, prepares target doctor
+  const handleCustomToolCall = useCallback(
+    (call: { id?: string; name: string; args?: Record<string, unknown> }) => {
+      if (call.name !== 'route_patient_to_doctor') return;
+      const args = call.args || {};
+      const name = String(args.patient_name || '').trim() || 'Guest Patient';
+      const age = String(args.patient_age || '').trim();
+      const symptoms = String(args.symptoms || '').trim() || 'General consultation';
+      const roomCode = normalizeRoomCode(args.room_code);
+      const targetDoc = doctorByRoom(roomCode);
+
+      const nextIntake: PatientIntake = { name, age, symptoms };
+      patientIntakeRef.current = nextIntake;
+      setPatientIntake(nextIntake);
+      setWaypoint(roomCode);
+
+      // Quietly schedule switching the muted standby connection to the recommended doctor
+      // after the Receptionist finishes her spoken directions
+      window.setTimeout(() => {
+        if (activeSpeakerRef.current === 'reception' || activeSpeakerRef.current === 'none') {
+          prewarmDoctorRef.current(roomCode);
+        }
+      }, 6500);
+
+      return {
+        handled: true,
+        response: {
+          status: 'routed',
+          room_code: roomCode,
+          department: targetDoc.department,
+          doctor_name: targetDoc.name,
+          message: `Floor path and minimap are now guiding ${name} to Room ${roomCode} (${targetDoc.department}) to meet ${targetDoc.name}. Tell them warmly right now.`,
+        },
+      };
+    },
+    []
+  );
+
+  // Single shared Gemini 4 Live session:
+  // - Connects IMMEDIATELY on /hospital load in silent muted standby (autoGreet: false)
+  // - Wakes instantly with zero modal popup when arriving at Reception or entering a doctor room
+  // - Switches cleanly to Male ('Charon') or Female ('Aoede') voice per speaker
+  // - Mutes back to silent standby when walking away so it hears/replies to nothing
   const {
     attachStreamToVideo,
     isConnected,
@@ -139,6 +212,8 @@ export default function HospitalExperience() {
     disconnectLive,
     prefetchLiveToken,
     toggleMute,
+    setMutedState,
+    sendLivePrompt,
     startDictation,
     stopDictation,
     askWithVision,
@@ -147,76 +222,192 @@ export default function HospitalExperience() {
     voiceName: lockedVoice,
     customSystemInstruction,
     initialGreetingPrompt,
+    autoGreet: false,
+    extraTools,
+    onCustomToolCall: handleCustomToolCall,
     externalPatientContext,
     onPrescriptionRequested: () => {
       generateRxRef.current();
     },
   });
 
-  // Pre-warm ephemeral Gemini Live token immediately on /hospital load so room entry connects fast!
+  useEffect(() => {
+    isConnectedRef.current = isConnected;
+  }, [isConnected]);
+
+  // If a speaker woke us before standby finished connecting, deliver the wake prompt immediately once connected
+  useEffect(() => {
+    if (!isConnected || !pendingWakePromptRef.current) return;
+    if (activeSpeakerRef.current === 'none') return;
+    const prompt = pendingWakePromptRef.current;
+    pendingWakePromptRef.current = null;
+    setMutedState(false);
+    sendLivePrompt(prompt);
+  }, [isConnected, sendLivePrompt, setMutedState]);
+
+  // 1. Start Gemini 4 Live IMMEDIATELY on /hospital load in SILENT MUTED STANDBY (hears/replies to nothing!)
   useEffect(() => {
     void prefetchLiveToken();
-  }, [prefetchLiveToken]);
+    const timer = window.setTimeout(() => {
+      if (standbyStartedRef.current) return;
+      standbyStartedRef.current = true;
+      connectedPersonaRef.current = 'reception';
+      setMutedState(true);
+      void connectLive();
+    }, 80);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [connectLive, prefetchLiveToken, setMutedState]);
 
-  // Keep patient identity synced from Reception Desk
+  // Keep patient identity synced
   useEffect(() => {
-    if (patientIntake?.name) setPatientName(patientIntake.name);
-    if (patientIntake?.age) setPatientAge(patientIntake.age);
+    if (patientIntake?.name && patientIntake.name !== 'Guest Patient') {
+      setPatientName(patientIntake.name);
+    }
+    if (patientIntake?.age) {
+      setPatientAge(patientIntake.age);
+    }
   }, [patientIntake?.name, patientIntake?.age, setPatientName, setPatientAge]);
 
-  // Drive 60 FPS real-time 3D mouth lip-sync directly on the active room doctor rig
+  // 2. Drive 60 FPS real-time 3D mouth lip-sync on whichever 3D character is speaking (Receptionist OR Doctor!)
   useEffect(() => {
-    if (!activeDoctor) return undefined;
+    if (activeSpeaker === 'none') return undefined;
     let rafId = 0;
-    const roomCode = activeDoctor.roomCode;
+    const zero = { open: 0, round: 0, energy: 0 };
     const pump = () => {
-      engineRef.current?.setDoctorMouthPose(roomCode, getMouthPose());
+      const pose = getMouthPose();
+      if (activeSpeaker === 'reception') {
+        engineRef.current?.setReceptionistMouthPose(pose);
+      } else {
+        engineRef.current?.setDoctorMouthPose(activeSpeaker.roomCode, pose);
+      }
       rafId = window.requestAnimationFrame(pump);
     };
     rafId = window.requestAnimationFrame(pump);
     return () => {
       window.cancelAnimationFrame(rafId);
-      engineRef.current?.setDoctorMouthPose(roomCode, { open: 0, round: 0, energy: 0 });
-    };
-  }, [activeDoctor, getMouthPose]);
-
-  const startDoctorSession = useCallback(
-    (doctor: HospitalDoctor) => {
-      // Already connected/connecting to this exact doctor — never double-connect!
-      if (liveSessionRoomRef.current === doctor.roomCode) return;
-      if (liveSessionRoomRef.current && liveSessionRoomRef.current !== doctor.roomCode) {
-        stopDictation();
-        stopCamera();
-        disconnectLive(true, true);
+      if (activeSpeaker === 'reception') {
+        engineRef.current?.setReceptionistMouthPose(zero);
+      } else {
+        engineRef.current?.setDoctorMouthPose(activeSpeaker.roomCode, zero);
       }
-      liveSessionRoomRef.current = doctor.roomCode;
-      setMessages([]);
-      setRxStatus(null);
-      setRxError(null);
-      setActiveDoctor(doctor);
-      activeDoctorRef.current = doctor;
-      setWaypoint((current) => (current === doctor.roomCode ? null : current));
-      // Defer connect by one tick so ref-backed doctor persona, voice & greeting settle first
-      window.setTimeout(() => {
-        if (liveSessionRoomRef.current === doctor.roomCode) {
-          void connectLive();
-        }
-      }, 30);
-    },
-    [connectLive, disconnectLive, setMessages, stopCamera, stopDictation]
-  );
+    };
+  }, [activeSpeaker, getMouthPose]);
 
-  const endDoctorSession = useCallback(
-    (standUp = false) => {
-      liveSessionRoomRef.current = null;
+  // Pre-connect muted standby for a target doctor (so entering the room greets with 0ms lag!)
+  const prewarmDoctorStandby = useCallback(
+    (roomCode: RoomCode) => {
+      if (connectedPersonaRef.current === roomCode) return;
+      const targetDoc = doctorByRoom(roomCode);
+      // Do not yank away while the user is actively speaking with Reception
+      if (activeSpeakerRef.current === 'reception') {
+        return;
+      }
       stopDictation();
       stopCamera();
       disconnectLive(true, true);
       setMessages([]);
-      setActiveDoctor(null);
-      activeDoctorRef.current = null;
+      connectedPersonaRef.current = roomCode;
+      setSessionPersona(targetDoc);
+      setMutedState(true);
+      window.setTimeout(() => {
+        if (connectedPersonaRef.current === roomCode) {
+          void connectLive();
+        }
+      }, 60);
+    },
+    [connectLive, disconnectLive, setMessages, setMutedState, stopCamera, stopDictation]
+  );
+
+  useEffect(() => {
+    prewarmDoctorRef.current = prewarmDoctorStandby;
+  }, [prewarmDoctorStandby]);
+
+  // Wake Receptionist right inside the 3D scene (NO modal popup!)
+  const activateReceptionVoice = useCallback(() => {
+    const prompt = buildReceptionistGreetingPrompt(patientIntakeRef.current);
+    setActiveSpeaker('reception');
+    activeSpeakerRef.current = 'reception';
+    setRxStatus(null);
+    setRxError(null);
+
+    if (connectedPersonaRef.current === 'reception' && isConnectedRef.current) {
+      setMutedState(false);
+      sendLivePrompt(prompt);
+      return;
+    }
+
+    pendingWakePromptRef.current = prompt;
+    if (connectedPersonaRef.current !== 'reception') {
+      stopDictation();
+      stopCamera();
+      disconnectLive(true, true);
+      setMessages([]);
+      connectedPersonaRef.current = 'reception';
+      setSessionPersona('reception');
+      setMutedState(false);
+      window.setTimeout(() => {
+        if (connectedPersonaRef.current === 'reception') {
+          void connectLive();
+        }
+      }, 50);
+    } else {
+      setMutedState(false);
+    }
+  }, [connectLive, disconnectLive, sendLivePrompt, setMessages, setMutedState, stopCamera, stopDictation]);
+
+  // Wake a specialist doctor inside their 3D room (NEVER asks name again after Reception!)
+  const activateDoctorVoice = useCallback(
+    (doctor: HospitalDoctor) => {
+      if (activeSpeakerRef.current !== 'none' && activeSpeakerRef.current !== 'reception') {
+        if (activeSpeakerRef.current.roomCode === doctor.roomCode) return;
+      }
+      const intake = patientIntakeRef.current ?? WALK_IN;
+      const prompt = buildHospitalGreetingPrompt(doctor, intake);
+
+      setMessages([]);
       setRxStatus(null);
       setRxError(null);
+      setActiveSpeaker(doctor);
+      activeSpeakerRef.current = doctor;
+      setWaypoint((current) => (current === doctor.roomCode ? null : current));
+
+      if (connectedPersonaRef.current === doctor.roomCode && isConnectedRef.current) {
+        setMutedState(false);
+        sendLivePrompt(prompt);
+        return;
+      }
+
+      pendingWakePromptRef.current = prompt;
+      if (connectedPersonaRef.current !== doctor.roomCode) {
+        stopDictation();
+        stopCamera();
+        disconnectLive(true, true);
+        connectedPersonaRef.current = doctor.roomCode;
+        setSessionPersona(doctor);
+        setMutedState(false);
+        window.setTimeout(() => {
+          if (connectedPersonaRef.current === doctor.roomCode) {
+            void connectLive();
+          }
+        }, 50);
+      } else {
+        setMutedState(false);
+      }
+    },
+    [connectLive, disconnectLive, sendLivePrompt, setMessages, setMutedState, stopCamera, stopDictation]
+  );
+
+  // Return to silent muted standby (Gemini stays running, hears NOTHING, replies to NOTHING!)
+  const silenceToStandby = useCallback(
+    (standUp = false) => {
+      pendingWakePromptRef.current = null;
+      stopDictation();
+      stopCamera();
+      setMutedState(true);
+      setActiveSpeaker('none');
+      activeSpeakerRef.current = 'none';
       if (overlayRef.current === 'chatModal') {
         setOverlay(null);
       }
@@ -225,17 +416,20 @@ export default function HospitalExperience() {
         engineRef.current?.exitConsultation();
       }
     },
-    [disconnectLive, setMessages, stopCamera, stopDictation]
+    [setMutedState, stopCamera, stopDictation]
   );
 
   const handleGenerateRx = useCallback(async () => {
-    const doc = activeDoctorRef.current;
+    const doc =
+      activeSpeakerRef.current !== 'none' && activeSpeakerRef.current !== 'reception'
+        ? activeSpeakerRef.current
+        : null;
     if (!doc || isGeneratingRx || messages.length === 0) return;
     setIsGeneratingRx(true);
     setRxError(null);
     setRxStatus('Generating official prescription...');
     try {
-      const intake = patientIntake ?? WALK_IN;
+      const intake = patientIntakeRef.current ?? WALK_IN;
       const res = await fetch('/api/generate-prescription', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -286,7 +480,7 @@ export default function HospitalExperience() {
     } finally {
       setIsGeneratingRx(false);
     }
-  }, [isGeneratingRx, messages, patientIntake, selectedLanguage]);
+  }, [isGeneratingRx, messages, selectedLanguage]);
 
   useEffect(() => {
     generateRxRef.current = () => {
@@ -313,12 +507,14 @@ export default function HospitalExperience() {
     }
   }, []);
 
-  const startSessionRef = useRef(startDoctorSession);
-  const endSessionRef = useRef(endDoctorSession);
+  const wakeReceptionRef = useRef(activateReceptionVoice);
+  const wakeDoctorRef = useRef(activateDoctorVoice);
+  const silenceRef = useRef(silenceToStandby);
   useEffect(() => {
-    startSessionRef.current = startDoctorSession;
-    endSessionRef.current = endDoctorSession;
-  }, [startDoctorSession, endDoctorSession]);
+    wakeReceptionRef.current = activateReceptionVoice;
+    wakeDoctorRef.current = activateDoctorVoice;
+    silenceRef.current = silenceToStandby;
+  }, [activateReceptionVoice, activateDoctorVoice, silenceToStandby]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -330,26 +526,31 @@ export default function HospitalExperience() {
       onZone: setZone,
       onDoorHover: setDoorHover,
       onLookModeChange: setIsLookActive,
+      // Arriving at Reception -> NO modal popup! Wake live 3D Receptionist voice directly!
       onArrive: () => {
-        if (!checkedInRef.current) setOverlay((current) => current ?? 'reception');
+        wakeReceptionRef.current();
       },
-      // MODE 1: Walk through the doctor's door -> auto-connect & greet right inside the 3D room!
+      // Entering a doctor's room -> instantly switch to / wake that doctor's 3D live voice!
       onEnterRoom: (doctor) => {
         if (overlayRef.current === 'reception') setOverlay(null);
-        startSessionRef.current(doctor);
+        wakeDoctorRef.current(doctor);
       },
+      // Leaving a doctor's room -> return Gemini 4 Live to silent muted standby!
       onLeaveRoom: (roomCode) => {
         if (overlayRef.current === 'chatModal') return;
-        if (liveSessionRoomRef.current === roomCode) {
-          endSessionRef.current(false);
+        const current = activeSpeakerRef.current;
+        if (current !== 'none' && current !== 'reception' && current.roomCode === roomCode) {
+          silenceRef.current(false);
         }
       },
       onStaffTarget: setStaffTarget,
-      onOpenReception: () => setOverlay('reception'),
-      // MODE 2: Clicking doctor or pressing E seats the camera and opens the full Chat & Rx modal
+      // Clicking / right-clicking Receptionist wakes her live 3D voice (no popup!)
+      onOpenReception: () => {
+        wakeReceptionRef.current();
+      },
       onOpenConsultation: (doctor) => {
         seatedConsultationRef.current = true;
-        startSessionRef.current(doctor);
+        wakeDoctorRef.current(doctor);
         setOverlay('chatModal');
       },
       onFrame: handleFrame,
@@ -360,6 +561,17 @@ export default function HospitalExperience() {
       engineRef.current = null;
     };
   }, [handleFrame]);
+
+  // If the user walks away from Reception after checking in, silence & pre-warm the routed doctor!
+  useEffect(() => {
+    if (activeSpeaker !== 'reception') return;
+    if (zone && zone.id !== 'reception' && zone.id !== 'plaza' && zone.id !== 'lobby') {
+      silenceToStandby(false);
+      if (waypoint) {
+        prewarmDoctorStandby(waypoint);
+      }
+    }
+  }, [zone, activeSpeaker, waypoint, silenceToStandby, prewarmDoctorStandby]);
 
   const modalOpen = overlay !== null;
 
@@ -377,7 +589,11 @@ export default function HospitalExperience() {
       if (event.key.toLowerCase() !== 'e' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       if (isTyping(event.target)) return;
       event.preventDefault();
-      if (activeDoctorRef.current) {
+      if (activeSpeakerRef.current === 'reception') {
+        setOverlay('reception');
+        return;
+      }
+      if (activeSpeakerRef.current !== 'none') {
         setOverlay('chatModal');
         return;
       }
@@ -392,22 +608,30 @@ export default function HospitalExperience() {
   const clearWaypoint = useCallback(() => setWaypoint(null), []);
   const move = useCallback((key: MoveKey, down: boolean) => engineRef.current?.press(key, down), []);
 
-  const checkIn = useCallback((intake: PatientIntake, room: RoomCode) => {
-    checkedInRef.current = true;
-    setPatientIntake(intake);
-    setWaypoint(room);
-    setOverlay(null);
-  }, []);
+  const checkIn = useCallback(
+    (intake: PatientIntake, room: RoomCode) => {
+      patientIntakeRef.current = intake;
+      setPatientIntake(intake);
+      setWaypoint(room);
+      setOverlay(null);
+      silenceToStandby(false);
+      prewarmDoctorStandby(room);
+    },
+    [prewarmDoctorStandby, silenceToStandby]
+  );
 
-  const interactWith = useCallback((target: StaffTarget) => {
-    if (target.kind === 'reception') setOverlay('reception');
-    else {
-      startSessionRef.current(target.room.doctor);
-      engineRef.current?.consultDoctor(target.room.code);
-    }
-  }, []);
+  const interactWith = useCallback(
+    (target: StaffTarget) => {
+      if (target.kind === 'reception') {
+        wakeReceptionRef.current();
+      } else {
+        wakeDoctorRef.current(target.room.doctor);
+        engineRef.current?.consultDoctor(target.room.code);
+      }
+    },
+    []
+  );
 
-  // Returning from Mode 2 modal -> keeps live 3D voice & mouth running in Mode 1!
   const backTo3DRoom = useCallback(() => {
     setOverlay(null);
     if (seatedConsultationRef.current) {
@@ -416,7 +640,7 @@ export default function HospitalExperience() {
     }
   }, []);
 
-  const latestDoctorLine = useMemo(() => {
+  const latestSpeakerLine = useMemo(() => {
     const lastDoc = [...messages].reverse().find((m) => m.role === 'doctor' && m.text.trim());
     return lastDoc ? lastDoc.text.trim() : '';
   }, [messages]);
@@ -451,7 +675,7 @@ export default function HospitalExperience() {
         <HospitalHud
           zone={zone}
           destination={waypoint ? doctorByRoom(waypoint) : null}
-          staffTarget={modalOpen || activeDoctor ? null : staffTarget}
+          staffTarget={modalOpen || activeSpeaker !== 'none' ? null : staffTarget}
           isLookActive={isLookActive}
           onClearWaypoint={clearWaypoint}
           onInteract={interactWith}
@@ -469,10 +693,12 @@ export default function HospitalExperience() {
         />
       )}
 
-      {/* MODE 1: Live 3D In-Room Consultation Bar (auto-starts upon entering the doctor's room) */}
-      {ready && activeDoctor && overlay !== 'chatModal' && (
+      {/* MODE 1: Live 3D In-Room / Front-Desk Voice Bar (NO modal popup blocking the 3D scene!) */}
+      {ready && activeSpeaker !== 'none' && overlay !== 'chatModal' && overlay !== 'reception' && (
         <InRoomLiveBar
-          doctor={activeDoctor}
+          speakerName={activeSpeaker === 'reception' ? 'Receptionist' : activeSpeaker.name}
+          speakerSubtitle={activeSpeaker === 'reception' ? 'Front Desk · Live' : `${activeSpeaker.department} · 3D Live`}
+          isReception={activeSpeaker === 'reception'}
           isConnected={isConnected}
           isConnecting={isConnecting}
           isMuted={isMuted}
@@ -480,15 +706,20 @@ export default function HospitalExperience() {
           visualState={visualState}
           statusText={statusText}
           errorText={errorText}
-          latestDoctorLine={latestDoctorLine}
+          latestSpeakerLine={latestSpeakerLine}
           audioPlaybackBlocked={audioPlaybackBlocked}
           attachStreamToVideo={attachStreamToVideo}
           onUnlockAudio={() => void ensurePlaybackAudioContext()}
           onToggleMute={toggleMute}
           onToggleCamera={() => (isCameraActive ? stopCamera() : void startCamera())}
-          onOpenChatModal={() => setOverlay('chatModal')}
-          onReconnect={() => void connectLive()}
-          onEnd={() => endDoctorSession(true)}
+          onOpenChatModal={() =>
+            setOverlay(activeSpeaker === 'reception' ? 'reception' : 'chatModal')
+          }
+          onReconnect={() => {
+            if (activeSpeaker === 'reception') activateReceptionVoice();
+            else activateDoctorVoice(activeSpeaker);
+          }}
+          onEnd={() => silenceToStandby(true)}
         />
       )}
 
@@ -500,7 +731,10 @@ export default function HospitalExperience() {
           zone={zone}
           waypoint={waypoint}
           playerRef={planPlayerRef}
-          onSetWaypoint={setWaypoint}
+          onSetWaypoint={(room) => {
+            setWaypoint(room);
+            if (room) prewarmDoctorStandby(room);
+          }}
           onClose={closeOverlay}
         />
       )}
@@ -536,7 +770,7 @@ export default function HospitalExperience() {
           rxStatus={rxStatus}
           rxError={rxError}
           onBackTo3D={backTo3DRoom}
-          onEndConsultation={() => endDoctorSession(true)}
+          onEndConsultation={() => silenceToStandby(true)}
         />
       )}
 
