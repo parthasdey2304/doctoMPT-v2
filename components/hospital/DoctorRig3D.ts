@@ -117,8 +117,8 @@ export class DoctorRig3D {
   /** `elapsed` is the running clock in seconds; the character looks at `lookAt` when it is in view. */
   update(dt: number, elapsed: number, lookAt?: Readonly<THREE.Vector3>): void {
     this.updateMouth(dt);
-    this.updateBlink(dt);
     this.updateHead(dt, elapsed, lookAt);
+    this.updateBlink(dt);
 
     const breath = Math.sin(elapsed * 1.45 + this.phase);
     this.chest.scale.set(1 + breath * 0.003, 1 + breath * 0.0012, 1 + breath * 0.012);
@@ -129,6 +129,7 @@ export class DoctorRig3D {
   dispose(): void {
     this.object.removeFromParent();
     this.object.traverse((child) => {
+      if (child instanceof THREE.SkinnedMesh) child.skeleton.dispose();
       if (child instanceof THREE.Mesh) child.geometry.dispose();
     });
     for (const material of Object.values(this.materials)) material.dispose();
@@ -164,7 +165,8 @@ export class DoctorRig3D {
       this.blinkTime = 0;
     }
     this.blinkTime = Math.min(BLINK_SECONDS, this.blinkTime + dt);
-    const shut = Math.sin((this.blinkTime / BLINK_SECONDS) * Math.PI);
+    const t = this.blinkTime / BLINK_SECONDS;
+    const shut = t < 0.4 ? THREE.MathUtils.smoothstep(t, 0, 0.4) : 1 - THREE.MathUtils.smoothstep(t, 0.4, 1);
     // Lids follow the gaze slightly, as real ones do.
     const open = LID_OPEN + this.head.gazes[0].rotation.x * 0.5;
     for (const lid of this.head.upperLids) lid.rotation.x = open + (LID_SHUT - open) * shut;

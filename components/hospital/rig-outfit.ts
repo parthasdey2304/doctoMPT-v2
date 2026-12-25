@@ -1,9 +1,10 @@
 /** Torso, neck and layered clothing: shirt or scrubs, tie, lab coat or blazer, stethoscope and lanyard. */
 import * as THREE from 'three';
 import type { BodyShape, CharacterLook } from './DoctorBodyProfiles';
+import { chestRelief } from './visitor-builds';
 import type { RigMaterials } from './rig-materials';
 import {
-  Profile, bump, curveAt, ellipsoid, lerp, loft, loftProfile, mix, smoothstep, taperedTube, type Ring,
+  Profile, bump, curveAt, ellipsoid, lerp, loft, loftProfile, mix, rounded, smoothstep, taperedTube, type Ring,
   type SculptBatch,
 } from './rig-sculpt';
 
@@ -25,129 +26,93 @@ interface Jacket {
   button: number;
 }
 
-/** Bust depth/spread shared by all female doctors ONLY (leaves walking visitors and receptionist unchanged). */
-const FEMALE_DOCTOR_BUST_DEPTH = 0.068;
-const FEMALE_DOCTOR_BUST_SPREAD = 1.18;
-
-/** Fully clothed lifted bust contour: two cleanly separated forms with a subtle sternum valley, fuller below than above. */
-function bustRelief(depth: number, spread: number, fuller = false): ((x: number, y: number) => number) | null {
-  if (depth === 0) return null;
-  const centerY = fuller ? 1.298 : 1.305;
-  const lobeX = fuller ? 0.065 : 0.062;
-  const lobeW = fuller ? 0.038 : 0.034;
-  const valleyDepth = fuller ? 0.42 : 0.38;
-  const upperH = fuller ? 0.072 : 0.066;
-  const lowerH = fuller ? 0.051 : 0.043;
-  return (x, y) => {
-    const rise = y - centerY;
-    const lobe = (cx: number) => bump(x - cx, lobeW * spread);
-    // Slight negative sternum crease keeps the two forms distinct instead of merging into one mound
-    const valley = 1 - valleyDepth * bump(x, 0.025 * spread);
-    const vertical = bump(rise, (rise > 0 ? upperH : lowerH) * spread);
-    return depth * (lobe(lobeX) + lobe(-lobeX)) * valley * vertical;
-  };
-}
-
-function resolveBustParams(look: CharacterLook, body: BodyShape): { depth: number; spread: number; fuller: boolean } {
-  const isFemaleDoctor = look.role === 'doctor' && look.gender === 'female';
-  return isFemaleDoctor
-    ? { depth: FEMALE_DOCTOR_BUST_DEPTH, spread: FEMALE_DOCTOR_BUST_SPREAD, fuller: true }
-    : { depth: body.bust, spread: 1, fuller: false };
-}
-
 export function torsoSurface(body: BodyShape, look?: CharacterLook): Profile {
-  const params = look ? resolveBustParams(look, body) : { depth: body.bust, spread: 1, fuller: false };
-  return new Profile(body.torso, 2.35, bustRelief(params.depth, params.spread, params.fuller));
+  return new Profile(body.torso, 2.35, chestRelief(look?.gender === 'male' ? 0 : body.bust));
 }
 
-function createJacket(look: CharacterLook, body: BodyShape): Jacket {
+export function createJacket(look: CharacterLook, body: BodyShape): Jacket {
   const doctor = look.role === 'doctor';
-  const hem = doctor ? 0.64 : 0.84;
-  const [, hip, back, front] = body.torso[0];
-  const skirt: Ring[] = doctor
-    ? [[hem, hip + 0.054, back - 0.056, front + 0.044], [0.86, hip + 0.036, back - 0.04, front + 0.03]]
-    : [[hem, hip + 0.038, back - 0.046, front + 0.032]];
-  const upper = body.torso.filter(([y]) => y > 0.95).map(([y, w, b, f]): Ring => [y, w + 0.015, b - 0.015, f + 0.015]);
+  const female = look.gender === 'female';
+  const hem = doctor ? 0.665 : 0.856;
+  // Clearance includes the rear seat relief, with the grain falling vertically below the hip.
+  const skirt: Ring[] = female ? [
+    [0.665, 0.224, -0.181, 0.139], [0.8, 0.219, -0.176, 0.13], [0.863, 0.216, -0.174, 0.123],
+    [0.91, 0.211, -0.167, 0.121], [0.968, 0.193, -0.144, 0.115],
+  ] : [
+    [hem, 0.21, -0.158, 0.137], [0.81, 0.203, -0.153, 0.131], [0.895, 0.198, -0.148, 0.126],
+    [0.95, 0.187, -0.136, 0.123],
+  ];
+  const upper = body.torso.filter(([y]) => y > 0.97).map(([y, w, b, f]): Ring =>
+    [y, w + 0.016 + 0.006 * bump(y - 1.45, 0.034), b - 0.016, f + 0.017]);
   const color = doctor ? COAT_WHITE : BLAZER_TEAL;
-  const bust = resolveBustParams(look, body);
   return {
     surface: new Profile(
       [...skirt, ...upper],
       2.35,
-      bustRelief(bust.depth * 0.96, bust.spread * (bust.fuller ? 1.08 : 1.1), bust.fuller),
+      chestRelief(body.bust * 0.965),
     ),
     color,
     trim: mix(color, BLACK, doctor ? 0.16 : 0.3),
-    lapel: doctor ? mix(color, BLACK, 0.03) : new THREE.Color('#eef4f4'),
+    lapel: doctor ? new THREE.Color('#fafbfc') : new THREE.Color('#168083'),
     hem,
     gap: doctor
-      ? [[0.64, 0.36], [0.9, 0.27], [1.1, 0.27], [1.3, 0.5], [1.42, 0.74], [1.5, 1.0]]
-      : [[0.84, 0.16], [1.0, 0.04], [1.12, 0.03], [1.3, 0.36], [1.42, 0.66], [1.5, 1.0]],
-    button: doctor ? 1.12 : 1.1,
+      ? [[hem, 0.31], [0.99, 0.245], [1.14, 0.255], [1.3, 0.4], [1.42, 0.57], [1.51, 0.86]]
+      : [[hem, 0.085], [0.99, 0], [1.128, 0], [1.3, 0.253], [1.42, 0.47], [1.51, 0.8]],
+    button: doctor ? 1.12 : 1.128,
   };
 }
 
-/** Folded band round the neck: rises inside, rolls over the top and falls outside. */
-function collarBand(
-  baseY: number, height: number, radius: number, flare: number, opening: number, points: number,
-): THREE.BufferGeometry {
+/** Turn the collar back over the garment, with a short stand behind the neck. */
+function collar(surface: Profile, opening: number, baseY: number, rise: number): THREE.BufferGeometry {
   return loft((u, v) => {
     const angle = lerp(opening, TAU - opening, u);
-    const nearFront = bump(Math.min(angle, TAU - angle) - opening, 0.4);
-    const fall = Math.max(0, (v - 0.5) * 2);
-    const y = v <= 0.5 ? baseY + height * v * 2 : baseY + height - fall * (height * 0.85 + points * nearFront);
-    const r = radius + flare * Math.sin((fall * Math.PI) / 2) * (1 + nearFront * 0.5) + 0.003 * Math.sin(v * Math.PI);
-    return new THREE.Vector3(Math.sin(angle) * r, y, Math.cos(angle) * r * 0.97 - 0.012);
-  }, 48, 14);
+    const t = Math.min(1, v * 2);
+    const fall = Math.max(0, v * 2 - 1);
+    const p = surface.point(angle, baseY + t * 0.014, 0.003 + 0.006 * fall);
+    p.x *= 0.96 + 0.04 * t;
+    p.z *= 0.95 + 0.05 * t;
+    p.y += rise * t - (rise + 0.017) * fall;
+    return p;
+  }, 52, 8);
 }
 
 function addJacket(batch: SculptBatch, m: RigMaterials, jacket: Jacket): void {
   const { surface, color, trim, lapel, hem, gap, button } = jacket;
+  const drape = (angle: number, y: number) => 0.0025 * Math.sin(angle * 8) * (1 - smoothstep(y, hem, 1.02));
   batch.add(m.cloth, loft((u, v) => {
-    const y = lerp(hem, 1.51, v);
+    const y = lerp(hem, 1.51, Math.max(0, v * 64 - 1) / 63);
     const opening = curveAt(gap, y);
     const angle = lerp(opening, TAU - opening, u);
-    const fold = 0.0045 * Math.sin(angle * 9) * (1 - smoothstep(y, hem, 1.02));
-    return surface.point(angle, y, fold);
-  }, 88, 60), color);
-
-  // Rolled hem gives the open skirt some visible thickness.
-  const hemPoints = Array.from({ length: 33 }, (_, i) => {
-    const opening = curveAt(gap, hem);
-    const angle = lerp(opening, TAU - opening, i / 32);
-    return surface.point(angle, hem, 0.0045 * Math.sin(angle * 9));
-  });
-  batch.add(m.cloth, taperedTube(hemPoints, 72, 6, () => 0.0032), trim);
+    const p = surface.point(angle, y, drape(angle, y) - (v === 0 ? 0.005 : 0));
+    if (v === 0) p.y += 0.002;
+    return p;
+  }, 72, 64), color);
 
   for (const side of [-1, 1]) {
-    const edge = Array.from({ length: 16 }, (_, i) => {
-      const y = lerp(hem, 1.46, i / 15);
-      return surface.point(side * curveAt(gap, y), y, 0.001);
-    });
-    batch.add(m.cloth, taperedTube(edge, 48, 6, () => 0.0034), trim);
-
-    // Notched lapel folded back from the opening; the dip in its width is the notch.
-    const widthAt = (v: number) => {
-      const body = 0.02 + 0.4 * smoothstep(v, 0, 0.72);
-      if (v < 0.75) return body;
-      return v < 0.82 ? body * 0.58 : body * lerp(0.95, 0.6, (v - 0.82) / 0.18);
+    const facing = (y: number, outer: number) => {
+      const a = side * curveAt(gap, y);
+      return surface.point(a, y, drape(a, y) - outer * 0.004);
     };
+    batch.add(m.cloth, loft((u, v) => facing(lerp(hem, 1.506, v), u), 2, 54), trim);
     const lapelPoint = (across: number, v: number) => {
-      const y = lerp(button, 1.475, v);
-      const angle = curveAt(gap, y) - 0.02 + across * widthAt(v);
-      return surface.point(side * angle, y, 0.007 + 0.005 * Math.sin(Math.PI * across));
+      const y = lerp(button, 1.502, v);
+      const width = curveAt([[0, 0.016], [0.54, 0.36], [0.775, 0.49], [0.8, 0.25],
+        [0.835, 0.445], [1, 0.27]], v);
+      const angle = curveAt(gap, y) + across * width;
+      const roll = 0.0035 + 0.004 * Math.sin(Math.PI * across);
+      return surface.point(side * angle, y, roll);
     };
-    batch.add(m.cloth, loft((u, v) => lapelPoint(side === 1 ? u : 1 - u, v), 10, 44), lapel);
-    const rim = Array.from({ length: 45 }, (_, i) => lapelPoint(1, i / 44));
-    batch.add(m.cloth, taperedTube(rim, 90, 6, () => 0.0018), trim);
+    batch.add(m.cloth, loft((u, v) => lapelPoint(side === 1 ? u : 1 - u, v), 6, 48), lapel);
+    const rim = Array.from({ length: 49 }, (_, i) => lapelPoint(1, i / 48));
+    batch.add(m.cloth, taperedTube(rim, 74, 6, () => 0.00125), trim);
   }
-  batch.add(m.cloth, collarBand(1.49, 0.056, 0.084, 0.018, 1.0, 0.004), lapel);
+  batch.add(m.cloth, collar(surface, 0.84, 1.496, 0.009), lapel);
 }
 
 function patch(
   surface: Profile, fromAngle: number, toAngle: number, fromY: number, toY: number, lift: number,
 ): THREE.BufferGeometry {
-  return loft((u, v) => surface.point(lerp(fromAngle, toAngle, u), lerp(fromY, toY, v), lift), 12, 10);
+  return loft((u, v) => surface.point(lerp(fromAngle, toAngle, u), lerp(fromY, toY, v), lift), 8, 5);
 }
 
 function addPocketsAndButtons(batch: SculptBatch, m: RigMaterials, jacket: Jacket, doctor: boolean): void {
@@ -162,31 +127,38 @@ function addPocketsAndButtons(batch: SculptBatch, m: RigMaterials, jacket: Jacke
     if (doctor) batch.add(m.cloth, patch(surface, from, to, 0.79, top, 0.004), cloth);
     batch.add(m.cloth, seam(from, to, top), trim);
   }
-  for (const y of doctor ? [1.08, 0.98, 0.88] : [1.09, 1.02]) {
+  for (const y of doctor ? [1.08, 0.98, 0.88] : [1.072, 1.012]) {
     const p = surface.point(-(curveAt(gap, y) + (doctor ? 0.07 : -0.01)), y, 0.004);
     batch.add(m.gloss, ellipsoid(0.0065, 0.0065, 0.0028, p.x, p.y, p.z, 14), doctor ? new THREE.Color('#d5d9dd') : BLACK);
   }
   if (!doctor) return;
 
-  batch.add(m.cloth, patch(surface, 0.76, 1.12, 1.215, 1.3, 0.004), cloth);
-  batch.add(m.cloth, seam(0.76, 1.12, 1.3), trim);
-  for (const [angle, ink] of [[0.96, '#17407a'], [1.03, '#15181d']] as const) {
-    const p = surface.point(angle, 1.3, 0.008);
-    batch.add(m.gloss, new THREE.CapsuleGeometry(0.0036, 0.034, 4, 10).translate(p.x, p.y, p.z), new THREE.Color(ink));
+  const pocket = patch(surface, 0.79, 1.23, 1.213, 1.302, 0.004);
+  batch.add(m.cloth, pocket, cloth);
+  batch.add(m.cloth, seam(0.79, 1.23, 1.302), trim);
+  for (const [angle, ink] of [[0.968, '#17407a'], [1.072, '#252833']] as const) {
+    const pen = Array.from({ length: 8 }, (_, i) => surface.point(angle, 1.293 + i * 0.0048, 0.008));
+    batch.add(m.gloss, taperedTube(pen, 10, 8, rounded(0.0036, 0.12)), new THREE.Color(ink));
+    batch.add(m.metal, taperedTube(pen.slice(2, 7).map(p => p.clone().add(new THREE.Vector3(0.003, 0, 0.002))),
+      6, 6, () => 0.0008), STEEL);
   }
-  batch.add(m.gloss, patch(surface, -1.1, -0.8, 1.255, 1.29, 0.007), new THREE.Color('#fafbfc'));
-  batch.add(m.gloss, patch(surface, -1.1, -0.8, 1.284, 1.291, 0.0085), new THREE.Color('#0d9488'));
+  const label = (a: number, b: number, y: number, h: number, lift: number, ink: string) =>
+    batch.add(m.gloss, patch(surface, a, b, y, y + h, lift), new THREE.Color(ink));
+  label(-1.24, -0.81, 1.254, 0.039, 0.007, '#fafbfc');
+  label(-1.24, -0.81, 1.285, 0.008, 0.008, '#0d9488');
+  label(-1.18, -0.86, 1.273, 0.004, 0.008, '#253856');
+  label(-1.18, -0.96, 1.264, 0.002, 0.008, '#6a7989');
 }
 
 function addTop(batch: SculptBatch, m: RigMaterials, look: CharacterLook, shirt: Profile, neckRadius: number): void {
   const color = new THREE.Color(look.topColor);
   const trim = mix(color, BLACK, 0.22);
-  batch.add(m.cloth, loftProfile(shirt, 0.98, 1.525, 88, 60), color);
+  batch.add(m.cloth, loftProfile(shirt, 1.008, 1.522, 48, 36), color);
 
   const openNeck = look.top === 'scrubs' || look.top === 'blouse';
   if (openNeck) {
     // Shallow V: skin shows only at the collar, well above the chest.
-    const point = look.top === 'scrubs' ? 1.415 : 1.445;
+    const point = look.top === 'scrubs' ? 1.407 : 1.428;
     const half = (v: number) => 0.002 + 0.042 * v;
     batch.add(m.skin, loft((u, v) => shirt.at((u * 2 - 1) * half(v), lerp(point, 1.522, v), 0.0025), 14, 12),
       new THREE.Color(look.skin));
@@ -195,8 +167,16 @@ function addTop(batch: SculptBatch, m: RigMaterials, look: CharacterLook, shirt:
       batch.add(m.cloth, taperedTube(border, 24, 8, () => 0.0042), look.top === 'scrubs' ? trim : color);
     }
   }
-  if (look.top !== 'scrubs') {
-    batch.add(m.cloth, collarBand(1.497, 0.036, neckRadius + 0.006, 0.02, openNeck ? 0.62 : 0.1, 0.026), color);
+  if (!openNeck) {
+    batch.add(m.cloth, collar(shirt, 0.155, 1.505, 0.004), color);
+    for (const side of [-1, 1]) {
+      batch.add(m.cloth, loft((u, v) => {
+        const t = side === 1 ? u : 1 - u;
+        const x = lerp(0.034, lerp(0.009, neckRadius + 0.012, t), v);
+        const y = lerp(1.453, 1.507 - t * 0.017, v);
+        return shirt.at(side * x, y, 0.006 + 0.004 * Math.sin(Math.PI * t));
+      }, 8, 14), mix(color, COAT_WHITE, 0.043));
+    }
   }
   if (look.top === 'shirtTie') {
     const tie = new THREE.Color(look.tieColor ?? '#1b2a4a');
@@ -204,14 +184,14 @@ function addTop(batch: SculptBatch, m: RigMaterials, look: CharacterLook, shirt:
       const tip = v < 0.08 ? lerp(0.12, 1, v / 0.08) : 1;
       const half = lerp(0.037, 0.014, v) * tip;
       return shirt.at((u * 2 - 1) * half, lerp(1.04, 1.485, v), 0.006 + 0.003 * Math.cos((u - 0.5) * Math.PI));
-    }, 10, 36), (x, y) => (Math.sin((x + y) * 210) > 0.86 ? mix(tie, COAT_WHITE, 0.22) : tie));
+    }, 10, 36), (x, y) => mix(tie, BLACK, 0.18 * bump(x, 0.005) * bump(y - 1.45, 0.04)));
     const knot = shirt.at(0, 1.49, 0.007);
     batch.add(m.cloth, ellipsoid(0.017, 0.017, 0.011, knot.x, knot.y, knot.z + 0.002), tie);
     return;
   }
   if (look.top === 'scrubs') return;
   const placketTop = openNeck ? 1.44 : 1.49;
-  batch.add(m.cloth, loft((u, v) => shirt.at((u * 2 - 1) * 0.012, lerp(1.0, placketTop, v), 0.0025), 6, 32), mix(color, BLACK, 0.06));
+  batch.add(m.cloth, loft((u, v) => shirt.at((u * 2 - 1) * 0.012, lerp(1.034, placketTop, v), 0.0025), 6, 32), mix(color, BLACK, 0.06));
   for (let y = 1.06; y < placketTop - 0.02; y += 0.078) {
     const p = shirt.at(0, y, 0.004);
     batch.add(m.gloss, ellipsoid(0.0045, 0.0045, 0.0022, p.x, p.y, p.z, 12), trim);
@@ -221,48 +201,74 @@ function addTop(batch: SculptBatch, m: RigMaterials, look: CharacterLook, shirt:
 /** Tubing over the back of the collar: chest piece on the right breast, steel binaurals on the left. */
 function addStethoscope(batch: SculptBatch, m: RigMaterials, coat: Profile): void {
   const tubing = new THREE.Color('#1c222b');
-  const back = [
-    new THREE.Vector3(0.105, 1.53, -0.05), new THREE.Vector3(0.066, 1.545, -0.108), new THREE.Vector3(0, 1.548, -0.126),
-    new THREE.Vector3(-0.066, 1.545, -0.108), new THREE.Vector3(-0.105, 1.53, -0.05),
-  ];
-  const front = (side: number) => [
-    coat.point(side * 0.62, 1.26, 0.02), coat.point(side * 0.68, 1.34, 0.021), coat.point(side * 0.82, 1.42, 0.023),
-    coat.point(side * 1.12, 1.485, 0.024),
-  ];
-  batch.add(m.gloss, taperedTube([...front(1), ...back, ...front(-1).reverse()], 130, 10, () => 0.0046), tubing);
+  const rest = (a: number, y: number, lift: number) =>
+    coat.point(a, y).addScaledVector(coat.normal(a, y), lift);
+  const front = (side: number) => Array.from({ length: 26 }, (_, i) => {
+    const t = i / 25;
+    const y = lerp(1.253, 1.486, t);
+    const a = 0.54 + 0.19 * t + 0.36 * t ** 5;
+    // Track the lapel through the entire shoulder and chest curve.
+    return rest(side * a, y, 0.013 - 0.005 * t ** 6);
+  });
+  const back = Array.from({ length: 28 }, (_, i) => {
+    const t = i / 27;
+    const angle = lerp(1.18, TAU - 1.18, t);
+    return rest(angle, 1.488 + 0.002 * Math.sin(Math.PI * t), 0.007);
+  });
+  batch.add(m.gloss, taperedTube([...front(1), ...back, ...front(-1).reverse()], 120, 8, () => 0.0045), tubing);
 
-  const angle = -0.6;
-  const disc = coat.point(angle, 1.222, 0.018);
-  const place = (geometry: THREE.BufferGeometry) => geometry
-    .rotateX(Math.PI / 2).rotateY(angle).translate(disc.x, disc.y, disc.z);
-  batch.add(m.metal, place(new THREE.CylinderGeometry(0.0205, 0.022, 0.01, 32)), STEEL);
-  batch.add(m.gloss, place(new THREE.CylinderGeometry(0.0165, 0.0165, 0.0125, 32)), new THREE.Color('#e4e7ea'));
-  batch.add(m.metal, taperedTube([coat.point(-0.62, 1.262, 0.02), coat.point(-0.61, 1.238, 0.021)], 6, 10, () => 0.0058), STEEL);
+  const angle = -0.531;
+  const y = 1.217;
+  const axis = coat.normal(angle, y);
+  const disc = rest(angle, y, 0.01);
+  const place = (geometry: THREE.BufferGeometry, lift = 0) => {
+    const p = disc.clone().addScaledVector(axis, lift);
+    return geometry.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis))
+      .translate(p.x, p.y, p.z);
+  };
+  batch.add(m.metal, place(new THREE.CylinderGeometry(0.02, 0.021, 0.01, 28)), STEEL);
+  batch.add(m.gloss, place(new THREE.CylinderGeometry(0.0165, 0.0165, 0.002, 28), 0.0055), new THREE.Color('#47505c'));
+  batch.add(m.metal, place(new THREE.CylinderGeometry(0.0135, 0.0135, 0.002, 28), 0.0065), STEEL);
+  batch.add(m.metal, taperedTube([front(-1)[0], rest(-0.535, 1.24, 0.014), disc], 10, 8, () => 0.0052), STEEL);
 
-  const fork = coat.point(0.62, 1.262, 0.02);
-  for (const spread of [-0.13, 0.13]) {
-    const tip = coat.point(0.62 + spread * 0.7, 1.142, 0.024);
-    batch.add(m.metal, taperedTube([fork, coat.point(0.62 + spread, 1.205, 0.022), tip], 20, 8, () => 0.0026), STEEL);
-    batch.add(m.gloss, ellipsoid(0.0055, 0.0065, 0.0055, tip.x, tip.y, tip.z, 12), BLACK);
+  const fork = front(1)[0];
+  for (const spread of [-0.18, 0.18]) {
+    const stem = Array.from({ length: 13 }, (_, i) => {
+      const t = i / 12;
+      return rest(0.54 + spread * Math.sin(t * 2.65), 1.253 - t * 0.114, 0.0145);
+    });
+    const tip = stem[12];
+    batch.add(m.metal, taperedTube(stem, 20, 8, () => 0.0026), STEEL);
+    batch.add(m.gloss, ellipsoid(0.005, 0.0065, 0.005, tip.x, tip.y, tip.z, 10), BLACK);
   }
+  batch.add(m.gloss, ellipsoid(0.006, 0.009, 0.006, fork.x, fork.y, fork.z, 12), tubing);
 }
 
-function addLanyard(batch: SculptBatch, m: RigMaterials, jacket: Profile): void {
-  const ribbon = new THREE.Color('#0b3f45');
+function addLanyard(batch: SculptBatch, m: RigMaterials, jacket: Profile, look: CharacterLook): void {
+  const ribbon = new THREE.Color('#123d49');
   for (const side of [-1, 1]) {
-    batch.add(m.cloth, taperedTube([
-      new THREE.Vector3(side * 0.062, 1.512, 0.012), jacket.at(side * 0.058, 1.45, 0.014),
-      jacket.at(side * 0.042, 1.33, 0.012), jacket.at(side * 0.004, 1.19, 0.016),
-    ], 40, 6, () => 0.0032), ribbon);
+    batch.add(m.cloth, loft((u, v) => {
+      const y = lerp(1.188, 1.506, v);
+      const x = side * (0.004 + 0.059 * v) + (u - 0.5) * 0.01;
+      return jacket.at(x, y, 0.013);
+    }, 4, 40), ribbon);
   }
   const clip = jacket.at(0, 1.185, 0.016);
   batch.add(m.metal, ellipsoid(0.006, 0.01, 0.004, clip.x, clip.y, clip.z, 12), STEEL);
-  const card = (half: number, from: number, to: number, lift: number) => loft(
-    (u, v) => jacket.at((u * 2 - 1) * half, lerp(from, to, v), lift), 8, 8,
-  );
-  batch.add(m.cloth, card(0.027, 1.1, 1.178, 0.017), new THREE.Color('#fbfcfd'));
-  batch.add(m.cloth, card(0.027, 1.163, 1.178, 0.018), BLAZER_TEAL);
-  batch.add(m.cloth, card(0.011, 1.128, 1.155, 0.018), new THREE.Color('#c0926f'));
+  // A rigid ID holder hung from the clip. Portrait, hospital cross and type bars
+  // are inset into the same plane so they remain legible in profile.
+  const card = (x: number, y: number, w: number, h: number, depth: number, color: string) =>
+    batch.add(m.gloss, new THREE.BoxGeometry(w, h, 0.001).translate(x, y, clip.z + depth), new THREE.Color(color));
+  card(0, 1.137, 0.06, 0.083, 0, '#f4f8fa');
+  card(0, 1.17, 0.06, 0.016, 0.0012, '#138585');
+  card(-0.019, 1.17, 0.01, 0.003, 0.0024, '#ffffff');
+  card(-0.019, 1.17, 0.003, 0.01, 0.0026, '#ffffff');
+  card(0, 1.141, 0.029, 0.033, 0.0012, '#bfd5dc');
+  card(0, 1.13, 0.022, 0.009, 0.0024, '#187374');
+  batch.add(m.gloss, ellipsoid(0.009, 0.011, 0.0008, 0, 1.145, clip.z + 0.0026, 12), new THREE.Color(look.hair));
+  batch.add(m.gloss, ellipsoid(0.007, 0.009, 0.0008, 0, 1.143, clip.z + 0.0035, 12), new THREE.Color(look.skin));
+  card(0, 1.116, 0.038, 0.003, 0.0012, '#18344a');
+  card(0, 1.107, 0.025, 0.002, 0.0012, '#66808b');
 }
 
 /** Everything that breathes with the chest. */
@@ -272,13 +278,13 @@ export function addTorso(batch: SculptBatch, m: RigMaterials, look: CharacterLoo
   const skin = new THREE.Color(look.skin);
   const shade = mix(skin, new THREE.Color('#3a1c14'), 0.22);
   // Darkens under the chin, where the baked lights cannot cast a shadow.
-  batch.add(m.skin, loftProfile(new Profile(body.neck, 2.1), 1.46, 1.6, 40, 14),
+  batch.add(m.skin, loftProfile(new Profile(body.neck, 2.1), 1.46, 1.6, 28, 10),
     (_x, y) => mix(skin, shade, smoothstep(y, 1.5, 1.56)));
   addTop(batch, m, look, torsoSurface(body, look), body.neck[1][1]);
   addJacket(batch, m, jacket);
   addPocketsAndButtons(batch, m, jacket, doctor);
   if (doctor) addStethoscope(batch, m, jacket.surface);
-  else addLanyard(batch, m, jacket.surface);
+  else addLanyard(batch, m, jacket.surface, look);
 }
 
 export function jacketColors(look: CharacterLook): { sleeve: THREE.Color; cuff: THREE.Color } {

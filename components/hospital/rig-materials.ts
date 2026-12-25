@@ -16,11 +16,11 @@ export function createRigMaterials(): RigMaterials {
   const vertexColors = true;
   const side = THREE.DoubleSide;
   return {
-    skin: new THREE.MeshStandardMaterial({ vertexColors, roughness: 0.6 }),
-    cloth: new THREE.MeshStandardMaterial({ vertexColors, side, roughness: 0.88 }),
-    hair: new THREE.MeshStandardMaterial({ vertexColors, side, roughness: 0.5 }),
-    gloss: new THREE.MeshStandardMaterial({ vertexColors, roughness: 0.18 }),
-    metal: new THREE.MeshStandardMaterial({ vertexColors, roughness: 0.28, metalness: 0.85 }),
+    skin: new THREE.MeshStandardMaterial({ vertexColors, roughness: 0.68 }),
+    cloth: new THREE.MeshStandardMaterial({ vertexColors, side, roughness: 0.82 }),
+    hair: new THREE.MeshStandardMaterial({ vertexColors, side, roughness: 0.42 }),
+    gloss: new THREE.MeshStandardMaterial({ vertexColors, roughness: 0.24 }),
+    metal: new THREE.MeshStandardMaterial({ vertexColors, roughness: 0.28, metalness: 0.64 }),
     sparkle: new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }),
   };
 }
