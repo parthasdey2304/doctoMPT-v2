@@ -241,7 +241,12 @@ class Visitor implements Vec2 {
     return this.route[0]?.role === 'stair' || (this.y > 0.08 && this.y < FIRST_FLOOR_Y - 0.08);
   }
 
-  /** Immediately vacate a consultation chamber when Reception assigns it to the user. */
+  /** True when entering/exiting a doctor chamber or lounge seat so the corridor wall clamp never traps them outside the open door. */
+  get isPassingThroughDoor(): boolean {
+    return this.mode === 'to-seat' || this.mode === 'leaving-seat';
+  }
+
+  /** Immediately vacate a consultation chamber when Reception assigns it to the player OR when the player enters it. */
   vacateIfRoom(roomCode: RoomCode): void {
     if (this.seat?.roomCode === roomCode) {
       if (this.mode === 'seated' || this.mode === 'sitting-down') {
@@ -251,11 +256,18 @@ class Visitor implements Vec2 {
         const loungeNode = this.seat.loungeNode;
         const bypass = this.seat.bypass;
         const exitNode = this.seat.exitNode;
+        const alreadyInside = Math.abs(this.x) > 6.4;
         this.seat.occupant = null;
         this.seat = null;
-        this.node = loungeNode;
-        this.seatPath = exitNode ? [bypass, exitNode] : [bypass];
-        this.mode = 'leaving-seat';
+        if (alreadyInside) {
+          this.node = loungeNode;
+          this.seatPath = exitNode ? [bypass, exitNode] : [bypass];
+          this.mode = 'leaving-seat';
+        } else {
+          // Still outside the glass door: turn away cleanly without stepping inside
+          this.mode = 'walking';
+          this.route = findRoute(this.node, 'out-w');
+        }
       }
       return;
     }
@@ -266,13 +278,13 @@ class Visitor implements Vec2 {
   }
 
   /** People still inside visit lounges, ground-floor doctors, AND climb the stairs to First Floor rooms 301/302! */
-  private planNext(seats: readonly LoungeSeat[], reservedRoom: RoomCode | null): void {
+  private planNext(seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): void {
     const here = WAYPOINTS.get(this.node) as Waypoint;
-    const freeSeats = seats.filter((s) => !s.occupant && s.roomCode !== reservedRoom);
+    const freeSeats = seats.filter((s) => !s.occupant && (!s.roomCode || !blockedRooms.has(s.roomCode)));
 
-    // Actively send visitors up to the First Floor and into non-reserved doctor chambers
+    // Actively send visitors up to the First Floor and into non-blocked doctor chambers
     const freeDoctorRooms = freeSeats.filter((s) => s.kind === 'doctor' && s.loungeNode !== here.id);
-    if (here.role !== 'outside' && freeDoctorRooms.length > 0 && Math.random() < 0.34) {
+    if (here.role !== 'outside' && freeDoctorRooms.length > 0 && Math.random() < 0.36) {
       const pick = freeDoctorRooms[Math.floor(Math.random() * freeDoctorRooms.length)];
       this.route = findRoute(this.node, pick.loungeNode);
       return;
@@ -289,8 +301,8 @@ class Visitor implements Vec2 {
 
     // Encourage stair traffic to First Floor rooms from ground floor even if just visiting
     if (here.floor === 0 && here.role !== 'outside' && Math.random() < 0.3) {
-      const upperTargets = ['door-301', 'door-302', '1f-landing'].filter(
-        (id) => id !== `door-${reservedRoom ?? ''}`,
+      const upperTargets = (['door-301', 'door-302', '1f-landing'] as const).filter(
+        (id) => !(id === 'door-301' && blockedRooms.has('301')) && !(id === 'door-302' && blockedRooms.has('302')),
       );
       if (upperTargets.length > 0) {
         this.route = findRoute(this.node, upperTargets[Math.floor(Math.random() * upperTargets.length)]);
@@ -302,23 +314,32 @@ class Visitor implements Vec2 {
     const goals = [...WAYPOINTS.values()].filter((w) =>
       leaving
         ? w.role === 'outside'
-        : w.role !== 'outside' && w.role !== 'transit' && w.role !== 'stair' && w.id !== here.id && w.id !== `door-${reservedRoom ?? ''}`,
+        : w.role !== 'outside' &&
+          w.role !== 'transit' &&
+          w.role !== 'stair' &&
+          w.id !== here.id &&
+          !(w.id.startsWith('door-') && blockedRooms.has(w.id.slice(5) as RoomCode)),
     );
     if (goals.length === 0) return;
     this.route = findRoute(this.node, goals[Math.floor(Math.random() * goals.length)].id);
   }
 
-  private tryClaimSeat(loungeNode: string, seats: readonly LoungeSeat[], reservedRoom: RoomCode | null): boolean {
-    const open = seats.filter((s) => s.loungeNode === loungeNode && !s.occupant && s.roomCode !== reservedRoom);
+  private tryClaimSeat(loungeNode: string, seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): boolean {
+    const open = seats.filter(
+      (s) => s.loungeNode === loungeNode && !s.occupant && (!s.roomCode || !blockedRooms.has(s.roomCode)),
+    );
     if (open.length === 0) return false;
     const chosen = open[Math.floor(Math.random() * open.length)];
     // Keep at most 3 doctor rooms occupied at once so the clinic feels lively yet never completely full
     if (chosen.kind === 'doctor') {
       const occupiedDoctors = seats.filter((s) => s.kind === 'doctor' && s.occupant !== null).length;
-      if (occupiedDoctors >= 3 || Math.random() > 0.72) return false;
+      if (occupiedDoctors >= 3 || Math.random() > 0.78) return false;
       chosen.occupant = this;
       this.seat = chosen;
-      this.seatPath = [chosen.bypass, chosen.approach, chosen.seat];
+      // Walk dead-center through the open sliding glass door (exitNode -> bypass -> approach -> seat)
+      this.seatPath = chosen.exitNode
+        ? [chosen.exitNode, chosen.bypass, chosen.approach, chosen.seat]
+        : [chosen.bypass, chosen.approach, chosen.seat];
       this.mode = 'to-seat';
       return true;
     }
@@ -343,7 +364,7 @@ class Visitor implements Vec2 {
     return { moving: 1, facing: Math.atan2(dx, dz), arrived: dist - step <= stopDist };
   }
 
-  update(dt: number, others: readonly Vec2[], seats: readonly LoungeSeat[], reservedRoom: RoomCode | null): void {
+  update(dt: number, others: readonly Vec2[], seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): void {
     this.elapsed += dt;
     let moving = 0;
     let facing = this.heading;
@@ -428,7 +449,7 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.mode = 'walking';
-        this.planNext(seats, reservedRoom);
+        this.planNext(seats, blockedRooms);
       }
       this.applyPose(dt, moving, facing);
       return;
@@ -445,7 +466,7 @@ class Visitor implements Vec2 {
       const look = WAYPOINTS.get(this.node)?.lookAt;
       if (look) facing = Math.atan2(look.x - this.x, look.z - this.z);
     } else if (!target) {
-      this.planNext(seats, reservedRoom);
+      this.planNext(seats, blockedRooms);
       this.bestDist = Infinity;
       this.stuckTime = 0;
     } else {
@@ -509,14 +530,14 @@ class Visitor implements Vec2 {
 
       const arriveDist = climbingStair ? 0.45 : target.role === 'transit' ? 0.95 : 0.55;
       if (rawDist < arriveDist || (!climbingStair && target.role === 'transit' && crowded >= 1 && rawDist < 1.35)) {
-        this.arrive(target, seats, reservedRoom);
+        this.arrive(target, seats, blockedRooms);
         this.bestDist = Infinity;
         this.stuckTime = 0;
       } else if (this.stuckTime > 2.2) {
         if (target.role === 'transit' && this.route.length > 1) {
-          this.arrive(target, seats, reservedRoom);
+          this.arrive(target, seats, blockedRooms);
         } else {
-          this.planNext(seats, reservedRoom);
+          this.planNext(seats, blockedRooms);
         }
         this.bestDist = Infinity;
         this.stuckTime = 0;
@@ -559,13 +580,13 @@ class Visitor implements Vec2 {
     this.applyPose(dt, moving, facing);
   }
 
-  private arrive(target: Waypoint, seats: readonly LoungeSeat[], reservedRoom: RoomCode | null): void {
+  private arrive(target: Waypoint, seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): void {
     this.node = target.id;
     this.floor = target.floor;
     this.y = target.floor === 1 ? FIRST_FLOOR_Y : 0;
     this.route.shift();
     if (this.route.length === 0) {
-      if (this.tryClaimSeat(target.id, seats, reservedRoom)) return;
+      if (this.tryClaimSeat(target.id, seats, blockedRooms)) return;
       this.pause = target.role === 'outside' ? 1 + Math.random() * 3 : 3 + Math.random() * 6;
     }
   }
@@ -659,6 +680,7 @@ export class VisitorCrowd {
   readonly visitors: Visitor[];
   private readonly seats: LoungeSeat[] = makeSeats();
   private reservedRoom: RoomCode | null = null;
+  private playerRoom: RoomCode | null = null;
   private readonly shadowGeometry = new THREE.PlaneGeometry(0.85, 0.85).rotateX(-Math.PI / 2);
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
 
@@ -690,7 +712,20 @@ export class VisitorCrowd {
     }
   }
 
+  /** Whenever the player is inside ANY doctor chamber, no other visitor can enter or remain inside it. */
+  setPlayerRoom(roomCode: RoomCode | null): void {
+    this.playerRoom = roomCode;
+    if (!roomCode) return;
+    for (const visitor of this.visitors) {
+      visitor.vacateIfRoom(roomCode);
+    }
+  }
+
   update(dt: number, player: Vec2 & { y?: number }): void {
+    const blockedRooms = new Set<RoomCode>();
+    if (this.reservedRoom) blockedRooms.add(this.reservedRoom);
+    if (this.playerRoom) blockedRooms.add(this.playerRoom);
+
     const playerY = player.y ?? 0;
     this.visitors.forEach((visitor, i) => {
       // Only compare walkers on the same elevation/floor so ground & first-floor visitors never push each other
@@ -703,12 +738,14 @@ export class VisitorCrowd {
           others.push(other);
         }
       }
-      visitor.update(dt, others, this.seats, this.reservedRoom);
+      visitor.update(dt, others, this.seats, blockedRooms);
     });
 
-    // 2-pass symmetric hard separation solver (same floor only!) so NO two walkers ever overlap or pass inside each other
+    // 2-pass symmetric hard separation solver (same floor only!) so NO two walkers ever overlap or pass inside each other.
+    // Crucially: visitors entering/leaving a doctor chamber (`isPassingThroughDoor`) bypass the corridor ±5.9 X wall clamp
+    // so they walk smoothly straight through the open sliding glass door instead of getting pinned outside!
     const MIN_GAP = 0.78;
-    const isWalker = (v: Visitor) => !v.isSeatedOrTransitioning && !v.isOnStairs;
+    const isWalker = (v: Visitor) => !v.isSeatedOrTransitioning && !v.isOnStairs && !v.isPassingThroughDoor;
     for (let pass = 0; pass < 2; pass += 1) {
       for (let i = 0; i < this.visitors.length; i += 1) {
         const a = this.visitors[i];
@@ -728,7 +765,7 @@ export class VisitorCrowd {
           b.x += nx * push;
           b.z += nz * push;
         }
-        // Keep separated walkers inside corridor glass walls & clear of stair rails on both floors
+        // Keep free corridor walkers clear of glass walls & stair rails (never affects visitors entering/leaving a room!)
         if (a.z < 2.6 && a.z > -13.6) {
           a.x = Math.max(-5.9, Math.min(5.9, a.x));
           if (a.z < -2.2 && a.z > -9.2 && Math.abs(a.x) < 2.55) {

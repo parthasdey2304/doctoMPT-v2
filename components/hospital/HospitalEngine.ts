@@ -450,6 +450,8 @@ export class HospitalEngine {
     if (room === this.activeRoom) return;
     const left = this.activeRoom;
     this.activeRoom = room;
+    // Keep whichever room the player is physically inside strictly exclusive to the player
+    this.crowd.setPlayerRoom(room?.code ?? null);
     if (left) this.callbacks.onLeaveRoom?.(left.code);
     if (room) this.callbacks.onEnterRoom?.(room.doctor);
   }
