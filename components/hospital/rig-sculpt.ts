@@ -76,6 +76,13 @@ export class Profile {
     return new THREE.Vector3(x, y, z);
   }
 
+  /** Direction perpendicular to the finished surface, including any sculpted relief. */
+  normal(angle: number, y: number): THREE.Vector3 {
+    const across = this.point(angle + 0.006, y).sub(this.point(angle - 0.006, y));
+    const up = this.point(angle, y + 0.0005).sub(this.point(angle, y - 0.0005));
+    return across.cross(up).normalize();
+  }
+
   /** Point on the front half at a given x. */
   at(x: number, y: number, lift = 0): THREE.Vector3 {
     const reach = Math.min(1, Math.abs(x) / Math.max(1e-4, this.sample(y, 1)));
@@ -115,15 +122,20 @@ export function weldAll(geometries: THREE.BufferGeometry[]): THREE.BufferGeometr
 export function loft(
   surface: (u: number, v: number) => THREE.Vector3, segments: number, rows: number,
 ): THREE.BufferGeometry {
-  const points = Array.from({ length: rows + 1 }, (_, row) => new THREE.Vector2(1, row));
-  const geometry = new THREE.LatheGeometry(points, segments);
-  const position = geometry.getAttribute('position');
+  const vertices = new Float32Array((segments + 1) * (rows + 1) * 3);
+  const indices: number[] = [];
   for (let i = 0; i <= segments; i += 1) {
     for (let j = 0; j <= rows; j += 1) {
-      const p = surface(i / segments, j / rows);
-      position.setXYZ(i * (rows + 1) + j, p.x, p.y, p.z);
+      const a = i * (rows + 1) + j;
+      surface(i / segments, j / rows).toArray(vertices, a * 3);
+      if (i === segments || j === rows) continue;
+      const b = a + rows + 1;
+      indices.push(a, b, a + 1, b, b + 1, a + 1);
     }
   }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+  geometry.setIndex(indices);
   return weld(geometry);
 }
 
