@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SavedConsultation, PrescriptionData } from '@/types/consultation';
 import { getSupabaseAdminClient } from '@/lib/supabase';
+import {
+  isFirebaseConfigured,
+  listConsultationsFromFirestore,
+  saveConsultationToFirestore,
+} from '@/lib/firebase-db';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -53,6 +58,17 @@ function extractClientIp(req: NextRequest): string {
 
 export async function GET() {
   try {
+    // 1. Primary: Firebase Cloud Firestore
+    if (isFirebaseConfigured()) {
+      try {
+        const consultations = await listConsultationsFromFirestore();
+        return NextResponse.json({ consultations, source: 'firebase' });
+      } catch (fbErr: any) {
+        console.warn('Firebase Firestore query failed, falling back:', fbErr?.message || fbErr);
+      }
+    }
+
+    // 2. Legacy fallback: Supabase PostgreSQL
     const supabase = getSupabaseAdminClient();
     if (supabase) {
       const { data: records, error } = await supabase
@@ -297,10 +313,46 @@ export async function POST(req: NextRequest) {
 
     let recordId = `rx_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     let createdAt = new Date().toISOString();
+    let savedToFirebase = false;
     let savedToSupabase = false;
 
-    // Supabase Relational Persistence
-    const supabase = getSupabaseAdminClient();
+    const draftRecord: SavedConsultation = {
+      id: recordId,
+      createdAt,
+      patientName: patName,
+      patientAge: patAge,
+      primaryCondition: resolvedPrimaryCondition,
+      chiefComplaint: resolvedChiefComplaint,
+      symptoms: resolvedSymptoms,
+      clinicalImpression: resolvedClinicalImpression,
+      doctorNotes: resolvedDoctorNotes,
+      clinicalPrompt: resolvedClinicalPrompt || undefined,
+      language: resolvedLanguage,
+      voiceProfile: resolvedVoice,
+      audioDevice: resolvedAudioDevice,
+      clientIp,
+      userAgent,
+      status: 'completed',
+      transcript,
+      prescription: resolvedPrescription,
+      physicalPrescription: physicalPrescription || undefined,
+      labReport: labReport || undefined,
+    };
+
+    // 1. Primary: Firebase Cloud Firestore (stores metadata + prescription + .webp photos in transcripts subcollection)
+    if (isFirebaseConfigured()) {
+      try {
+        const saved = await saveConsultationToFirestore(draftRecord);
+        recordId = saved.id;
+        createdAt = saved.createdAt;
+        savedToFirebase = true;
+      } catch (fbErr) {
+        console.error('Exception during Firebase Firestore save:', fbErr);
+      }
+    }
+
+    // 2. Legacy fallback: Supabase Relational Persistence (only if Firebase did not save)
+    const supabase = !savedToFirebase ? getSupabaseAdminClient() : null;
     if (supabase) {
       try {
         // 1. Insert into consultations table
@@ -444,12 +496,20 @@ export async function POST(req: NextRequest) {
     existing.unshift(newRecord);
     saveToDb(existing);
 
+    const source: 'firebase' | 'supabase' | 'local' = savedToFirebase
+      ? 'firebase'
+      : savedToSupabase
+      ? 'supabase'
+      : 'local';
+
     return NextResponse.json({
       success: true,
-      message: savedToSupabase
+      message: savedToFirebase
+        ? 'Consultation successfully saved to Firebase Firestore database'
+        : savedToSupabase
         ? 'Consultation successfully saved to Supabase SQL database'
         : 'Consultation saved to local backup store',
-      source: savedToSupabase ? 'supabase' : 'local',
+      source,
       consultation: newRecord,
     });
   } catch (error: any) {

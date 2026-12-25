@@ -59,7 +59,7 @@ export default function RecordsPage() {
   // Consultations data state
   const [records, setRecords] = useState<SavedConsultation[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [dataSource, setDataSource] = useState<'supabase' | 'local' | 'unknown'>('unknown');
+  const [dataSource, setDataSource] = useState<'firebase' | 'supabase' | 'local' | 'unknown'>('unknown');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Search and filter state
@@ -516,7 +516,7 @@ export default function RecordsPage() {
               <span>Refresh Records from Database</span>
             </button>
             <p className="text-[11px] text-slate-500 dark:text-neutral-400">
-              Source: <span className="font-semibold text-slate-700 dark:text-neutral-300">{dataSource === 'supabase' ? 'Supabase SQL Database' : 'Dual Local Database'}</span>
+              Source: <span className="font-semibold text-slate-700 dark:text-neutral-300">{dataSource === 'firebase' ? 'Firebase Firestore' : dataSource === 'supabase' ? 'Supabase SQL Database' : 'Dual Local Database'}</span>
             </p>
           </div>
 
@@ -549,7 +549,7 @@ export default function RecordsPage() {
           <div className="p-3 rounded-xl bg-slate-100 dark:bg-neutral-900/60 border border-slate-200 dark:border-neutral-800 text-[11px] text-slate-500 dark:text-neutral-400 space-y-1">
             <div className="flex justify-between">
               <span>EMR Engine:</span>
-              <span className="font-mono text-teal-600 dark:text-teal-400 font-semibold">Supabase PostgreSQL</span>
+              <span className="font-mono text-teal-600 dark:text-teal-400 font-semibold">Firebase Firestore</span>
             </div>
             <div className="flex justify-between">
               <span>PDF Engine:</span>
