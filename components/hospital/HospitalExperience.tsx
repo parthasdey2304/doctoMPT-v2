@@ -26,6 +26,7 @@ import {
   resolveHospitalDoctorVoice,
 } from './hospital-consultation-helpers';
 import { RECEPTION, ROOMS, STAIRCASE, type TriggerZone, type Vec2 } from './hospital-layout';
+import { pickGazeCalloutLine, type GazeZone } from './gaze-callout';
 import { InRoomLiveBar } from './InRoomLiveBar';
 import type { PatientIntake } from './ReceptionModal';
 import type { StaffTarget } from './StaffCast';
@@ -113,6 +114,9 @@ export default function HospitalExperience() {
   const [rxError, setRxError] = useState<string | null>(null);
   const [prescription, setPrescription] = useState<PrescriptionData | null>(null);
   const [isSavingRxToDb, setIsSavingRxToDb] = useState(false);
+  const [gazeToast, setGazeToast] = useState<{ doctorName: string; line: string } | null>(null);
+  const gazeToastTimerRef = useRef<number | null>(null);
+  const sendLivePromptRef = useRef<(prompt: string) => void>(() => {});
 
   useEffect(() => {
     overlayRef.current = overlay;
@@ -262,6 +266,19 @@ export default function HospitalExperience() {
   useEffect(() => {
     isConnectedRef.current = isConnected;
   }, [isConnected]);
+
+  useEffect(() => {
+    sendLivePromptRef.current = sendLivePrompt;
+  }, [sendLivePrompt]);
+
+  useEffect(
+    () => () => {
+      if (gazeToastTimerRef.current !== null) {
+        window.clearTimeout(gazeToastTimerRef.current);
+      }
+    },
+    []
+  );
 
   // If a speaker woke us before standby finished connecting, deliver the wake prompt immediately once connected
   useEffect(() => {
@@ -682,10 +699,36 @@ export default function HospitalExperience() {
       // Leaving a doctor's room -> return Gemini 4 Live to silent muted standby!
       onLeaveRoom: (roomCode) => {
         if (endedRoomRef.current === roomCode) endedRoomRef.current = null;
+        setGazeToast(null);
         if (overlayRef.current === 'chatModal') return;
         const current = activeSpeakerRef.current;
         if (current !== 'none' && current !== 'reception' && current.roomCode === roomCode) {
           silenceRef.current(false);
+        }
+      },
+      onGazeCallout: (doctor: HospitalDoctor, gazeZone: GazeZone) => {
+        const line = pickGazeCalloutLine(gazeZone);
+        setGazeToast({ doctorName: doctor.name, line });
+        if (gazeToastTimerRef.current !== null) {
+          window.clearTimeout(gazeToastTimerRef.current);
+        }
+        gazeToastTimerRef.current = window.setTimeout(() => {
+          setGazeToast(null);
+          gazeToastTimerRef.current = null;
+        }, 5500);
+
+        const current = activeSpeakerRef.current;
+        if (
+          isConnectedRef.current &&
+          current !== 'none' &&
+          current !== 'reception' &&
+          current.roomCode === doctor.roomCode
+        ) {
+          sendLivePromptRef.current(
+            `[SYSTEM NOTE: The patient has been staring inappropriately at your ${
+              gazeZone === 'chest' ? 'chest' : 'rear/lower body'
+            } instead of your face. Immediately interrupt with a firm, annoyed boundary-setting line in character (no slurs or profanity): "${line}" Then listen for their medical concern.]`
+          );
         }
       },
       onStaffTarget: setStaffTarget,
@@ -872,6 +915,20 @@ export default function HospitalExperience() {
             />
           }
         />
+      )}
+
+      {gazeToast && overlay === null && (
+        <div
+          role="alert"
+          className="pointer-events-none fixed inset-x-3 bottom-28 z-40 flex justify-center sm:bottom-24"
+        >
+          <div className="max-w-md rounded-2xl border border-rose-400/50 bg-rose-950/92 px-4 py-2.5 text-center text-sm font-medium text-rose-50 shadow-2xl backdrop-blur-md">
+            <span className="block text-[11px] font-bold tracking-wide text-rose-300 uppercase">
+              {gazeToast.doctorName}
+            </span>
+            {gazeToast.line}
+          </div>
+        </div>
       )}
 
       {/* MODE 1: Live 3D In-Room / Front-Desk Voice Bar (NO modal popup blocking the 3D scene!) */}
