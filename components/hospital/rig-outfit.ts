@@ -25,21 +25,39 @@ interface Jacket {
   button: number;
 }
 
-/** Fully clothed lifted bust contour matching Phase 7 visitor proportions: two cleanly separated forms with a subtle sternum valley, fuller below than above. */
-function bustRelief(depth: number, spread: number): ((x: number, y: number) => number) | null {
+/** Bust depth/spread shared by all female doctors ONLY (leaves walking visitors and receptionist unchanged). */
+const FEMALE_DOCTOR_BUST_DEPTH = 0.068;
+const FEMALE_DOCTOR_BUST_SPREAD = 1.18;
+
+/** Fully clothed lifted bust contour: two cleanly separated forms with a subtle sternum valley, fuller below than above. */
+function bustRelief(depth: number, spread: number, fuller = false): ((x: number, y: number) => number) | null {
   if (depth === 0) return null;
+  const centerY = fuller ? 1.298 : 1.305;
+  const lobeX = fuller ? 0.065 : 0.062;
+  const lobeW = fuller ? 0.038 : 0.034;
+  const valleyDepth = fuller ? 0.42 : 0.38;
+  const upperH = fuller ? 0.072 : 0.066;
+  const lowerH = fuller ? 0.051 : 0.043;
   return (x, y) => {
-    const rise = y - 1.305;
-    const lobe = (cx: number) => bump(x - cx, 0.034 * spread);
+    const rise = y - centerY;
+    const lobe = (cx: number) => bump(x - cx, lobeW * spread);
     // Slight negative sternum crease keeps the two forms distinct instead of merging into one mound
-    const valley = 1 - 0.38 * bump(x, 0.024 * spread);
-    const vertical = bump(rise, (rise > 0 ? 0.066 : 0.043) * spread);
-    return depth * (lobe(0.062) + lobe(-0.062)) * valley * vertical;
+    const valley = 1 - valleyDepth * bump(x, 0.025 * spread);
+    const vertical = bump(rise, (rise > 0 ? upperH : lowerH) * spread);
+    return depth * (lobe(lobeX) + lobe(-lobeX)) * valley * vertical;
   };
 }
 
-export function torsoSurface(body: BodyShape): Profile {
-  return new Profile(body.torso, 2.35, bustRelief(body.bust, 1));
+function resolveBustParams(look: CharacterLook, body: BodyShape): { depth: number; spread: number; fuller: boolean } {
+  const isFemaleDoctor = look.role === 'doctor' && look.gender === 'female';
+  return isFemaleDoctor
+    ? { depth: FEMALE_DOCTOR_BUST_DEPTH, spread: FEMALE_DOCTOR_BUST_SPREAD, fuller: true }
+    : { depth: body.bust, spread: 1, fuller: false };
+}
+
+export function torsoSurface(body: BodyShape, look?: CharacterLook): Profile {
+  const params = look ? resolveBustParams(look, body) : { depth: body.bust, spread: 1, fuller: false };
+  return new Profile(body.torso, 2.35, bustRelief(params.depth, params.spread, params.fuller));
 }
 
 function createJacket(look: CharacterLook, body: BodyShape): Jacket {
@@ -51,8 +69,13 @@ function createJacket(look: CharacterLook, body: BodyShape): Jacket {
     : [[hem, hip + 0.038, back - 0.046, front + 0.032]];
   const upper = body.torso.filter(([y]) => y > 0.95).map(([y, w, b, f]): Ring => [y, w + 0.015, b - 0.015, f + 0.015]);
   const color = doctor ? COAT_WHITE : BLAZER_TEAL;
+  const bust = resolveBustParams(look, body);
   return {
-    surface: new Profile([...skirt, ...upper], 2.35, bustRelief(body.bust * 0.96, 1.1)),
+    surface: new Profile(
+      [...skirt, ...upper],
+      2.35,
+      bustRelief(bust.depth * 0.96, bust.spread * (bust.fuller ? 1.08 : 1.1), bust.fuller),
+    ),
     color,
     trim: mix(color, BLACK, doctor ? 0.16 : 0.3),
     lapel: doctor ? mix(color, BLACK, 0.03) : new THREE.Color('#eef4f4'),
@@ -251,7 +274,7 @@ export function addTorso(batch: SculptBatch, m: RigMaterials, look: CharacterLoo
   // Darkens under the chin, where the baked lights cannot cast a shadow.
   batch.add(m.skin, loftProfile(new Profile(body.neck, 2.1), 1.46, 1.6, 40, 14),
     (_x, y) => mix(skin, shade, smoothstep(y, 1.5, 1.56)));
-  addTop(batch, m, look, torsoSurface(body), body.neck[1][1]);
+  addTop(batch, m, look, torsoSurface(body, look), body.neck[1][1]);
   addJacket(batch, m, jacket);
   addPocketsAndButtons(batch, m, jacket, doctor);
   if (doctor) addStethoscope(batch, m, jacket.surface);
