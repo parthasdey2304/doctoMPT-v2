@@ -11,7 +11,7 @@ export interface VisitorBuild {
   /** Outward tilt that keeps hanging hands clear of the hips. */
   armTilt: number;
   hem: number;
-  /** Lower edge of the top; replaces the torso rings beneath it. */
+  /** Lower edge of the top, flared to hang clear of the trousers; replaces the torso rings beneath it. */
   hemRings: readonly Ring[];
   neckDip: number;
   head: readonly Ring[];
@@ -26,7 +26,7 @@ export const VISITOR_BUILDS: Record<VisitorGender, VisitorBuild> = {
     height: 1.76,
     armTilt: 0.1,
     hem: 0.85,
-    hemRings: [[0.84, 0.178, -0.126, 0.114], [0.93, 0.17, -0.12, 0.11], [1.02, 0.157, -0.106, 0.104]],
+    hemRings: [[0.84, 0.191, -0.14, 0.128], [0.93, 0.178, -0.13, 0.119], [1.02, 0.158, -0.108, 0.105]],
     neckDip: 0.03,
     head: [
       [1.538, 0.0005, 0.044, 0.045], [1.541, 0.018, 0.02, 0.068], [1.55, 0.034, -0.012, 0.083],
@@ -46,7 +46,7 @@ export const VISITOR_BUILDS: Record<VisitorGender, VisitorBuild> = {
     height: 1.65,
     armTilt: 0.135,
     hem: 0.93,
-    hemRings: [[0.92, 0.174, -0.126, 0.106], [0.99, 0.156, -0.107, 0.096]],
+    hemRings: [[0.92, 0.187, -0.141, 0.12], [0.955, 0.174, -0.127, 0.11], [0.99, 0.159, -0.111, 0.099]],
     neckDip: 0.05,
     head: [
       [1.543, 0.0005, 0.047, 0.048], [1.546, 0.013, 0.028, 0.068], [1.555, 0.027, -0.002, 0.081],
@@ -84,6 +84,12 @@ export const SLEEVE_RINGS: readonly Ring[] = [
 export const SHOE_RINGS: readonly Ring[] = [
   [0, 0.042, -0.083, 0.172], [0.014, 0.0455, -0.088, 0.18], [0.034, 0.0445, -0.086, 0.168],
   [0.056, 0.042, -0.081, 0.125], [0.078, 0.039, -0.074, 0.074], [0.1, 0.035, -0.066, 0.05],
+];
+
+/** Least size of the trouser cuff, about 1 cm clear of the shoe neck; the leg takes over as it tapers. */
+export const CUFF_RINGS: readonly Ring[] = [
+  [0.086, 0.0475, -0.08, 0.074], [0.092, 0.049, -0.082, 0.076], [0.104, 0.048, -0.079, 0.07],
+  [0.13, 0.043, -0.068, 0.057], [0.165, 0.03, -0.045, 0.035],
 ];
 
 /** Shoulder-length hair: a layered volume behind the ears, tapering in at the ends. */

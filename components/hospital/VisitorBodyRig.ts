@@ -10,7 +10,7 @@ import {
   Profile, bump, curveAt, ellipsoid, lerp, loft, loftProfile, rounded, smoothstep, taperedTube, type Ring,
 } from './rig-sculpt';
 import {
-  ARM_RINGS, LONG_HAIR_RINGS, NOSE_RIDGE, SHOE_RINGS, SLEEVE_RINGS, VISITOR_BUILDS, type VisitorGender,
+  ARM_RINGS, CUFF_RINGS, LONG_HAIR_RINGS, NOSE_RIDGE, SHOE_RINGS, SLEEVE_RINGS, VISITOR_BUILDS, type VisitorGender,
 } from './visitor-builds';
 
 export type { VisitorGender };
@@ -44,6 +44,10 @@ const KNEE_Y = 0.49;
 const ANKLE_Y = 0.08;
 const TOE_Z = 0.16;
 const HEEL_Z = -0.08;
+
+/** Recess of the waistband and thighs behind the shirt profile; the fabric itself sits a further 6 mm out. */
+const WAIST_GAP = 0.02;
+const THIGH_GAP = 0.023;
 
 /** Sculpted parts gathered per colour slot, with skinning and shading baked into the vertices. */
 class BodyBatch {
@@ -83,9 +87,32 @@ const trunkWeights: Weigh = (_x, y) => (y < 1.47
   ? [PELVIS, CHEST, smoothstep(y, 0.98, 1.16)]
   : [CHEST, HEAD, smoothstep(y, 1.49, 1.56)]);
 
-function addTrunk(batch: BodyBatch, gender: VisitorGender): void {
+/** Half width, back and front of a profile at one height. */
+function section(profile: Profile, y: number): Ring {
+  return [y, profile.point(Math.PI / 2, y).x, profile.point(Math.PI, y).z, profile.point(0, y).z];
+}
+
+/** Presses trousers inside the shirt from the hem up, easing back to their own shape just below it. */
+function tuck(geometry: THREE.BufferGeometry, shirt: Profile, hem: number, gap: number): THREE.BufferGeometry {
+  const position = geometry.getAttribute('position');
+  for (let i = 0; i < position.count; i += 1) {
+    const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
+    const press = smoothstep(y, hem - 0.09, hem - 0.015);
+    if (press <= 0) continue;
+    const [, half, back, front] = section(shirt, Math.max(y, hem));
+    const middle = (front + back) / 2;
+    const reach = Math.hypot(x / (half - gap), (z - middle) / ((front - back) / 2 - gap));
+    if (reach <= 1) continue;
+    const squeeze = lerp(1, 1 / reach, press);
+    position.setX(i, x * squeeze);
+    position.setZ(i, middle + (z - middle) * squeeze);
+  }
+  return geometry;
+}
+
+function trunkProfile(gender: VisitorGender): Profile {
   const body = BODY_SHAPES[gender];
-  const { hem, hemRings, neckDip } = VISITOR_BUILDS[gender];
+  const { hemRings } = VISITOR_BUILDS[gender];
   const hemTop = hemRings[hemRings.length - 1][0];
   const [, , neckMid, neckTop] = body.neck;
   // Shoulders and neck share one profile, so the neck grows out of the torso without a seam.
@@ -100,8 +127,12 @@ function addTrunk(batch: BodyBatch, gender: VisitorGender): void {
     // One soft contour under the fabric: gentle slope from above, fuller below.
     ? (x: number, y: number) => body.bust * (bump(x - 0.054, 0.042) + bump(x + 0.054, 0.042)) * bump(y - 1.295, y > 1.295 ? 0.055 : 0.04)
     : (x: number, y: number) => 0.007 * (bump(x - 0.07, 0.045) + bump(x + 0.07, 0.045)) * bump(y - 1.335, 0.045);
-  const trunk = new Profile(rings, 2.25, relief);
-  batch.add('skin', loftProfile(trunk, 1.36, neckTop[0], 40, 22), trunkWeights);
+  return new Profile(rings, 2.25, relief);
+}
+
+function addTrunk(batch: BodyBatch, gender: VisitorGender, trunk: Profile): void {
+  const { hem, neckDip } = VISITOR_BUILDS[gender];
+  batch.add('skin', loftProfile(trunk, 1.36, BODY_SHAPES[gender].neck[3][0], 40, 22), trunkWeights);
 
   const neckline = (angle: number) => 1.5 - neckDip * Math.max(0, Math.cos(angle)) ** 2;
   const rows = 40;
@@ -112,7 +143,7 @@ function addTrunk(batch: BodyBatch, gender: VisitorGender): void {
     const inner = Math.min(rows - 2, Math.max(0, v * rows - 1)) / (rows - 2);
     const y = lerp(hem, neckline(angle), inner);
     const drape = 0.0022 * Math.sin(angle * 5 + y * 26) * bump(y - 1.08, 0.08);
-    return trunk.point(angle, y, edge ? -0.002 : 0.006 + drape);
+    return trunk.point(angle, y, edge ? -0.004 : 0.006 + drape);
   }, 52, rows);
   batch.add('top', top, trunkWeights, (x, y, z) => {
     const collar = y > neckline(Math.atan2(x, z)) - 0.013;
@@ -213,17 +244,44 @@ function armMatrix(gender: VisitorGender, side: number): THREE.Matrix4 {
   return new THREE.Matrix4().makeRotationZ(side * VISITOR_BUILDS[gender].armTilt).setPosition(side * shoulder.x, shoulder.y, -0.006);
 }
 
-function addLegs(batch: BodyBatch, gender: VisitorGender): void {
+/** Trouser leg whose lower end opens into a cuff around the shoe neck. */
+function legProfile(gender: VisitorGender): Profile {
+  const { leg, shoeScale } = BODY_SHAPES[gender];
+  const bare = new Profile(leg, 2.15);
+  const cuff = CUFF_RINGS.map(([y, w, b, f]): Ring => {
+    const [, half, back, front] = section(bare, y);
+    return [y, Math.max(half, w * shoeScale), Math.min(back, b * shoeScale), Math.max(front, f * shoeScale)];
+  });
+  return new Profile([...cuff, ...leg.filter(([y]) => y > 0.18)], 2.15);
+}
+
+function addLegs(batch: BodyBatch, gender: VisitorGender, trunk: Profile): void {
   const body = BODY_SHAPES[gender];
-  batch.add('bottom', loftProfile(new Profile(body.hips, 2.35), 0.8, 1.02, 44, 14, 0.002), only(PELVIS));
-  const leg = new Profile(body.leg, 2.15);
+  const { hem } = VISITOR_BUILDS[gender];
+  const leg = legProfile(gender);
+  // The hips never get wider than the thighs they run into, so no shelf forms at the join.
+  const hipHalf = body.legX + section(leg, 0.8)[1] - 0.004;
+  const hips = new Profile(body.hips.map(([y, w, b, f]): Ring => [y, Math.min(w, hipHalf), b, f]), 2.25);
+  batch.add('bottom', tuck(loftProfile(hips, 0.8, hem + 0.06, 44, 18, 0.002), trunk, hem, WAIST_GAP), only(PELVIS));
+  const cuffY = CUFF_RINGS[0][0];
+  const rows = 48;
   const shoe = new Profile(SHOE_RINGS, 2.4);
   SIDES.forEach((side, index) => {
     const x = side * body.legX;
-    batch.add('bottom', loftProfile(leg, 0.045, 0.88, 28, 40).translate(x, 0, 0), (_x, y) => (y > 0.65
-      ? [THIGH + index, PELVIS, 0.8 * smoothstep(y, 0.78, 0.92)]
+    // Rows crowd towards the cuff; the first one tucks inwards as a rounded fabric edge.
+    const trouser = loft((u, v) => leg.point(
+      (u * 2 - 1) * Math.PI,
+      v === 0 ? cuffY + 0.004 : lerp(cuffY, 0.88, Math.max(0, (v * rows - 1) / (rows - 1)) ** 1.4),
+      v === 0 ? -0.006 : 0,
+    ), 28, rows).translate(x, 0, 0);
+    // The thigh bends wholly below the hem, so a stride cannot push it through the shirt.
+    batch.add('bottom', tuck(trouser, trunk, hem, THIGH_GAP), (_x, y) => (y > 0.65
+      ? [THIGH + index, PELVIS, smoothstep(y, 0.7, 0.84)]
       : [SHIN + index, THIGH + index, smoothstep(y, KNEE_Y - 0.05, KNEE_Y + 0.05)]),
-    (_x, y) => (y < 0.06 ? 0.82 : 1));
+    (_x, y) => (y < cuffY + 0.01 ? 0.82 : 1));
+    // Sock: fills the shoe opening under the cuff when the ankle bends.
+    batch.add('shoe', ellipsoid(0.032, 0.032, 0.053, 0, 0.094, -0.008, 16)
+      .scale(body.shoeScale, 1, body.shoeScale).rotateY(side * 0.12).translate(x, 0, 0), only(FOOT + index), () => 0.7);
     batch.add('shoe', loftProfile(shoe, 0, 0.1, 30, 16)
       .scale(body.shoeScale, 1, body.shoeScale).rotateY(side * 0.12).translate(x, 0, 0), only(FOOT + index), (_x, y) => (y < 0.012 ? 0.45 : 1));
     // Closes the sole, which shows when the heel lifts.
@@ -245,9 +303,10 @@ function visitorTemplate(gender: VisitorGender): Template {
   const cached = templates.get(gender);
   if (cached) return cached;
   const batch = new BodyBatch();
-  addTrunk(batch, gender);
+  const trunk = trunkProfile(gender);
+  addTrunk(batch, gender, trunk);
   addHead(batch, gender);
-  addLegs(batch, gender);
+  addLegs(batch, gender, trunk);
   SIDES.forEach((side, index) => addArm(batch, gender, side, index));
 
   const scale = VISITOR_BUILDS[gender].height / SCULPT_HEIGHT;
