@@ -28,7 +28,7 @@ export interface HospitalFrame {
   floor: 0 | 1;
   floorY: number;
   yaw: number;
-  visitors: readonly Vec2[];
+  visitors: readonly (Vec2 & { floor: 0 | 1 })[];
   /** Door centre in CSS pixels, or null when it is behind the camera. */
   doorAnchor: { x: number; y: number } | null;
 }
@@ -182,9 +182,10 @@ export class HospitalEngine {
     this.syncControls();
   }
 
-  /** Floor route strip is disabled across all devices; top HUD yellow arrow guides direction instead. */
-  setWaypoint(_roomCode: RoomCode | null): void {
+  /** Floor route strip is disabled across all devices; reserves the assigned room so it stays empty for the player. */
+  setWaypoint(roomCode: RoomCode | null): void {
     this.guide.clear();
+    this.crowd.setReservedRoom(roomCode);
   }
 
   /** Live lip-sync; safe to call every frame. The mouth closes by itself once poses stop arriving. */
@@ -275,8 +276,9 @@ export class HospitalEngine {
       this.controls.applyTo(this.camera);
     }
     const player = this.controls.position;
-    this.crowd.update(dt, this.floor === 0 ? player : { x: 999, z: 999 });
-    const groundPeople = this.floor === 0 && !this.onStairs ? [player, ...this.crowd.visitors] : this.crowd.visitors;
+    this.crowd.update(dt, { x: player.x, z: player.z, y: this.controls.floorY });
+    const groundVisitors = this.crowd.visitors.filter((v) => v.y < 1.2);
+    const groundPeople = this.floor === 0 && !this.onStairs ? [player, ...groundVisitors] : groundVisitors;
     this.entrance.update(dt, groundPeople);
     const player3D: FloorPerson = { x: player.x, z: player.z, y: this.controls.floorY };
     const doorPeople: FloorPerson[] = [player3D, ...this.crowd.visitors];

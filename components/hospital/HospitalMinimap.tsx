@@ -91,9 +91,9 @@ export const HospitalMinimap = memo(function HospitalMinimap({
         </g>
       ))}
       {shownFloor === 0 && <ReceptionMarker radius={1.5} />}
-      <g ref={visitorsRef} style={{ opacity: shownFloor === 0 ? 1 : 0 }}>
+      <g ref={visitorsRef} data-shown-floor={shownFloor}>
         {Array.from({ length: visitorCount }, (_, i) => (
-          <circle key={i} r={expanded ? 0.45 : 0.4} fill="#e2e8f0" fillOpacity={0.75} />
+          <circle key={i} r={expanded ? 0.45 : 0.4} fill="#e2e8f0" opacity={0} />
         ))}
       </g>
       <g style={{ opacity: shownFloor === floor ? 1 : 0.25 }}>

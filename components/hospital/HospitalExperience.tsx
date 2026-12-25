@@ -598,8 +598,12 @@ export default function HospitalExperience() {
     }
     const dots = visitorsRef.current?.children;
     if (dots) {
+      const shownFloor = Number(visitorsRef.current?.getAttribute('data-shown-floor') ?? floor);
       visitors.forEach((visitor, i) => {
-        dots[i]?.setAttribute('transform', `translate(${visitor.x.toFixed(2)} ${visitor.z.toFixed(2)})`);
+        const el = dots[i];
+        if (!el) return;
+        el.setAttribute('transform', `translate(${visitor.x.toFixed(2)} ${visitor.z.toFixed(2)})`);
+        el.setAttribute('opacity', visitor.floor === shownFloor ? '0.78' : '0');
       });
     }
     const prompt = promptRef.current;
