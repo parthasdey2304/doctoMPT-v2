@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import type { RoomCode } from './doctors-config';
 import {
-  FIRST_FLOOR_Y, ROOMS, STAIRCASE, onStairFootprint, stairElevationAt, type Vec2,
+  FIRST_FLOOR_Y, ROOMS, STAIRCASE, onStairFootprint, type Vec2,
 } from './hospital-layout';
 import { canvasTexture } from './scene-kit';
 import { VISITOR_BUILDS } from './visitor-builds';
@@ -113,6 +113,39 @@ function makeSeats(): LoungeSeat[] {
     });
   }
   return seats;
+}
+
+/**
+ * Smooth floor elevation along the staircase that clears EVERY step nosing (zero sunken ankles!).
+ * Each step i rises immediately at `startZ - i * stepDepth` to `(i + 1) * stepRise`, so adding
+ * half-to-one step height smoothly rides cleanly on top of the outer step edges.
+ */
+function visitorStairY(z: number): number {
+  const run = STAIRCASE.startZ - STAIRCASE.endZ;
+  const t = Math.max(0, Math.min(1, (STAIRCASE.startZ - z) / run));
+  if (t <= 0) return 0;
+  if (t >= 1) return FIRST_FLOOR_Y;
+  const stepBoost = 0.92 / STAIRCASE.steps;
+  return Math.min(FIRST_FLOOR_Y, (t + stepBoost) * FIRST_FLOOR_Y);
+}
+
+/** Keeps a visitor strictly outside the solid staircase cheek walls by pushing along the nearest outward face. */
+function keepOutsideStairBox(p: Vec2): void {
+  const maxZ = STAIRCASE.startZ + 0.15;
+  const minZ = STAIRCASE.endZ - 0.15;
+  const halfW = 2.55;
+  if (p.z < maxZ && p.z > minZ && Math.abs(p.x) < halfW) {
+    const dSouth = maxZ - p.z;
+    const dNorth = p.z - minZ;
+    const dSide = halfW - Math.abs(p.x);
+    if (dSouth <= dNorth && dSouth <= dSide) {
+      p.z = maxZ;
+    } else if (dNorth <= dSide) {
+      p.z = minZ;
+    } else {
+      p.x = (p.x < 0 ? -1 : 1) * halfW;
+    }
+  }
 }
 
 type StartSpec =
@@ -478,8 +511,8 @@ class Visitor implements Vec2 {
       const baseDirZ = rawDist > 1e-4 ? rawDz / rawDist : 0;
       const basePerpX = -baseDirZ;
       const basePerpZ = baseDirX;
-      // Keep walkers aligned neatly within the stair width when climbing/descending
-      const laneScale = climbingStair ? 0.5 : target.role === 'transit' ? Math.min(1, rawDist / 1.5) : 0;
+      // Keep walkers aligned within the stair width mid-flight, centering cleanly at top/bottom landings
+      const laneScale = climbingStair ? (target.id === 'stair-mid' ? 0.45 : 0) : target.role === 'transit' ? Math.min(1, rawDist / 1.5) : 0;
       const goalX = target.x + basePerpX * this.laneOffset * laneScale;
       const goalZ = target.z + basePerpZ * this.laneOffset * laneScale;
 
@@ -510,7 +543,7 @@ class Visitor implements Vec2 {
           crowded += 1;
           const strength = (1 - gap / AVOID_RANGE) * (1 - Math.abs(lat) / PASS_WIDTH);
           const passSign = lat > 0.25 ? -1 : 1;
-          targetSide += passSign * strength * (climbingStair ? 0.7 : 1.15);
+          targetSide += passSign * strength * (climbingStair ? 0.65 : 1.15);
           if (gap < 1.0 && ahead > 0.45) {
             speedScale = Math.min(speedScale, 0.75);
           }
@@ -528,12 +561,13 @@ class Visitor implements Vec2 {
         this.stuckTime += dt;
       }
 
-      const arriveDist = climbingStair ? 0.45 : target.role === 'transit' ? 0.95 : 0.55;
+      const arriveDist = climbingStair ? (target.id === 'stair-mid' ? 0.55 : 0.28) : target.role === 'transit' ? 0.95 : 0.55;
       if (rawDist < arriveDist || (!climbingStair && target.role === 'transit' && crowded >= 1 && rawDist < 1.35)) {
         this.arrive(target, seats, blockedRooms);
         this.bestDist = Infinity;
         this.stuckTime = 0;
-      } else if (this.stuckTime > 2.2) {
+      } else if (this.stuckTime > 2.2 && !climbingStair) {
+        // Never skip or teleport off a stair waypoint while climbing!
         if (target.role === 'transit' && this.route.length > 1) {
           this.arrive(target, seats, blockedRooms);
         } else {
@@ -542,7 +576,7 @@ class Visitor implements Vec2 {
         this.bestDist = Infinity;
         this.stuckTime = 0;
       } else {
-        targetSide = Math.max(climbingStair ? -0.6 : -1.25, Math.min(climbingStair ? 0.6 : 1.25, targetSide));
+        targetSide = Math.max(climbingStair ? -0.55 : -1.25, Math.min(climbingStair ? 0.55 : 1.25, targetSide));
         const blend = Math.min(1, dt * 6);
         this.sideX += (perpX * targetSide - this.sideX) * blend;
         this.sideZ += (perpZ * targetSide - this.sideZ) * blend;
@@ -563,18 +597,29 @@ class Visitor implements Vec2 {
         const step = Math.min(distance, this.speed * speedScale * dt);
         this.x += moveX * step;
         this.z += moveZ * step;
-        if (climbingStair) {
-          this.x = Math.max(STAIRCASE.minX + 0.45, Math.min(STAIRCASE.maxX - 0.45, this.x));
+        if (climbingStair && onStairFootprint(this)) {
+          // Stay cleanly inside the tempered glass handrails while climbing/descending
+          this.x = Math.max(STAIRCASE.minX + 0.5, Math.min(STAIRCASE.maxX - 0.5, this.x));
+        } else if (!climbingStair) {
+          // Block walking into the solid side cheek walls / underside of the staircase on Ground Floor
+          keepOutsideStairBox(this);
         }
       }
 
-      // Smoothly elevate along the central staircase ramp!
-      if (onStairFootprint(this) && (climbingStair || (this.y > 0.05 && this.y < FIRST_FLOOR_Y - 0.05) || target.floor !== this.floor)) {
-        this.y = stairElevationAt(this);
+      // Derive Y strictly from physical position (ZERO instant floor teleports or vanishing!)
+      const onRamp = onStairFootprint(this);
+      if (onRamp && (climbingStair || (this.y > 0.05 && this.y < FIRST_FLOOR_Y - 0.05))) {
+        const targetY = visitorStairY(this.z);
+        this.y += (targetY - this.y) * Math.min(1, dt * 18);
         this.floor = this.y >= FIRST_FLOOR_Y * 0.55 ? 1 : 0;
-      } else {
-        this.floor = target.floor;
-        this.y = target.floor === 1 ? FIRST_FLOOR_Y : 0;
+      } else if (this.z >= STAIRCASE.startZ - 0.05 && this.y < FIRST_FLOOR_Y * 0.55) {
+        this.y += (0 - this.y) * Math.min(1, dt * 14);
+        if (Math.abs(this.y) < 0.01) this.y = 0;
+        this.floor = 0;
+      } else if (this.z <= STAIRCASE.endZ + 0.05 && this.y >= FIRST_FLOOR_Y * 0.45) {
+        this.y += (FIRST_FLOOR_Y - this.y) * Math.min(1, dt * 14);
+        if (Math.abs(FIRST_FLOOR_Y - this.y) < 0.01) this.y = FIRST_FLOOR_Y;
+        this.floor = 1;
       }
     }
     this.applyPose(dt, moving, facing);
@@ -582,8 +627,7 @@ class Visitor implements Vec2 {
 
   private arrive(target: Waypoint, seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): void {
     this.node = target.id;
-    this.floor = target.floor;
-    this.y = target.floor === 1 ? FIRST_FLOOR_Y : 0;
+    // Never snap Y instantaneously here — physical position drives smooth elevation cleanly!
     this.route.shift();
     if (this.route.length === 0) {
       if (this.tryClaimSeat(target.id, seats, blockedRooms)) return;
@@ -765,12 +809,10 @@ export class VisitorCrowd {
           b.x += nx * push;
           b.z += nz * push;
         }
-        // Keep free corridor walkers clear of glass walls & stair rails (never affects visitors entering/leaving a room!)
+        // Keep free corridor walkers clear of glass walls & solid staircase cheek walls
         if (a.z < 2.6 && a.z > -13.6) {
           a.x = Math.max(-5.9, Math.min(5.9, a.x));
-          if (a.z < -2.2 && a.z > -9.2 && Math.abs(a.x) < 2.55) {
-            a.x = (a.x < 0 ? -1 : 1) * 2.55;
-          }
+          keepOutsideStairBox(a);
         }
         a.root.position.set(a.x, a.y, a.z);
       }
