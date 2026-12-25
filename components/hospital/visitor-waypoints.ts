@@ -1,17 +1,18 @@
-import { GROUND_ROOMS, type Vec2 } from './hospital-layout';
+import { FIRST_FLOOR_ROOMS, GROUND_ROOMS, STAIRCASE, type Vec2 } from './hospital-layout';
 
-export type WaypointRole = 'outside' | 'transit' | 'reception' | 'lounge' | 'room';
+export type WaypointRole = 'outside' | 'transit' | 'reception' | 'lounge' | 'room' | 'stair';
 
 export interface Waypoint extends Vec2 {
   id: string;
   role: WaypointRole;
+  floor: 0 | 1;
   /** Directed links. Entrance lanes are one-way: visitors enter on the east, leave on the west. */
   links: string[];
   /** Point visitors turn to face while they wait here. */
   lookAt?: Vec2;
 }
 
-type Seed = [id: string, x: number, z: number, role: WaypointRole, links: string[], lookAt?: Vec2];
+type Seed = [id: string, x: number, z: number, role: WaypointRole, links: string[], lookAt?: Vec2, floor?: 0 | 1];
 
 const DESK: Vec2 = { x: 0, z: 6.2 };
 
@@ -32,6 +33,13 @@ const SEEDS: Seed[] = [
   ['lounge-e', 7.7, 11.2, 'lounge', ['lobby-e'], { x: 11, z: 11.2 }],
   ['pass-w', -5, 4.2, 'transit', ['lobby-w', 'hall-1-w']],
   ['pass-e', 5, 4.2, 'transit', ['lobby-e', 'hall-1-e']],
+  // Central staircase connecting Ground Floor corridor to First Floor gallery (Y = 0 <-> FIRST_FLOOR_Y)
+  ['stair-bot', 0, STAIRCASE.startZ + 0.55, 'stair', ['hall-1-w', 'hall-1-e', 'stair-mid'], undefined, 0],
+  ['stair-mid', 0, (STAIRCASE.startZ + STAIRCASE.endZ) / 2, 'stair', ['stair-bot', 'stair-top'], undefined, 0],
+  ['stair-top', 0, STAIRCASE.endZ - 0.55, 'stair', ['stair-mid', '1f-landing'], undefined, 1],
+  ['1f-landing', 0, -10.8, 'transit', ['stair-top', '1f-hall-w', '1f-hall-e'], undefined, 1],
+  ['1f-hall-w', -4.3, -10.8, 'transit', ['1f-landing', '1f-hall-301'], undefined, 1],
+  ['1f-hall-e', 4.3, -10.8, 'transit', ['1f-landing', '1f-hall-302'], undefined, 1],
 ];
 
 const hallSeeds: Seed[] = GROUND_ROOMS.flatMap((room): Seed[] => {
@@ -39,19 +47,36 @@ const hallSeeds: Seed[] = GROUND_ROOMS.flatMap((room): Seed[] => {
   const tag = room.side === -1 ? 'w' : 'e';
   const other = room.side === -1 ? 'e' : 'w';
   const hall = `hall-${row}-${tag}`;
-  // Row 2 flanks the central staircase (X in [-2.1, 2.1], Z in [-9.0, -2.5]), so no cross-link there.
-  const links = row === 2 ? [`door-${room.code}`] : [`hall-${row}-${other}`, `door-${room.code}`];
+  // Row 1 connects to the bottom of the central staircase so visitors walk straight upstairs to 1F.
+  const links =
+    row === 2
+      ? [`door-${room.code}`]
+      : row === 1
+      ? [`hall-${row}-${other}`, `door-${room.code}`, 'stair-bot']
+      : [`hall-${row}-${other}`, `door-${room.code}`];
   links.push(row === 1 ? `pass-${tag}` : `hall-${row - 1}-${tag}`);
   if (row < 3) links.push(`hall-${row + 1}-${tag}`);
   const laneX = row === 2 ? room.side * 3.4 : room.side * 2.8;
   return [
-    [hall, laneX, room.door.z, 'transit', links],
-    [`door-${room.code}`, room.side * 4.9, room.door.z - 1.2, 'room', [hall], room.door],
+    [hall, laneX, room.door.z, 'transit', links, undefined, 0],
+    [`door-${room.code}`, room.side * 4.9, room.door.z - 1.2, 'room', [hall], room.door, 0],
+  ];
+});
+
+const firstFloorSeeds: Seed[] = FIRST_FLOOR_ROOMS.flatMap((room): Seed[] => {
+  const tag = room.side === -1 ? 'w' : 'e';
+  const hall = `1f-hall-${room.code}`;
+  return [
+    [hall, room.side * 4.3, room.door.z, 'transit', [`1f-hall-${tag}`, `door-${room.code}`], undefined, 1],
+    [`door-${room.code}`, room.side * 4.9, room.door.z - 1.2, 'room', [hall], room.door, 1],
   ];
 });
 
 export const WAYPOINTS: ReadonlyMap<string, Waypoint> = new Map(
-  [...SEEDS, ...hallSeeds].map(([id, x, z, role, links, lookAt]) => [id, { id, x, z, role, links, lookAt }]),
+  [...SEEDS, ...hallSeeds, ...firstFloorSeeds].map(([id, x, z, role, links, lookAt, floor = 0]) => [
+    id,
+    { id, x, z, role, links, lookAt, floor },
+  ]),
 );
 
 /** Breadth-first route; the result excludes the start node. Empty when unreachable. */

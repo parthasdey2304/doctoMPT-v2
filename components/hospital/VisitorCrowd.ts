@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { SCULPT_HEIGHT } from './DoctorBodyProfiles';
-import type { Vec2 } from './hospital-layout';
+import type { RoomCode } from './doctors-config';
+import {
+  FIRST_FLOOR_Y, ROOMS, STAIRCASE, onStairFootprint, stairElevationAt, type Vec2,
+} from './hospital-layout';
 import { canvasTexture } from './scene-kit';
 import { VISITOR_BUILDS } from './visitor-builds';
 import { VisitorBody, disposeVisitorTemplates, type VisitorColors, type VisitorGender } from './VisitorBodyRig';
@@ -22,24 +25,35 @@ const LOOKS: Look[] = [
   { gender: 'female', skin: 0xcb9670, hair: 0x3a2218, top: 0x8a6fb0, bottom: 0x2e2b3a, shoe: 0x4a4450, scale: 1.03 },
   { gender: 'female', skin: 0xb8825d, hair: 0x1c1412, top: 0xe8c474, bottom: 0x9b4f6e, shoe: 0x3b2d2a, scale: 0.99 },
   { gender: 'male', skin: 0xc28a62, hair: 0x231a16, top: 0x5a9e95, bottom: 0x2e3642, shoe: 0x25211f, scale: 1.01 },
+  { gender: 'female', skin: 0xb37c57, hair: 0x191210, top: 0x627ea8, bottom: 0x262d3a, shoe: 0x222024, scale: 0.97 },
+  { gender: 'male', skin: 0xc8926b, hair: 0x2a1f18, top: 0xc66b59, bottom: 0x32363f, shoe: 0x3a2b22, scale: 1.02 },
+  { gender: 'female', skin: 0xc08a64, hair: 0x1a1412, top: 0x4b8e6b, bottom: 0x2e2d34, shoe: 0x2c282a, scale: 1.0 },
 ];
 
-/** Cushion top elevation matching `furniture.ts` (`bottomY = 0.34, height = 0.14`). */
-const SEAT_TOP_Y = 0.48;
+/** Cushion top elevation matching `furniture.ts` (sofa: 0.48 m, consultation visitor chair: 0.50 m). */
+const SOFA_TOP_Y = 0.48;
+const CHAIR_TOP_Y = 0.5;
 /** Smooth transition duration between standing and seated poses (seconds). */
 const SIT_TRANSITION_S = 0.65;
 
 interface LoungeSeat {
   id: string;
-  loungeNode: 'lounge-w' | 'lounge-e';
+  kind: 'lounge' | 'doctor';
+  loungeNode: string;
+  roomCode?: RoomCode;
+  floor: 0 | 1;
+  floorY: number;
+  seatTopY: number;
   /** Hip center on the cushion. */
   seat: Vec2;
   /** Outward facing angle (radians, 0 = +Z). */
   heading: number;
-  /** Clear point right in front of the cushion (between sofa and coffee table). */
+  /** Clear point right in front of the cushion. */
   approach: Vec2;
-  /** Clear bypass point around the coffee table connecting to `loungeNode`. */
+  /** Clear bypass point connecting cleanly back to `loungeNode` (coffee table / glass doorway). */
   bypass: Vec2;
+  /** Optional doorway point for exiting consultation rooms cleanly outside the sliding glass leaf. */
+  exitNode?: Vec2;
   occupant: Visitor | null;
 }
 
@@ -48,46 +62,55 @@ function makeSeats(): LoungeSeat[] {
   for (const s of [-1, 1] as const) {
     const node = s === -1 ? 'lounge-w' : 'lounge-e';
     const sofaHeading = (-s * Math.PI) / 2;
-    // Seated slightly forward from the backrest (10.96 vs 11.07) so rounded glutes never clip the backrest
     const sofaX = s * 10.96;
     const approachX = s * 10.22;
     seats.push(
       {
-        id: `${node}-sofa-n`, loungeNode: node,
+        id: `${node}-sofa-n`, kind: 'lounge', loungeNode: node, floor: 0, floorY: 0, seatTopY: SOFA_TOP_Y,
         seat: { x: sofaX, z: 10.65 }, heading: sofaHeading,
-        approach: { x: approachX, z: 10.65 },
-        bypass: { x: approachX, z: 10.18 },
-        occupant: null,
+        approach: { x: approachX, z: 10.65 }, bypass: { x: approachX, z: 10.18 }, occupant: null,
       },
       {
-        id: `${node}-sofa-m`, loungeNode: node,
+        id: `${node}-sofa-m`, kind: 'lounge', loungeNode: node, floor: 0, floorY: 0, seatTopY: SOFA_TOP_Y,
         seat: { x: sofaX, z: 11.25 }, heading: sofaHeading,
-        approach: { x: approachX, z: 11.25 },
-        bypass: { x: approachX, z: 10.18 },
-        occupant: null,
+        approach: { x: approachX, z: 11.25 }, bypass: { x: approachX, z: 10.18 }, occupant: null,
       },
       {
-        id: `${node}-sofa-s`, loungeNode: node,
+        id: `${node}-sofa-s`, kind: 'lounge', loungeNode: node, floor: 0, floorY: 0, seatTopY: SOFA_TOP_Y,
         seat: { x: sofaX, z: 11.85 }, heading: sofaHeading,
-        approach: { x: approachX, z: 11.85 },
-        bypass: { x: approachX, z: 12.32 },
-        occupant: null,
+        approach: { x: approachX, z: 11.85 }, bypass: { x: approachX, z: 12.32 }, occupant: null,
       },
       {
-        id: `${node}-arm-n`, loungeNode: node,
+        id: `${node}-arm-n`, kind: 'lounge', loungeNode: node, floor: 0, floorY: 0, seatTopY: SOFA_TOP_Y,
         seat: { x: s * 9.7, z: 9.54 }, heading: 0,
-        approach: { x: s * 9.7, z: 10.2 },
-        bypass: { x: s * 8.65, z: 10.3 },
-        occupant: null,
+        approach: { x: s * 9.7, z: 10.2 }, bypass: { x: s * 8.65, z: 10.3 }, occupant: null,
       },
       {
-        id: `${node}-arm-s`, loungeNode: node,
+        id: `${node}-arm-s`, kind: 'lounge', loungeNode: node, floor: 0, floorY: 0, seatTopY: SOFA_TOP_Y,
         seat: { x: s * 9.7, z: 12.96 }, heading: Math.PI,
-        approach: { x: s * 9.7, z: 12.3 },
-        bypass: { x: s * 8.65, z: 12.2 },
-        occupant: null,
+        approach: { x: s * 9.7, z: 12.3 }, bypass: { x: s * 8.65, z: 12.2 }, occupant: null,
       },
     );
+  }
+  // Patient chair seats inside EVERY specialist room (chairs[0]), facing the doctor.
+  for (const room of ROOMS) {
+    const chair = room.chairs[0];
+    seats.push({
+      id: `room-${room.code}-chair`,
+      kind: 'doctor',
+      loungeNode: `door-${room.code}`,
+      roomCode: room.code,
+      floor: room.floor,
+      floorY: room.floorY,
+      seatTopY: CHAIR_TOP_Y,
+      // Shift slightly forward off backrest so glutes never clip the chair back
+      seat: { x: chair.x - room.facing * 0.04, z: chair.z },
+      heading: (-room.facing * Math.PI) / 2,
+      approach: { x: room.door.x - room.facing * 1.1, z: chair.z },
+      bypass: { x: room.door.x - room.facing * 0.55, z: room.door.z },
+      exitNode: { x: room.door.x + room.facing * 0.9, z: room.door.z },
+      occupant: null,
+    });
   }
   return seats;
 }
@@ -96,18 +119,27 @@ type StartSpec =
   | { kind: 'walk'; node: string; goal: string }
   | { kind: 'sit'; seatId: string; sitFor: number };
 
-/** 6 walkers (already moving through the entrance on first paint) + 4 seated on sofas on BOTH sides of Reception. */
+/**
+ * 13 sculpted visitors:
+ * - 6 walking (2 actively using the central staircase / First Floor so both floors feel alive!)
+ * - 4 seated on lobby sofas/armchairs flanking Reception
+ * - 3 seated inside OTHER doctors' consultation chambers (Rooms 201, 202, and 1F Room 301).
+ *   If Reception assigns ANY of those rooms to the player, that patient immediately stands up & leaves!
+ */
 const STARTS: readonly StartSpec[] = [
   { kind: 'walk', node: 'door-out-e', goal: 'recep-e' },
   { kind: 'walk', node: 'door-in-w', goal: 'out-w' },
   { kind: 'walk', node: 'recep-w', goal: 'lounge-w' },
-  { kind: 'walk', node: 'plaza-e', goal: 'door-102' },
-  { kind: 'walk', node: 'hall-2-w', goal: 'door-201' },
+  { kind: 'walk', node: 'stair-bot', goal: 'door-302' },
+  { kind: 'walk', node: '1f-landing', goal: 'out-w' },
   { kind: 'walk', node: 'pass-e', goal: 'lounge-e' },
-  { kind: 'sit', seatId: 'lounge-w-sofa-n', sitFor: 15 },
-  { kind: 'sit', seatId: 'lounge-w-sofa-s', sitFor: 24 },
-  { kind: 'sit', seatId: 'lounge-e-sofa-m', sitFor: 19 },
-  { kind: 'sit', seatId: 'lounge-e-arm-n', sitFor: 28 },
+  { kind: 'sit', seatId: 'lounge-w-sofa-n', sitFor: 18 },
+  { kind: 'sit', seatId: 'lounge-w-sofa-s', sitFor: 26 },
+  { kind: 'sit', seatId: 'lounge-e-sofa-m', sitFor: 22 },
+  { kind: 'sit', seatId: 'lounge-e-arm-n', sitFor: 30 },
+  { kind: 'sit', seatId: 'room-201-chair', sitFor: 38 },
+  { kind: 'sit', seatId: 'room-202-chair', sitFor: 44 },
+  { kind: 'sit', seatId: 'room-301-chair', sitFor: 34 },
 ];
 
 export const VISITOR_COUNT = STARTS.length;
@@ -123,6 +155,8 @@ type VisitorMode =
 class Visitor implements Vec2 {
   x: number;
   z: number;
+  y = 0;
+  floor: 0 | 1 = 0;
   readonly root: THREE.Group;
   private readonly body: VisitorBody;
   private readonly gender: VisitorGender;
@@ -176,6 +210,8 @@ class Visitor implements Vec2 {
         this.node = seat.loungeNode;
         this.x = seat.seat.x;
         this.z = seat.seat.z;
+        this.y = seat.floorY;
+        this.floor = seat.floor;
         this.heading = seat.heading;
         this.sit = 1;
         this.mode = 'seated';
@@ -190,6 +226,8 @@ class Visitor implements Vec2 {
     this.node = walkStart.node;
     this.x = origin.x;
     this.z = origin.z;
+    this.floor = origin.floor;
+    this.y = origin.floor === 1 ? FIRST_FLOOR_Y : 0;
     this.route = findRoute(walkStart.node, walkStart.goal);
     const first = this.route[0];
     if (first) this.heading = Math.atan2(first.x - this.x, first.z - this.z);
@@ -199,30 +237,92 @@ class Visitor implements Vec2 {
     return this.mode === 'sitting-down' || this.mode === 'seated' || this.mode === 'standing-up';
   }
 
-  /** People still inside regularly head to the reception sofas on either side or visit a doctor wing. */
-  private planNext(seats: readonly LoungeSeat[]): void {
+  get isOnStairs(): boolean {
+    return this.route[0]?.role === 'stair' || (this.y > 0.08 && this.y < FIRST_FLOOR_Y - 0.08);
+  }
+
+  /** Immediately vacate a consultation chamber when Reception assigns it to the user. */
+  vacateIfRoom(roomCode: RoomCode): void {
+    if (this.seat?.roomCode === roomCode) {
+      if (this.mode === 'seated' || this.mode === 'sitting-down') {
+        this.mode = 'standing-up';
+        this.sitTimer = 0;
+      } else if (this.mode === 'to-seat') {
+        const loungeNode = this.seat.loungeNode;
+        const bypass = this.seat.bypass;
+        const exitNode = this.seat.exitNode;
+        this.seat.occupant = null;
+        this.seat = null;
+        this.node = loungeNode;
+        this.seatPath = exitNode ? [bypass, exitNode] : [bypass];
+        this.mode = 'leaving-seat';
+      }
+      return;
+    }
+    const targetRoomId = `door-${roomCode}`;
+    if (this.route.some((w) => w.id === targetRoomId)) {
+      this.route = findRoute(this.node, 'out-w');
+    }
+  }
+
+  /** People still inside visit lounges, ground-floor doctors, AND climb the stairs to First Floor rooms 301/302! */
+  private planNext(seats: readonly LoungeSeat[], reservedRoom: RoomCode | null): void {
     const here = WAYPOINTS.get(this.node) as Waypoint;
-    const freeLounges = new Set(seats.filter((s) => !s.occupant).map((s) => s.loungeNode));
-    if (here.role !== 'outside' && freeLounges.size > 0 && Math.random() < 0.42) {
+    const freeSeats = seats.filter((s) => !s.occupant && s.roomCode !== reservedRoom);
+
+    // Actively send visitors up to the First Floor and into non-reserved doctor chambers
+    const freeDoctorRooms = freeSeats.filter((s) => s.kind === 'doctor' && s.loungeNode !== here.id);
+    if (here.role !== 'outside' && freeDoctorRooms.length > 0 && Math.random() < 0.34) {
+      const pick = freeDoctorRooms[Math.floor(Math.random() * freeDoctorRooms.length)];
+      this.route = findRoute(this.node, pick.loungeNode);
+      return;
+    }
+
+    const freeLounges = new Set(freeSeats.filter((s) => s.kind === 'lounge').map((s) => s.loungeNode));
+    if (here.role !== 'outside' && freeLounges.size > 0 && Math.random() < 0.38) {
       const options = [...freeLounges].filter((id) => id !== here.id);
       if (options.length > 0) {
         this.route = findRoute(this.node, options[Math.floor(Math.random() * options.length)]);
         return;
       }
     }
-    const leaving = here.role !== 'outside' && Math.random() < 0.45;
+
+    // Encourage stair traffic to First Floor rooms from ground floor even if just visiting
+    if (here.floor === 0 && here.role !== 'outside' && Math.random() < 0.3) {
+      const upperTargets = ['door-301', 'door-302', '1f-landing'].filter(
+        (id) => id !== `door-${reservedRoom ?? ''}`,
+      );
+      if (upperTargets.length > 0) {
+        this.route = findRoute(this.node, upperTargets[Math.floor(Math.random() * upperTargets.length)]);
+        return;
+      }
+    }
+
+    const leaving = here.role !== 'outside' && Math.random() < 0.42;
     const goals = [...WAYPOINTS.values()].filter((w) =>
-      leaving ? w.role === 'outside' : w.role !== 'outside' && w.role !== 'transit' && w.id !== here.id);
+      leaving
+        ? w.role === 'outside'
+        : w.role !== 'outside' && w.role !== 'transit' && w.role !== 'stair' && w.id !== here.id && w.id !== `door-${reservedRoom ?? ''}`,
+    );
+    if (goals.length === 0) return;
     this.route = findRoute(this.node, goals[Math.floor(Math.random() * goals.length)].id);
   }
 
-  private tryClaimSeat(loungeNode: string, seats: readonly LoungeSeat[]): boolean {
-    if (loungeNode !== 'lounge-w' && loungeNode !== 'lounge-e') return false;
-    const open = seats.filter((s) => s.loungeNode === loungeNode && !s.occupant);
+  private tryClaimSeat(loungeNode: string, seats: readonly LoungeSeat[], reservedRoom: RoomCode | null): boolean {
+    const open = seats.filter((s) => s.loungeNode === loungeNode && !s.occupant && s.roomCode !== reservedRoom);
     if (open.length === 0) return false;
-    // Prefer claiming an open seat most of the time so both sofas stay lively
-    if (Math.random() > 0.78) return false;
     const chosen = open[Math.floor(Math.random() * open.length)];
+    // Keep at most 3 doctor rooms occupied at once so the clinic feels lively yet never completely full
+    if (chosen.kind === 'doctor') {
+      const occupiedDoctors = seats.filter((s) => s.kind === 'doctor' && s.occupant !== null).length;
+      if (occupiedDoctors >= 3 || Math.random() > 0.72) return false;
+      chosen.occupant = this;
+      this.seat = chosen;
+      this.seatPath = [chosen.bypass, chosen.approach, chosen.seat];
+      this.mode = 'to-seat';
+      return true;
+    }
+    if (Math.random() > 0.78) return false;
     chosen.occupant = this;
     this.seat = chosen;
     this.seatPath = [chosen.bypass, chosen.approach, chosen.seat];
@@ -243,13 +343,15 @@ class Visitor implements Vec2 {
     return { moving: 1, facing: Math.atan2(dx, dz), arrived: dist - step <= stopDist };
   }
 
-  update(dt: number, others: readonly Vec2[], seats: readonly LoungeSeat[]): void {
+  update(dt: number, others: readonly Vec2[], seats: readonly LoungeSeat[], reservedRoom: RoomCode | null): void {
     this.elapsed += dt;
     let moving = 0;
     let facing = this.heading;
 
     if (this.mode === 'seated' && this.seat) {
       facing = this.seat.heading;
+      this.y = this.seat.floorY;
+      this.floor = this.seat.floor;
       this.sit = 1;
       this.sitTimer -= dt;
       if (this.sitTimer <= 0) {
@@ -261,6 +363,8 @@ class Visitor implements Vec2 {
 
     if (this.mode === 'sitting-down' && this.seat) {
       facing = this.seat.heading;
+      this.y = this.seat.floorY;
+      this.floor = this.seat.floor;
       this.sit = Math.min(1, this.sit + dt / SIT_TRANSITION_S);
       this.x += (this.seat.seat.x - this.x) * Math.min(1, dt * 6);
       this.z += (this.seat.seat.z - this.z) * Math.min(1, dt * 6);
@@ -268,7 +372,7 @@ class Visitor implements Vec2 {
         this.x = this.seat.seat.x;
         this.z = this.seat.seat.z;
         this.mode = 'seated';
-        this.sitTimer = 14 + Math.random() * 14;
+        this.sitTimer = this.seat.kind === 'doctor' ? 24 + Math.random() * 22 : 14 + Math.random() * 14;
       }
       this.applyPose(dt, 0, facing);
       return;
@@ -276,6 +380,8 @@ class Visitor implements Vec2 {
 
     if (this.mode === 'standing-up' && this.seat) {
       facing = this.seat.heading;
+      this.y = this.seat.floorY;
+      this.floor = this.seat.floor;
       this.sit = Math.max(0, this.sit - dt / SIT_TRANSITION_S);
       this.x += (this.seat.approach.x - this.x) * Math.min(1, dt * 3.8);
       this.z += (this.seat.approach.z - this.z) * Math.min(1, dt * 3.8);
@@ -284,11 +390,12 @@ class Visitor implements Vec2 {
         this.z = this.seat.approach.z;
         const loungeNode = this.seat.loungeNode;
         const bypass = this.seat.bypass;
+        const exitNode = this.seat.exitNode;
         this.seat.occupant = null;
         this.seat = null;
         this.node = loungeNode;
         const loungePoint = WAYPOINTS.get(loungeNode) as Waypoint;
-        this.seatPath = [bypass, { x: loungePoint.x, z: loungePoint.z }];
+        this.seatPath = exitNode ? [bypass, exitNode, { x: loungePoint.x, z: loungePoint.z }] : [bypass, { x: loungePoint.x, z: loungePoint.z }];
         this.mode = 'leaving-seat';
       }
       this.applyPose(dt, 0, facing);
@@ -296,6 +403,8 @@ class Visitor implements Vec2 {
     }
 
     if (this.mode === 'to-seat' && this.seat) {
+      this.y = this.seat.floorY;
+      this.floor = this.seat.floor;
       const next = this.seatPath[0];
       if (next) {
         const res = this.stepTowardsPoint(dt, next, this.seatPath.length === 1 ? 0.08 : 0.14);
@@ -319,13 +428,13 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.mode = 'walking';
-        this.planNext(seats);
+        this.planNext(seats, reservedRoom);
       }
       this.applyPose(dt, moving, facing);
       return;
     }
 
-    // Regular hallway / lobby walking with keep-right lane flow, non-deadlocking sidestep, and stuck recovery
+    // Regular hallway / lobby / staircase walking with keep-right lane flow & stuck recovery
     const target = this.route[0];
     if (this.pause > 0) {
       this.pause -= dt;
@@ -336,19 +445,20 @@ class Visitor implements Vec2 {
       const look = WAYPOINTS.get(this.node)?.lookAt;
       if (look) facing = Math.atan2(look.x - this.x, look.z - this.z);
     } else if (!target) {
-      this.planNext(seats);
+      this.planNext(seats, reservedRoom);
       this.bestDist = Infinity;
       this.stuckTime = 0;
     } else {
+      const climbingStair = target.role === 'stair';
       const rawDx = target.x - this.x;
       const rawDz = target.z - this.z;
       const rawDist = Math.hypot(rawDx, rawDz);
       const baseDirX = rawDist > 1e-4 ? rawDx / rawDist : 0;
       const baseDirZ = rawDist > 1e-4 ? rawDz / rawDist : 0;
-      // Perpendicular keep-right lane (so east/west & north/south traffic automatically separate!)
       const basePerpX = -baseDirZ;
       const basePerpZ = baseDirX;
-      const laneScale = target.role === 'transit' ? Math.min(1, rawDist / 1.5) : 0;
+      // Keep walkers aligned neatly within the stair width when climbing/descending
+      const laneScale = climbingStair ? 0.5 : target.role === 'transit' ? Math.min(1, rawDist / 1.5) : 0;
       const goalX = target.x + basePerpX * this.laneOffset * laneScale;
       const goalZ = target.z + basePerpZ * this.laneOffset * laneScale;
 
@@ -360,11 +470,11 @@ class Visitor implements Vec2 {
       const perpX = -dirZ;
       const perpZ = dirX;
 
-      const AVOID_RANGE = 1.9;
-      const PASS_WIDTH = 1.05;
-      const MIN_SEP = 0.85;
+      const AVOID_RANGE = climbingStair ? 1.3 : 1.9;
+      const PASS_WIDTH = climbingStair ? 0.85 : 1.05;
+      const MIN_SEP = 0.8;
       let targetSide = 0;
-      let speedScale = 1;
+      let speedScale = climbingStair ? 0.82 : 1;
       let crowded = 0;
 
       for (const other of others) {
@@ -378,21 +488,18 @@ class Visitor implements Vec2 {
         if (ahead > -0.25 && Math.abs(lat) < PASS_WIDTH) {
           crowded += 1;
           const strength = (1 - gap / AVOID_RANGE) * (1 - Math.abs(lat) / PASS_WIDTH);
-          // Consistent keep-right bias when head-on or in a group so walkers flow past instead of oscillating
           const passSign = lat > 0.25 ? -1 : 1;
-          targetSide += passSign * strength * 1.15;
+          targetSide += passSign * strength * (climbingStair ? 0.7 : 1.15);
           if (gap < 1.0 && ahead > 0.45) {
-            speedScale = Math.min(speedScale, 0.78);
+            speedScale = Math.min(speedScale, 0.75);
           }
         }
-        if (gap < MIN_SEP) {
+        if (gap < MIN_SEP && !climbingStair) {
           const overlap = (MIN_SEP - gap) / MIN_SEP;
-          // Tangential deflection keeps traffic moving forward around clusters instead of deadlocking backwards
           targetSide += (lat > 0 ? -1 : 1) * overlap * 0.9;
         }
       }
 
-      // Track progress toward current waypoint to break any multi-person pile-up immediately
       if (rawDist < this.bestDist - 0.08) {
         this.bestDist = rawDist;
         this.stuckTime = 0;
@@ -400,21 +507,21 @@ class Visitor implements Vec2 {
         this.stuckTime += dt;
       }
 
-      const arriveDist = target.role === 'transit' ? 0.95 : 0.55;
-      if (rawDist < arriveDist || (target.role === 'transit' && crowded >= 1 && rawDist < 1.35)) {
-        this.arrive(target, seats);
+      const arriveDist = climbingStair ? 0.45 : target.role === 'transit' ? 0.95 : 0.55;
+      if (rawDist < arriveDist || (!climbingStair && target.role === 'transit' && crowded >= 1 && rawDist < 1.35)) {
+        this.arrive(target, seats, reservedRoom);
         this.bestDist = Infinity;
         this.stuckTime = 0;
-      } else if (this.stuckTime > 1.8) {
+      } else if (this.stuckTime > 2.2) {
         if (target.role === 'transit' && this.route.length > 1) {
-          this.arrive(target, seats);
+          this.arrive(target, seats, reservedRoom);
         } else {
-          this.planNext(seats);
+          this.planNext(seats, reservedRoom);
         }
         this.bestDist = Infinity;
         this.stuckTime = 0;
       } else {
-        targetSide = Math.max(-1.25, Math.min(1.25, targetSide));
+        targetSide = Math.max(climbingStair ? -0.6 : -1.25, Math.min(climbingStair ? 0.6 : 1.25, targetSide));
         const blend = Math.min(1, dt * 6);
         this.sideX += (perpX * targetSide - this.sideX) * blend;
         this.sideZ += (perpZ * targetSide - this.sideZ) * blend;
@@ -435,16 +542,30 @@ class Visitor implements Vec2 {
         const step = Math.min(distance, this.speed * speedScale * dt);
         this.x += moveX * step;
         this.z += moveZ * step;
+        if (climbingStair) {
+          this.x = Math.max(STAIRCASE.minX + 0.45, Math.min(STAIRCASE.maxX - 0.45, this.x));
+        }
+      }
+
+      // Smoothly elevate along the central staircase ramp!
+      if (onStairFootprint(this) && (climbingStair || (this.y > 0.05 && this.y < FIRST_FLOOR_Y - 0.05) || target.floor !== this.floor)) {
+        this.y = stairElevationAt(this);
+        this.floor = this.y >= FIRST_FLOOR_Y * 0.55 ? 1 : 0;
+      } else {
+        this.floor = target.floor;
+        this.y = target.floor === 1 ? FIRST_FLOOR_Y : 0;
       }
     }
     this.applyPose(dt, moving, facing);
   }
 
-  private arrive(target: Waypoint, seats: readonly LoungeSeat[]): void {
+  private arrive(target: Waypoint, seats: readonly LoungeSeat[], reservedRoom: RoomCode | null): void {
     this.node = target.id;
+    this.floor = target.floor;
+    this.y = target.floor === 1 ? FIRST_FLOOR_Y : 0;
     this.route.shift();
     if (this.route.length === 0) {
-      if (this.tryClaimSeat(target.id, seats)) return;
+      if (this.tryClaimSeat(target.id, seats, reservedRoom)) return;
       this.pause = target.role === 'outside' ? 1 + Math.random() * 3 : 3 + Math.random() * 6;
     }
   }
@@ -454,7 +575,7 @@ class Visitor implements Vec2 {
     this.heading += turn * Math.min(1, dt * 6);
     this.stride += (moving - this.stride) * Math.min(1, dt * 7);
     this.gait += dt * this.speed * 5.4;
-    this.root.position.set(this.x, 0, this.z);
+    this.root.position.set(this.x, this.y, this.z);
     this.root.rotation.y = this.heading;
     this.shadow.visible = this.sit < 0.35;
     this.poseSkeleton();
@@ -517,12 +638,12 @@ class Visitor implements Vec2 {
       0.018 * sway,
     );
 
-    // Plant feet on the floor while standing; lift pelvis cleanly so glutes and thighs sit ON TOP of the 0.48m cushion
+    // Plant feet on the floor while standing; lift pelvis cleanly onto the cushion (sofa 0.48m or doctor chair 0.50m)
     body.plantFeet();
-    if (s > 0) {
+    if (s > 0 && this.seat) {
       const standingPelvisY = body.pelvis.position.y;
       const cushionClearance = this.gender === 'female' ? 0.172 : 0.152;
-      const seatedPelvisY = SEAT_TOP_Y / this.totalScale + cushionClearance * this.genderScale;
+      const seatedPelvisY = this.seat.seatTopY / this.totalScale + cushionClearance * this.genderScale;
       body.pelvis.position.y = THREE.MathUtils.lerp(standingPelvisY, seatedPelvisY, s);
     }
   }
@@ -533,10 +654,11 @@ class Visitor implements Vec2 {
   }
 }
 
-/** Ambient patients and relatives walking the lobby/wings and rotating onto the reception sofas on both sides. */
+/** Ambient patients and relatives walking both floors via the stairs, waiting on sofas, and visiting other doctors. */
 export class VisitorCrowd {
   readonly visitors: Visitor[];
   private readonly seats: LoungeSeat[] = makeSeats();
+  private reservedRoom: RoomCode | null = null;
   private readonly shadowGeometry = new THREE.PlaneGeometry(0.85, 0.85).rotateX(-Math.PI / 2);
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
 
@@ -559,26 +681,41 @@ export class VisitorCrowd {
     });
   }
 
-  update(dt: number, player: Vec2): void {
+  /** Keeps the Reception-assigned doctor chamber empty and ready for the player. */
+  setReservedRoom(roomCode: RoomCode | null): void {
+    this.reservedRoom = roomCode;
+    if (!roomCode) return;
+    for (const visitor of this.visitors) {
+      visitor.vacateIfRoom(roomCode);
+    }
+  }
+
+  update(dt: number, player: Vec2 & { y?: number }): void {
+    const playerY = player.y ?? 0;
     this.visitors.forEach((visitor, i) => {
-      // Only active walkers exert sidestep pressure so seated visitors never push passersby around sofas
-      const others: Vec2[] = [player];
+      // Only compare walkers on the same elevation/floor so ground & first-floor visitors never push each other
+      const others: Vec2[] = [];
+      if (Math.abs(visitor.y - playerY) < 1.3) others.push(player);
       for (let j = 0; j < this.visitors.length; j += 1) {
-        if (j !== i && !this.visitors[j].isSeatedOrTransitioning) others.push(this.visitors[j]);
+        if (j === i) continue;
+        const other = this.visitors[j];
+        if (!other.isSeatedOrTransitioning && Math.abs(visitor.y - other.y) < 1.3) {
+          others.push(other);
+        }
       }
-      visitor.update(dt, others, this.seats);
+      visitor.update(dt, others, this.seats, this.reservedRoom);
     });
 
-    // 2-pass symmetric hard separation solver so NO two walkers ever overlap or pass inside each other
-    const MIN_GAP = 0.8;
-    const isWalker = (v: Visitor) => !v.isSeatedOrTransitioning;
+    // 2-pass symmetric hard separation solver (same floor only!) so NO two walkers ever overlap or pass inside each other
+    const MIN_GAP = 0.78;
+    const isWalker = (v: Visitor) => !v.isSeatedOrTransitioning && !v.isOnStairs;
     for (let pass = 0; pass < 2; pass += 1) {
       for (let i = 0; i < this.visitors.length; i += 1) {
         const a = this.visitors[i];
         if (!isWalker(a)) continue;
         for (let j = i + 1; j < this.visitors.length; j += 1) {
           const b = this.visitors[j];
-          if (!isWalker(b)) continue;
+          if (!isWalker(b) || Math.abs(a.y - b.y) > 1.2) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           const gap = Math.hypot(dx, dz);
@@ -591,14 +728,14 @@ export class VisitorCrowd {
           b.x += nx * push;
           b.z += nz * push;
         }
-        // Keep separated walkers inside the Ground Floor corridor glass walls & clear of stair rails
+        // Keep separated walkers inside corridor glass walls & clear of stair rails on both floors
         if (a.z < 2.6 && a.z > -13.6) {
           a.x = Math.max(-5.9, Math.min(5.9, a.x));
           if (a.z < -2.2 && a.z > -9.2 && Math.abs(a.x) < 2.55) {
             a.x = (a.x < 0 ? -1 : 1) * 2.55;
           }
         }
-        a.root.position.set(a.x, 0, a.z);
+        a.root.position.set(a.x, a.y, a.z);
       }
     }
   }
