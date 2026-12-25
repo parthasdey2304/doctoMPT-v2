@@ -36,10 +36,6 @@ const HospitalChatModalView = dynamic(
   () => import('./HospitalChatModalView').then((m) => m.HospitalChatModalView),
   { ssr: false }
 );
-const HospitalFloorPlanModal = dynamic(
-  () => import('./HospitalFloorPlanModal').then((m) => m.HospitalFloorPlanModal),
-  { ssr: false }
-);
 const ReceptionModal = dynamic(
   () => import('./ReceptionModal').then((m) => m.ReceptionModal),
   { ssr: false }
@@ -75,14 +71,16 @@ export default function HospitalExperience() {
   const engineRef = useRef<HospitalEngine | null>(null);
   const promptRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<SVGGElement>(null);
-  const planPlayerRef = useRef<SVGGElement>(null);
   const visitorsRef = useRef<SVGGElement>(null);
+  const arrowSlotRef = useRef<HTMLDivElement>(null);
+  const arrowRotRef = useRef<HTMLDivElement>(null);
+  const arrowDistRef = useRef<HTMLSpanElement>(null);
 
   // Refs for instant, zero-stale-closure standby <-> active speaker handoff
   const connectedPersonaRef = useRef<'reception' | RoomCode>('reception');
   const activeSpeakerRef = useRef<ActiveSpeaker>('none');
   const standbyStartedRef = useRef(false);
-  const overlayRef = useRef<'reception' | 'floorPlan' | 'chatModal' | 'rxModal' | null>(null);
+  const overlayRef = useRef<'reception' | 'chatModal' | 'rxModal' | null>(null);
   const seatedConsultationRef = useRef(false);
   const pendingWakePromptRef = useRef<string | null>(null);
   const patientIntakeRef = useRef<PatientIntake | null>(null);
@@ -95,7 +93,8 @@ export default function HospitalExperience() {
   const [doorHover, setDoorHover] = useState(false);
   const [isLookActive, setIsLookActive] = useState(false);
   const [staffTarget, setStaffTarget] = useState<StaffTarget | null>(null);
-  const [overlay, setOverlay] = useState<'reception' | 'floorPlan' | 'chatModal' | 'rxModal' | null>(null);
+  const [overlay, setOverlay] = useState<'reception' | 'chatModal' | 'rxModal' | null>(null);
+  const [mapExpanded, setMapExpanded] = useState(false);
   // Active speaker whose 3D voice/mouth is currently engaged (hidden when 'none' / in silent standby)
   const [activeSpeaker, setActiveSpeaker] = useState<ActiveSpeaker>('none');
   // Which persona the underlying Gemini 4 Live session is currently configured for
@@ -548,7 +547,36 @@ export default function HospitalExperience() {
   const handleFrame = useCallback((frame: HospitalFrame) => {
     const { player, yaw, visitors, doorAnchor } = frame;
     placeMarker(playerRef.current, clampToRadar(player), yaw);
-    placeMarker(planPlayerRef.current, player, yaw);
+    const activeWp = waypointRef.current;
+    const slotEl = arrowSlotRef.current;
+    const rotEl = arrowRotRef.current;
+    if (activeWp && slotEl && rotEl) {
+      const targetRoom = ROOMS.find((r) => r.code === activeWp);
+      if (targetRoom) {
+        const fx = -Math.sin(yaw);
+        const fz = -Math.cos(yaw);
+        const rx = Math.cos(yaw);
+        const rz = -Math.sin(yaw);
+        const dx = targetRoom.door.x - player.x;
+        const dz = targetRoom.door.z - player.z;
+        const dist = Math.hypot(dx, dz);
+        const fwd = dx * fx + dz * fz;
+        const right = dx * rx + dz * rz;
+        // 0 = straight ahead, -PI/2 = left, +PI/2 = right, ±PI = behind / opposite direction
+        const relAngle = Math.atan2(right, fwd);
+        const deg = (relAngle * 180) / Math.PI;
+        // Shift left/center/right across the top track so turning right shifts the arrow left (and vice versa)
+        const lateral =
+          Math.abs(relAngle) > (2 * Math.PI) / 3
+            ? Math.sign(relAngle || 1) * 0.28
+            : Math.sin(relAngle);
+        slotEl.style.left = `${(50 + lateral * 38).toFixed(1)}%`;
+        rotEl.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+        if (arrowDistRef.current) {
+          arrowDistRef.current.textContent = `${Math.max(0, Math.round(dist))}m`;
+        }
+      }
+    }
     const dots = visitorsRef.current?.children;
     if (dots) {
       visitors.forEach((visitor, i) => {
@@ -706,7 +734,8 @@ export default function HospitalExperience() {
   }, [modalOpen]);
 
   const closeOverlay = useCallback(() => setOverlay(null), []);
-  const openFloorPlan = useCallback(() => setOverlay('floorPlan'), []);
+  const toggleMapExpanded = useCallback(() => setMapExpanded((open) => !open), []);
+  const collapseMap = useCallback(() => setMapExpanded(false), []);
   const clearWaypoint = useCallback(() => setWaypoint(null), []);
   const move = useCallback((key: MoveKey, down: boolean) => engineRef.current?.press(key, down), []);
   const joystickMove = useCallback(
@@ -791,14 +820,19 @@ export default function HospitalExperience() {
           onInteract={interactWith}
           onMove={move}
           onJoystick={modalOpen ? undefined : joystickMove}
+          arrowSlotRef={arrowSlotRef}
+          arrowRotRef={arrowRotRef}
+          arrowDistRef={arrowDistRef}
           minimap={
             <HospitalMinimap
               zone={zone}
               waypoint={waypoint}
+              expanded={mapExpanded}
               playerRef={playerRef}
               visitorsRef={visitorsRef}
               visitorCount={VISITOR_COUNT}
-              onExpand={openFloorPlan}
+              onToggleExpand={toggleMapExpanded}
+              onCollapse={collapseMap}
             />
           }
         />
@@ -837,18 +871,6 @@ export default function HospitalExperience() {
 
       {overlay === 'reception' && (
         <ReceptionModal initialIntake={patientIntake} onSubmit={checkIn} onClose={closeOverlay} />
-      )}
-      {overlay === 'floorPlan' && (
-        <HospitalFloorPlanModal
-          zone={zone}
-          waypoint={waypoint}
-          playerRef={planPlayerRef}
-          onSetWaypoint={(room) => {
-            setWaypoint(room);
-            if (room) prewarmDoctorStandby(room);
-          }}
-          onClose={closeOverlay}
-        />
       )}
       {/* MODE 2: Full Chat & Portrait Modal (shares the exact same live Gemini 4 Live session!) */}
       {overlay === 'chatModal' && activeDoctor && (

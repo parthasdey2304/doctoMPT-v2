@@ -174,11 +174,9 @@ export class HospitalEngine {
     this.syncControls();
   }
 
-  /** Lights the floor path to a room, or clears it. */
-  setWaypoint(roomCode: RoomCode | null): void {
-    const room = ROOMS.find(({ code }) => code === roomCode);
-    if (room) this.guide.show(room);
-    else this.guide.clear();
+  /** Floor route strip is disabled across all devices; top HUD yellow arrow guides direction instead. */
+  setWaypoint(_roomCode: RoomCode | null): void {
+    this.guide.clear();
   }
 
   /** Live lip-sync; safe to call every frame. The mouth closes by itself once poses stop arriving. */

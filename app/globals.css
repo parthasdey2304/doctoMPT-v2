@@ -143,3 +143,17 @@ html.dark::-webkit-scrollbar-track,
 .animate-live-stage {
   animation: liveStageFade 0.38s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+@keyframes yellowArrowPulse {
+  0%,
+  100% {
+    transform: translateY(2px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+.animate-yellow-arrow {
+  animation: yellowArrowPulse 1.05s ease-in-out infinite;
+}

@@ -1,8 +1,8 @@
 'use client';
 
-import { LogOut, MapPin, MessageCircle, Navigation, X } from 'lucide-react';
+import { LogOut, MapPin, MessageCircle, X } from 'lucide-react';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { HospitalDoctor } from './doctors-config';
 import type { MoveKey } from './FirstPersonControls';
 import type { TriggerZone } from './hospital-layout';
@@ -26,6 +26,10 @@ interface HospitalHudProps {
   isLookActive?: boolean;
   /** When true, lifts the phone joystick cleanly above the bottom voice bar. */
   hasLiveBar?: boolean;
+  /** Refs updated directly every frame by HospitalExperience for 60 FPS yellow directional arrow. */
+  arrowSlotRef?: Ref<HTMLDivElement>;
+  arrowRotRef?: Ref<HTMLDivElement>;
+  arrowDistRef?: Ref<HTMLSpanElement>;
   minimap: ReactNode;
   onClearWaypoint: () => void;
   onInteract: (target: StaffTarget) => void;
@@ -34,7 +38,9 @@ interface HospitalHudProps {
 }
 
 export function HospitalHud({
-  zone, destination, staffTarget, isLookActive = false, hasLiveBar = false, minimap, onClearWaypoint, onInteract, onMove, onJoystick,
+  zone, destination, staffTarget, isLookActive = false, hasLiveBar = false,
+  arrowSlotRef, arrowRotRef, arrowDistRef,
+  minimap, onClearWaypoint, onInteract, onMove, onJoystick,
 }: HospitalHudProps) {
   return (
     <>
@@ -66,25 +72,61 @@ export function HospitalHud({
       </div>
 
       {destination && (
-        <div className="pointer-events-none absolute inset-x-3 top-34 flex justify-center lg:top-22">
-          <p
-            className="pointer-events-auto flex items-center gap-2 rounded-full bg-slate-950/85 py-1 pr-1 pl-1.5 text-sm font-semibold text-white shadow-lg backdrop-blur-sm"
-            role="status"
-          >
-            <span
-              className="grid size-8 shrink-0 place-items-center rounded-full"
-              style={{ backgroundColor: destination.accent }}
+        <div
+          className="pointer-events-none absolute inset-x-3 top-[114px] z-20 flex flex-col items-center gap-1 sm:top-[82px] lg:top-[84px]"
+          role="status"
+          aria-live="polite"
+        >
+          {/* Animated yellow directional arrow track (phone, tablet & laptop) */}
+          <div className="relative h-12 w-full max-w-[240px] sm:max-w-[300px] lg:max-w-[380px]">
+            <div
+              ref={arrowSlotRef}
+              className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 transition-none will-change-[left]"
+              style={{ left: '50%' }}
             >
-              <Navigation className="size-4" aria-hidden />
+              <div
+                ref={arrowRotRef}
+                className="flex items-center justify-center will-change-transform"
+              >
+                <svg
+                  width="36"
+                  height="36"
+                  viewBox="0 0 36 36"
+                  fill="none"
+                  className="animate-yellow-arrow drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] motion-reduce:animate-none"
+                  aria-hidden
+                >
+                  <path
+                    d="M18 4L30 26L18 20.5L6 26L18 4Z"
+                    fill="#facc15"
+                    stroke="#713f12"
+                    strokeWidth="2.2"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
+            </div>
+          </div>
+
+          <p className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full bg-slate-950/85 py-1 pr-1 pl-3 text-[11px] font-semibold text-white shadow-lg ring-1 ring-amber-400/40 backdrop-blur-sm sm:text-xs">
+            <span
+              className="size-2 shrink-0 rounded-full"
+              style={{ backgroundColor: destination.accent }}
+            />
+            <span className="truncate">
+              Room {destination.roomCode} · {destination.department}
             </span>
-            Follow the path to Room {destination.roomCode} — {destination.department} ({destination.name})
+            <span
+              ref={arrowDistRef}
+              className="shrink-0 rounded-full bg-amber-400/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300"
+            />
             <button
               type="button"
               onClick={onClearWaypoint}
               aria-label="Clear Waypoint"
-              className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-white"
+              className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-white"
             >
-              <X className="size-4" aria-hidden />
+              <X className="size-3.5" aria-hidden />
             </button>
           </p>
         </div>
