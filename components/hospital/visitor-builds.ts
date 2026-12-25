@@ -11,7 +11,7 @@ export interface VisitorBuild {
   /** Outward tilt that keeps hanging hands clear of the hips. */
   armTilt: number;
   hem: number;
-  /** Lower edge of the top, flared to hang clear of the trousers; replaces the torso rings beneath it. */
+  /** Lower edge of the top, draped just clear of the trousers; replaces the torso rings beneath it. */
   hemRings: readonly Ring[];
   neckDip: number;
   head: readonly Ring[];
@@ -44,9 +44,10 @@ export const VISITOR_BUILDS: Record<VisitorGender, VisitorBuild> = {
   },
   female: {
     height: 1.65,
-    armTilt: 0.135,
+    armTilt: 0.18,
     hem: 0.93,
-    hemRings: [[0.92, 0.187, -0.141, 0.12], [0.955, 0.174, -0.127, 0.11], [0.99, 0.159, -0.111, 0.099]],
+    // Steepest at the waist and easing towards vertical at the hem, so the fabric follows the hip.
+    hemRings: [[0.92, 0.197, -0.154, 0.113], [0.955, 0.189, -0.143, 0.107], [0.99, 0.174, -0.126, 0.101]],
     neckDip: 0.05,
     head: [
       [1.543, 0.0005, 0.047, 0.048], [1.546, 0.013, 0.028, 0.068], [1.555, 0.027, -0.002, 0.081],

@@ -48,6 +48,15 @@ const HEEL_Z = -0.08;
 /** Recess of the waistband and thighs behind the shirt profile; the fabric itself sits a further 6 mm out. */
 const WAIST_GAP = 0.02;
 const THIGH_GAP = 0.023;
+/** The one-piece trousers move rigidly with the shirt hem, so they can sit closer to it. */
+const FITTED_GAP = 0.008;
+
+/** Heights between which a one-piece trouser leg turns from a thigh into its half of the pelvis. */
+const CROTCH_Y = 0.72;
+const HIP_PEAK_Y = 0.87;
+const PELVIS_POWER = 2.25;
+/** How far each pelvis half runs past the midline, hidden beneath the other half. */
+const MIDLINE_OVERLAP = 0.03;
 
 /** Sculpted parts gathered per colour slot, with skinning and shading baked into the vertices. */
 class BodyBatch {
@@ -125,7 +134,7 @@ function trunkProfile(gender: VisitorGender): Profile {
   ];
   const relief = gender === 'female'
     // One soft contour under the fabric: gentle slope from above, fuller below.
-    ? (x: number, y: number) => body.bust * (bump(x - 0.054, 0.042) + bump(x + 0.054, 0.042)) * bump(y - 1.295, y > 1.295 ? 0.055 : 0.04)
+    ? (x: number, y: number) => body.bust * (bump(x - 0.06, 0.046) + bump(x + 0.06, 0.046)) * bump(y - 1.285, y > 1.285 ? 0.066 : 0.043)
     : (x: number, y: number) => 0.007 * (bump(x - 0.07, 0.045) + bump(x + 0.07, 0.045)) * bump(y - 1.335, 0.045);
   return new Profile(rings, 2.25, relief);
 }
@@ -255,28 +264,84 @@ function legProfile(gender: VisitorGender): Profile {
   return new Profile([...cuff, ...leg.filter(([y]) => y > 0.18)], 2.15);
 }
 
+/**
+ * Trouser leg and its half of the pelvis as one surface from cuff to waistband. The two halves meet
+ * at the midline, so hip, glute and crotch curve into the thigh with continuous normals. All shaping
+ * happens inside the loft, which keeps the normals true to the final surface.
+ */
+function onePieceLeg(gender: VisitorGender, shirt: Profile, leg: Profile, side: number): THREE.BufferGeometry {
+  const { hips: hipRings, legX } = BODY_SHAPES[gender];
+  const { hem } = VISITOR_BUILDS[gender];
+  const hips = new Profile(hipRings, PELVIS_POWER);
+  const cuffY = CUFF_RINGS[0][0];
+  const rows = 60;
+
+  return loft((u, v) => {
+    const angle = (u * 2 - 1) * Math.PI;
+    const y = v === 0 ? cuffY + 0.004 : lerp(cuffY, hem + 0.06, Math.max(0, (v * rows - 1) / (rows - 1)) ** 1.4);
+    const legY = Math.min(y, 0.88);
+    const p = leg.point(angle, legY, v === 0 ? -0.006 : 0);
+    // `out` is the distance from the midline towards this leg's own side.
+    let out = legX + side * p.x;
+    let z = p.z;
+
+    const blend = smoothstep(y, CROTCH_Y, HIP_PEAK_Y);
+    if (blend > 0) {
+      const across = Math.min(1, Math.max(-1, (side * p.x) / section(leg, legY)[1]));
+      const [, half, back, front] = section(hips, Math.max(y, HIP_PEAK_Y));
+      const hipOut = lerp(-MIDLINE_OVERLAP, half, (across + 1) / 2);
+      const facing = Math.cos(angle);
+      const outline = Math.max(0, 1 - Math.abs(hipOut / half) ** PELVIS_POWER) ** (1 / PELVIS_POWER);
+      // Past the midline the edge rounds off and sinks under the other half.
+      const turn = across < 0 ? Math.min(1, Math.abs(facing) / 0.35) : 1;
+      const sink = 0.006 * smoothstep(-hipOut, 0, 0.02);
+      const glute = facing < 0 ? 0.022 * bump(hipOut - 0.07, 0.06) * bump(y - 0.865, 0.05) : 0;
+      const depth = (((front - back) / 2) * outline - sink + glute) * turn;
+      out = lerp(out, hipOut, blend);
+      z = lerp(z, (front + back) / 2 + Math.sign(facing) * depth, blend);
+    }
+
+    const press = smoothstep(y, hem - 0.05, hem - 0.005);
+    if (press > 0) {
+      const [, half, back, front] = section(shirt, Math.max(y, hem));
+      const middle = (front + back) / 2;
+      const reach = (Math.abs(out / (half - FITTED_GAP)) ** PELVIS_POWER
+        + Math.abs((z - middle) / ((front - back) / 2 - FITTED_GAP)) ** PELVIS_POWER) ** (1 / PELVIS_POWER);
+      const squeeze = reach > 1 ? lerp(1, 1 / reach, press) : 1;
+      out *= squeeze;
+      z = middle + (z - middle) * squeeze;
+    }
+    return new THREE.Vector3(side * out, y, z);
+  }, 40, rows);
+}
+
 function addLegs(batch: BodyBatch, gender: VisitorGender, trunk: Profile): void {
   const body = BODY_SHAPES[gender];
   const { hem } = VISITOR_BUILDS[gender];
   const leg = legProfile(gender);
-  // The hips never get wider than the thighs they run into, so no shelf forms at the join.
-  const hipHalf = body.legX + section(leg, 0.8)[1] - 0.004;
-  const hips = new Profile(body.hips.map(([y, w, b, f]): Ring => [y, Math.min(w, hipHalf), b, f]), 2.25);
-  batch.add('bottom', tuck(loftProfile(hips, 0.8, hem + 0.06, 44, 18, 0.002), trunk, hem, WAIST_GAP), only(PELVIS));
+  const onePiece = gender === 'female';
+  if (!onePiece) {
+    // The hips never get wider than the thighs they run into, so no shelf forms at the join.
+    const hipHalf = body.legX + section(leg, 0.8)[1] - 0.004;
+    const hips = new Profile(body.hips.map(([y, w, b, f]): Ring => [y, Math.min(w, hipHalf), b, f]), 2.25);
+    batch.add('bottom', tuck(loftProfile(hips, 0.8, hem + 0.06, 44, 18, 0.002), trunk, hem, WAIST_GAP), only(PELVIS));
+  }
   const cuffY = CUFF_RINGS[0][0];
   const rows = 48;
   const shoe = new Profile(SHOE_RINGS, 2.4);
   SIDES.forEach((side, index) => {
     const x = side * body.legX;
     // Rows crowd towards the cuff; the first one tucks inwards as a rounded fabric edge.
-    const trouser = loft((u, v) => leg.point(
+    const trouser = onePiece ? onePieceLeg(gender, trunk, leg, side) : tuck(loft((u, v) => leg.point(
       (u * 2 - 1) * Math.PI,
       v === 0 ? cuffY + 0.004 : lerp(cuffY, 0.88, Math.max(0, (v * rows - 1) / (rows - 1)) ** 1.4),
       v === 0 ? -0.006 : 0,
-    ), 28, rows).translate(x, 0, 0);
+    ), 28, rows).translate(x, 0, 0), trunk, hem, THIGH_GAP);
+    // One-piece legs follow the pelvis sooner at the midline, so the halves stay together in a stride.
+    const hold = (across: number) => (onePiece ? 0.03 * (1 - smoothstep(Math.abs(across), 0, 0.06)) : 0);
     // The thigh bends wholly below the hem, so a stride cannot push it through the shirt.
-    batch.add('bottom', tuck(trouser, trunk, hem, THIGH_GAP), (_x, y) => (y > 0.65
-      ? [THIGH + index, PELVIS, smoothstep(y, 0.7, 0.84)]
+    batch.add('bottom', trouser, (across, y) => (y > 0.65
+      ? [THIGH + index, PELVIS, smoothstep(y + hold(across), 0.7, 0.84)]
       : [SHIN + index, THIGH + index, smoothstep(y, KNEE_Y - 0.05, KNEE_Y + 0.05)]),
     (_x, y) => (y < cuffY + 0.01 ? 0.82 : 1));
     // Sock: fills the shoe opening under the cuff when the ankle bends.
