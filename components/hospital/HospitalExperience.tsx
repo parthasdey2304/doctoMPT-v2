@@ -1,6 +1,7 @@
 'use client';
 
 import { DoorOpen } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveDoctor } from '@/hooks/useLiveDoctor';
@@ -11,9 +12,7 @@ import {
 import { formatErrorMessage } from '@/lib/error-utils';
 import type { HospitalDoctor, RoomCode } from './doctors-config';
 import { isTyping, type MoveKey } from './FirstPersonControls';
-import { HospitalChatModalView } from './HospitalChatModalView';
 import { createHospitalEngine, type HospitalEngine, type HospitalFrame, type HospitalPhase } from './HospitalEngine';
-import { HospitalFloorPlanModal } from './HospitalFloorPlanModal';
 import { HospitalHud } from './HospitalHud';
 import { HospitalLoadingScreen } from './HospitalLoadingScreen';
 import { HospitalMinimap, clampToRadar } from './HospitalMinimap';
@@ -27,10 +26,23 @@ import {
 } from './hospital-consultation-helpers';
 import type { TriggerZone, Vec2 } from './hospital-layout';
 import { InRoomLiveBar } from './InRoomLiveBar';
-import { ReceptionModal, type PatientIntake } from './ReceptionModal';
+import type { PatientIntake } from './ReceptionModal';
 import type { StaffTarget } from './StaffCast';
 import { doctorByRoom } from './triage';
 import { VISITOR_COUNT } from './VisitorCrowd';
+
+const HospitalChatModalView = dynamic(
+  () => import('./HospitalChatModalView').then((m) => m.HospitalChatModalView),
+  { ssr: false }
+);
+const HospitalFloorPlanModal = dynamic(
+  () => import('./HospitalFloorPlanModal').then((m) => m.HospitalFloorPlanModal),
+  { ssr: false }
+);
+const ReceptionModal = dynamic(
+  () => import('./ReceptionModal').then((m) => m.ReceptionModal),
+  { ssr: false }
+);
 
 type ActiveSpeaker = 'none' | 'reception' | HospitalDoctor;
 
@@ -208,6 +220,7 @@ export default function HospitalExperience() {
     setPatientAge,
     startCamera,
     stopCamera,
+    flipCamera,
     connectLive,
     disconnectLive,
     prefetchLiveToken,
@@ -245,20 +258,25 @@ export default function HospitalExperience() {
     sendLivePrompt(prompt);
   }, [isConnected, sendLivePrompt, setMutedState]);
 
-  // 1. Start Gemini 4 Live IMMEDIATELY on /hospital load in SILENT MUTED STANDBY (hears/replies to nothing!)
+  // Ensure Gemini 4 Live silent standby starts without blocking initial paint / Lighthouse TBT
+  const ensureStandbyStarted = useCallback(() => {
+    if (standbyStartedRef.current) return;
+    standbyStartedRef.current = true;
+    connectedPersonaRef.current = 'reception';
+    setMutedState(true);
+    void connectLive();
+  }, [connectLive, setMutedState]);
+
   useEffect(() => {
-    void prefetchLiveToken();
+    // Defer token prefetch + WebSocket warmup until browser is idle (or triggered immediately on Enter click)
     const timer = window.setTimeout(() => {
-      if (standbyStartedRef.current) return;
-      standbyStartedRef.current = true;
-      connectedPersonaRef.current = 'reception';
-      setMutedState(true);
-      void connectLive();
-    }, 80);
+      void prefetchLiveToken();
+      ensureStandbyStarted();
+    }, 3500);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [connectLive, prefetchLiveToken, setMutedState]);
+  }, [ensureStandbyStarted, prefetchLiveToken]);
 
   // Keep patient identity synced
   useEffect(() => {
@@ -664,7 +682,10 @@ export default function HospitalExperience() {
         <div ref={promptRef} className="pointer-events-none absolute top-0 left-0">
           <button
             type="button"
-            onClick={() => engineRef.current?.enter()}
+            onClick={() => {
+              ensureStandbyStarted();
+              engineRef.current?.enter();
+            }}
             className={`pointer-events-auto flex cursor-pointer items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold whitespace-nowrap shadow-lg transition duration-200 hover:scale-105 hover:bg-teal-700 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 ${
               doorHover ? 'scale-105 bg-teal-700 text-white' : 'bg-white/95 text-slate-900'
             }`}
@@ -718,6 +739,7 @@ export default function HospitalExperience() {
           onUnlockAudio={() => void ensurePlaybackAudioContext()}
           onToggleMute={toggleMute}
           onToggleCamera={() => (isCameraActive ? stopCamera() : void startCamera())}
+          onFlipCamera={flipCamera}
           onOpenChatModal={() =>
             setOverlay(activeSpeaker === 'reception' ? 'reception' : 'chatModal')
           }

@@ -351,9 +351,9 @@ export class FirstPersonControls {
       this.touchLook.x = t.clientX;
       this.touchLook.y = t.clientY;
       this.touchLook.travelled += Math.abs(dx) + Math.abs(dy);
-      // Smooth mobile FPS look across the blue camera areas (upper screen & lower-right)
-      this.yaw -= dx * LOOK_SENSITIVITY * 1.45;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - dy * LOOK_SENSITIVITY * 1.45, -MAX_PITCH, MAX_PITCH);
+      // Touch drag matches natural phone scrolling/panning: dragging right moves view right (+yaw)
+      this.yaw += dx * LOOK_SENSITIVITY * 1.45;
+      this.pitch = THREE.MathUtils.clamp(this.pitch + dy * LOOK_SENSITIVITY * 1.45, -MAX_PITCH, MAX_PITCH);
       break;
     }
   };
