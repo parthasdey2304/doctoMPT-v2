@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import type { RoomCode } from './doctors-config';
 import {
@@ -16,19 +15,44 @@ interface Look extends VisitorColors {
 }
 
 const LOOKS: Look[] = [
+  // 0: male entering
   { gender: 'male', skin: 0xb9825c, hair: 0x1c1512, top: 0x3f6f9f, bottom: 0x2c3340, shoe: 0x2a211c, scale: 1.02 },
+  // 1: female exiting
   { gender: 'female', skin: 0xc68f68, hair: 0x15100e, top: 0xb5475f, bottom: 0xcfc4b4, shoe: 0x6b4a3a, scale: 0.98 },
-  { gender: 'male', skin: 0xa8714c, hair: 0x5d5a58, top: 0xe9e4d8, bottom: 0x4c4a48, shoe: 0x3b2a20, scale: 0.97 },
+  // 2: mom walking toward Pediatrics 102
   { gender: 'female', skin: 0xd09b74, hair: 0x2b1a13, top: 0x2f8f83, bottom: 0x23303d, shoe: 0xd8d3ca, scale: 1.0 },
-  { gender: 'male', skin: 0xb07a55, hair: 0x120e0c, top: 0x7a8b5a, bottom: 0x5a4a3c, shoe: 0xc9c5bd, scale: 1.04 },
-  { gender: 'female', skin: 0xc48d66, hair: 0x201714, top: 0xd98e3f, bottom: 0x7a3f55, shoe: 0x2b2326, scale: 0.95 },
-  { gender: 'male', skin: 0xbb8660, hair: 0x1a1412, top: 0x5b5f77, bottom: 0x30343d, shoe: 0x1c1b1d, scale: 1.0 },
-  { gender: 'female', skin: 0xcb9670, hair: 0x3a2218, top: 0x8a6fb0, bottom: 0x2e2b3a, shoe: 0x4a4450, scale: 1.03 },
+  // 3: kid boy walking with mom toward Pediatrics 102 (smaller scale of exact same dummy body)
+  { gender: 'male', skin: 0xc9956f, hair: 0x201714, top: 0x38bdf8, bottom: 0x1e3a8a, shoe: 0xf8fafc, scale: 0.62 },
+  // 4: female walking upstairs to 1F
+  { gender: 'female', skin: 0xc48d66, hair: 0x201714, top: 0xd98e3f, bottom: 0x7a3f55, shoe: 0x2b2326, scale: 0.96 },
+  // 5: female descending from 1F
+  { gender: 'female', skin: 0xcb9670, hair: 0x3a2218, top: 0x8a6fb0, bottom: 0x2e2b3a, shoe: 0x4a4450, scale: 1.01 },
+  // 6: lobby sofa female
   { gender: 'female', skin: 0xb8825d, hair: 0x1c1412, top: 0xe8c474, bottom: 0x9b4f6e, shoe: 0x3b2d2a, scale: 0.99 },
-  { gender: 'male', skin: 0xc28a62, hair: 0x231a16, top: 0x5a9e95, bottom: 0x2e3642, shoe: 0x25211f, scale: 1.01 },
+  // 7: lobby sofa kid girl (smaller scale of exact same dummy body)
+  { gender: 'female', skin: 0xc8926b, hair: 0x241915, top: 0xfb7185, bottom: 0x334155, shoe: 0xf1f5f9, scale: 0.59 },
+  // 8: lobby sofa female
   { gender: 'female', skin: 0xb37c57, hair: 0x191210, top: 0x627ea8, bottom: 0x262d3a, shoe: 0x222024, scale: 0.97 },
-  { gender: 'male', skin: 0xc8926b, hair: 0x2a1f18, top: 0xc66b59, bottom: 0x32363f, shoe: 0x3a2b22, scale: 1.02 },
-  { gender: 'female', skin: 0xc08a64, hair: 0x1a1412, top: 0x4b8e6b, bottom: 0x2e2d34, shoe: 0x2c282a, scale: 1.0 },
+  // 9: lobby armchair male
+  { gender: 'male', skin: 0xa8714c, hair: 0x5d5a58, top: 0xe9e4d8, bottom: 0x4c4a48, shoe: 0x3b2a20, scale: 0.98 },
+  // 10: Room 101 General Medicine — female patient
+  { gender: 'female', skin: 0xc08a64, hair: 0x1a1412, top: 0x4b8e6b, bottom: 0x2e2d34, shoe: 0x2c282a, scale: 0.99 },
+  // 11: Room 102 Pediatrics — mom
+  { gender: 'female', skin: 0xb9825c, hair: 0x1c1512, top: 0x9d4edd, bottom: 0x2b2d42, shoe: 0x4a4450, scale: 0.98 },
+  // 12: Room 102 Pediatrics — kid girl seated beside mom
+  { gender: 'female', skin: 0xc8946e, hair: 0x1c1512, top: 0xfbbf24, bottom: 0x1e40af, shoe: 0xf8fafc, scale: 0.58 },
+  // 13: Room 103 Gynecology — female patient on exam bed
+  { gender: 'female', skin: 0xc68f68, hair: 0x15100e, top: 0xe07a5f, bottom: 0x3d405b, shoe: 0x2b2326, scale: 0.97 },
+  // 14: Room 201 Cardiology — female patient
+  { gender: 'female', skin: 0xb57d52, hair: 0x191210, top: 0x2a9d8f, bottom: 0x264653, shoe: 0x222024, scale: 1.0 },
+  // 15: Room 202 Orthopedics — male patient on exam bed
+  { gender: 'male', skin: 0xc28a62, hair: 0x231a16, top: 0xe76f51, bottom: 0x2e3642, shoe: 0x25211f, scale: 1.01 },
+  // 16: Room 203 Neurology — female patient
+  { gender: 'female', skin: 0xd09b74, hair: 0x2b1a13, top: 0x5c6bc0, bottom: 0x23272f, shoe: 0x3b2d2a, scale: 0.98 },
+  // 17: Room 301 Nutrition (1F) — male patient
+  { gender: 'male', skin: 0xb07a55, hair: 0x120e0c, top: 0x7a8b5a, bottom: 0x5a4a3c, shoe: 0xc9c5bd, scale: 1.02 },
+  // 18: corridor walker female
+  { gender: 'female', skin: 0xbb8660, hair: 0x1a1412, top: 0xd9779b, bottom: 0x30343d, shoe: 0x1c1b1d, scale: 0.97 },
 ];
 
 /** Cushion top elevation matching `furniture.ts` (sofa: 0.48 m, consultation visitor chair: 0.50 m). */
@@ -93,24 +117,26 @@ function makeSeats(): LoungeSeat[] {
       },
     );
   }
-  // Patient chair seats inside EVERY specialist room (chairs[0]), facing the doctor.
+  // Patient chair seats inside EVERY specialist room (chairs[0]), plus chairs[1] in Pediatrics 102 for parent + child.
   for (const room of ROOMS) {
-    const chair = room.chairs[0];
-    seats.push({
-      id: `room-${room.code}-chair`,
-      kind: 'doctor',
-      loungeNode: `door-${room.code}`,
-      roomCode: room.code,
-      floor: room.floor,
-      floorY: room.floorY,
-      seatTopY: CHAIR_TOP_Y,
-      // Shift slightly forward off backrest so glutes never clip the chair back
-      seat: { x: chair.x - room.facing * 0.04, z: chair.z },
-      heading: (-room.facing * Math.PI) / 2,
-      approach: { x: room.door.x - room.facing * 1.1, z: chair.z },
-      bypass: { x: room.door.x - room.facing * 0.55, z: room.door.z },
-      exitNode: { x: room.door.x + room.facing * 0.9, z: room.door.z },
-      occupant: null,
+    const chairsToAdd = room.code === '102' ? [room.chairs[0], room.chairs[1]] : [room.chairs[0]];
+    chairsToAdd.forEach((chair, idx) => {
+      seats.push({
+        id: idx === 0 ? `room-${room.code}-chair` : `room-${room.code}-chair-2`,
+        kind: 'doctor',
+        loungeNode: `door-${room.code}`,
+        roomCode: room.code,
+        floor: room.floor,
+        floorY: room.floorY,
+        seatTopY: CHAIR_TOP_Y,
+        // Shift slightly forward off backrest so glutes never clip the chair back
+        seat: { x: chair.x - room.facing * 0.04, z: chair.z },
+        heading: (-room.facing * Math.PI) / 2,
+        approach: { x: room.door.x - room.facing * 1.1, z: chair.z },
+        bypass: { x: room.door.x - room.facing * 0.55, z: room.door.z },
+        exitNode: { x: room.door.x + room.facing * 0.9, z: room.door.z },
+        occupant: null,
+      });
     });
   }
   return seats;
@@ -150,7 +176,7 @@ function keepOutsideStairBox(p: Vec2): void {
 }
 
 type StartSpec =
-  | { kind: 'walk'; node: string; goal: string }
+  | { kind: 'walk'; node: string; goal: string; followIndex?: number }
   | { kind: 'sit'; seatId: string; sitFor: number }
   | { kind: 'exam'; roomCode: RoomCode; examFor: number };
 
@@ -165,27 +191,31 @@ function roomBedPath(room: HospitalRoom): Vec2[] {
 }
 
 /**
- * 13 sculpted visitors:
- * - 6 walking (2 actively using the central staircase / First Floor so both floors feel alive!)
- * - 4 seated on lobby sofas/armchairs flanking Reception
- * - 2 seated chatting inside consultation chambers (Rooms 201 Cardiology & 301 Nutrition)
- * - 1 undergoing a draped exam on the bed in Room 202 Orthopedics (privacy curtains closed!)
- *   If Reception assigns ANY of those rooms to the player, that patient immediately stands up & leaves!
+ * 19 sculpted visitors (~2.5x chamber occupancy, female-majority, plus kids with parents!):
+ * - 7 walking (incl. a mom + young boy walking together to Pediatrics 102, and stair traffic to 1F)
+ * - 4 seated on lobby sofas/armchairs (incl. a young girl beside her mom)
+ * - 8 patients across 7 of 8 doctor chambers (Rooms 101, 102 [mom + daughter], 103 [exam], 201, 202 [exam], 203, 301).
  */
 const STARTS: readonly StartSpec[] = [
   { kind: 'walk', node: 'door-out-e', goal: 'recep-e' },
   { kind: 'walk', node: 'door-in-w', goal: 'out-w' },
-  { kind: 'walk', node: 'recep-w', goal: 'lounge-w' },
+  { kind: 'walk', node: 'recep-w', goal: 'door-102' },
+  { kind: 'walk', node: 'recep-w', goal: 'door-102', followIndex: 2 },
   { kind: 'walk', node: 'stair-bot', goal: 'door-302' },
   { kind: 'walk', node: '1f-landing', goal: 'out-w' },
-  { kind: 'walk', node: 'pass-e', goal: 'lounge-e' },
-  { kind: 'sit', seatId: 'lounge-w-sofa-n', sitFor: 18 },
+  { kind: 'sit', seatId: 'lounge-w-sofa-n', sitFor: 22 },
   { kind: 'sit', seatId: 'lounge-w-sofa-s', sitFor: 26 },
-  { kind: 'sit', seatId: 'lounge-e-sofa-m', sitFor: 22 },
+  { kind: 'sit', seatId: 'lounge-e-sofa-m', sitFor: 24 },
   { kind: 'sit', seatId: 'lounge-e-arm-n', sitFor: 30 },
-  { kind: 'sit', seatId: 'room-201-chair', sitFor: 18 },
+  { kind: 'sit', seatId: 'room-101-chair', sitFor: 36 },
+  { kind: 'sit', seatId: 'room-102-chair', sitFor: 42 },
+  { kind: 'sit', seatId: 'room-102-chair-2', sitFor: 42 },
+  { kind: 'exam', roomCode: '103', examFor: 50 },
+  { kind: 'sit', seatId: 'room-201-chair', sitFor: 28 },
   { kind: 'exam', roomCode: '202', examFor: 45 },
-  { kind: 'sit', seatId: 'room-301-chair', sitFor: 22 },
+  { kind: 'sit', seatId: 'room-203-chair', sitFor: 34 },
+  { kind: 'sit', seatId: 'room-301-chair', sitFor: 32 },
+  { kind: 'walk', node: 'pass-e', goal: 'lounge-e' },
 ];
 
 export const VISITOR_COUNT = STARTS.length;
@@ -432,9 +462,9 @@ class Visitor implements Vec2 {
     const here = WAYPOINTS.get(this.node) as Waypoint;
     const freeSeats = seats.filter((s) => !s.occupant && (!s.roomCode || !blockedRooms.has(s.roomCode)));
 
-    // Actively send visitors up to the First Floor and into non-blocked doctor chambers
+    // Actively send visitors into non-blocked doctor chambers so ~2.5x more rooms stay lively
     const freeDoctorRooms = freeSeats.filter((s) => s.kind === 'doctor' && s.loungeNode !== here.id);
-    if (here.role !== 'outside' && freeDoctorRooms.length > 0 && Math.random() < 0.36) {
+    if (here.role !== 'outside' && freeDoctorRooms.length > 0 && Math.random() < 0.58) {
       const pick = freeDoctorRooms[Math.floor(Math.random() * freeDoctorRooms.length)];
       this.route = findRoute(this.node, pick.loungeNode);
       return;
@@ -480,10 +510,12 @@ class Visitor implements Vec2 {
     );
     if (open.length === 0) return false;
     const chosen = open[Math.floor(Math.random() * open.length)];
-    // Keep at most 3 doctor rooms occupied at once so the clinic feels lively yet never completely full
+    // Allow up to 7 of 8 specialist chambers occupied simultaneously (parent + child share room 102).
     if (chosen.kind === 'doctor') {
-      const occupiedDoctors = seats.filter((s) => s.kind === 'doctor' && s.occupant !== null).length;
-      if (occupiedDoctors >= 3 || Math.random() > 0.78) return false;
+      const occupiedRoomCount = new Set(
+        seats.filter((s) => s.kind === 'doctor' && s.occupant !== null).map((s) => s.roomCode),
+      ).size;
+      if (occupiedRoomCount >= 7 || Math.random() > 0.88) return false;
       chosen.occupant = this;
       this.seat = chosen;
       // Walk dead-center through the open sliding glass door (exitNode -> bypass -> approach -> seat)
@@ -499,6 +531,28 @@ class Visitor implements Vec2 {
     this.seatPath = [chosen.bypass, chosen.approach, chosen.seat];
     this.mode = 'to-seat';
     return true;
+  }
+
+  /** Keep a child walking right beside/behind their parent across corridors and doors. */
+  followParent(dt: number, parent: Visitor): void {
+    const offX = -Math.sin(parent.heading) * -0.58 + Math.cos(parent.heading) * 0.62;
+    const offZ = -Math.cos(parent.heading) * -0.58 - Math.sin(parent.heading) * 0.62;
+    const tx = parent.x + offX;
+    const tz = parent.z + offZ;
+    const dx = tx - this.x;
+    const dz = tz - this.z;
+    const dist = Math.hypot(dx, dz);
+    this.elapsed += dt;
+    this.floor = parent.floor;
+    this.y += (parent.y - this.y) * Math.min(1, dt * 12);
+    if (dist > 0.14) {
+      const step = Math.min(dist, Math.max(0.85, parent.speed) * dt * 1.12);
+      this.x += (dx / dist) * step;
+      this.z += (dz / dist) * step;
+      this.applyPose(dt, 1, Math.atan2(dx, dz));
+    } else {
+      this.applyPose(dt, 0, parent.heading);
+    }
   }
 
   private stepTowardsPoint(dt: number, target: Vec2, stopDist: number, speedMult = 0.85): { moving: number; facing: number; arrived: boolean } {
@@ -991,11 +1045,9 @@ export class VisitorCrowd {
   private playerRoom: RoomCode | null = null;
   private readonly shadowGeometry = new THREE.PlaneGeometry(0.85, 0.85).rotateX(-Math.PI / 2);
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
-  private readonly drapeGeometry = new RoundedBoxGeometry(0.64, 0.055, 0.56, 2, 0.02);
-  private readonly drapeMaterial = new THREE.MeshStandardMaterial({ color: '#bae6fd', roughness: 0.92 });
   private readonly rashMaterial = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.72, transparent: true, opacity: 0.68 });
   private readonly bandageMaterial = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.88 });
-  private readonly drapeGroups = new Map<RoomCode, THREE.Group>();
+  private readonly examSpotGroups = new Map<RoomCode, THREE.Group>();
 
   constructor(parent: THREE.Object3D) {
     const shadowMap = canvasTexture(64, 64, (ctx, w, h) => {
@@ -1007,14 +1059,9 @@ export class VisitorCrowd {
     });
     this.shadowMaterial = new THREE.MeshBasicMaterial({ map: shadowMap, transparent: true, depthWrite: false });
 
-    // Slim folded clinical lap sheet + visible forearm rash/scratch spots & gauze wrap on the clothed patient.
+    // Clean forearm gauze bandage + visible rash/scratch spots facing the doctor (no floating block over knees!).
     for (const room of ROOMS) {
       const group = new THREE.Group();
-      const drape = new THREE.Mesh(this.drapeGeometry, this.drapeMaterial);
-      drape.position.set(room.couch.x, room.floorY + 0.91, room.couch.z + 0.14);
-      group.add(drape);
-
-      // Side-facing exposed forearm bandage + visible rash/irritated skin spots facing the doctor inside the room.
       const armSideX = room.couch.x + room.facing * 0.23;
       const bandage = new THREE.Mesh(
         new THREE.CylinderGeometry(0.044, 0.041, 0.14, 12),
@@ -1039,7 +1086,7 @@ export class VisitorCrowd {
 
       group.visible = false;
       parent.add(group);
-      this.drapeGroups.set(room.code, group);
+      this.examSpotGroups.set(room.code, group);
     }
 
     this.visitors = STARTS.map((start, i) => {
@@ -1106,6 +1153,14 @@ export class VisitorCrowd {
 
     const playerY = player.y ?? 0;
     this.visitors.forEach((visitor, i) => {
+      const start = STARTS[i];
+      if (start?.kind === 'walk' && start.followIndex !== undefined) {
+        const parentVisitor = this.visitors[start.followIndex];
+        if (parentVisitor) {
+          visitor.followParent(dt, parentVisitor);
+          return;
+        }
+      }
       // Only compare walkers on the same elevation/floor so ground & first-floor visitors never push each other
       const others: Vec2[] = [];
       if (Math.abs(visitor.y - playerY) < 1.3) others.push(player);
@@ -1152,9 +1207,9 @@ export class VisitorCrowd {
       }
     }
 
-    // Sync slim clinical lap sheet & visible forearm bandage/rash spots with active bed exams.
+    // Sync forearm bandage & rash spots with active bed exams.
     const activeExams = this.getExamRooms();
-    for (const [code, group] of this.drapeGroups) {
+    for (const [code, group] of this.examSpotGroups) {
       group.visible = activeExams.has(code);
     }
   }
@@ -1165,8 +1220,6 @@ export class VisitorCrowd {
     this.shadowGeometry.dispose();
     this.shadowMaterial.map?.dispose();
     this.shadowMaterial.dispose();
-    this.drapeGeometry.dispose();
-    this.drapeMaterial.dispose();
     this.rashMaterial.dispose();
     this.bandageMaterial.dispose();
   }
