@@ -152,7 +152,11 @@ function addPocketsAndButtons(batch: SculptBatch, m: RigMaterials, jacket: Jacke
   label(-1.18, -0.96, 1.264, 0.002, 0.008, '#6a7989');
 }
 
+const cachedNurseScrubs = new Map<CharacterLook['gender'], THREE.BufferGeometry>();
+
 function nurseScrubs(shirt: Profile, gender: CharacterLook['gender']): THREE.BufferGeometry {
+  const existing = cachedNurseScrubs.get(gender);
+  if (existing) return existing.clone();
   const { hips, crotchY, glute } = VISITOR_BUILDS[gender].pelvis;
   const seat = new Profile(hips, 2.3);
   const hipTop = hips[hips.length - 1][0];
@@ -163,7 +167,7 @@ function nurseScrubs(shirt: Profile, gender: CharacterLook['gender']): THREE.Buf
   ] as const;
   const torsoRows = 40;
   const rows = fold.length + torsoRows;
-  return loft((u, v) => {
+  const geom = loft((u, v) => {
     const row = Math.round(v * rows);
     const angle = u * TAU;
     const y = row < fold.length ? NURSE_HEM_Y + fold[row][0]
@@ -191,6 +195,8 @@ function nurseScrubs(shirt: Profile, gender: CharacterLook['gender']): THREE.Buf
     const scale = 1 + offset / Math.hypot(p.x, p.z);
     return p.set(p.x * scale, y, p.z * scale);
   }, 72, rows);
+  cachedNurseScrubs.set(gender, geom);
+  return geom.clone();
 }
 
 function addTop(batch: SculptBatch, m: RigMaterials, look: CharacterLook, shirt: Profile, neckRadius: number): void {

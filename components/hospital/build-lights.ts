@@ -7,7 +7,8 @@ export function addLights(scene: THREE.Scene): void {
   sun.position.set(13, 21, 40);
   sun.target.position.set(0, 0, 13);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  // Static daylight shadow map rendered once; 1024 keeps it sharp yet cache-friendly on laptop GPUs.
+  sun.shadow.mapSize.set(1024, 1024);
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;
   const frustum = sun.shadow.camera;

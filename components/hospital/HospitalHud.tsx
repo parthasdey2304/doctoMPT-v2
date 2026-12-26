@@ -11,7 +11,7 @@ import { MovementPad } from './MovementPad';
 import { MobileJoystick } from './MobileJoystick';
 import type { StaffTarget } from './StaffCast';
 
-const PANEL = 'rounded-xl bg-white/90 text-slate-900 shadow-lg ring-1 ring-slate-900/10 backdrop-blur-sm';
+const PANEL = 'rounded-xl bg-white/95 text-slate-900 shadow-lg ring-1 ring-slate-900/10';
 
 function promptText(target: StaffTarget): string {
   return target.kind === 'reception'

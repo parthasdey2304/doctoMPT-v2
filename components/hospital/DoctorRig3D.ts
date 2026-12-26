@@ -44,6 +44,66 @@ const FACE_Y = MOUTH_Y + 0.045;
 
 const damp = (dt: number, rate: number) => 1 - Math.exp(-dt * rate);
 
+/** Shared nurse leg/sock/shoe skinned geometries built once across all 8 nurses. */
+interface SharedNurseLegs {
+  pants: THREE.BufferGeometry;
+  socks: [THREE.BufferGeometry, THREE.BufferGeometry];
+  shoes: [THREE.BufferGeometry, THREE.BufferGeometry];
+}
+let cachedNurseLegs: SharedNurseLegs | null = null;
+const SHARED_GEOMS = new Set<THREE.BufferGeometry>();
+
+function getSharedNurseLegs(gender: 'male' | 'female', legX: number): SharedNurseLegs {
+  if (cachedNurseLegs) return cachedNurseLegs;
+  const PELVIS = 0;
+  const THIGH = 1;
+  const SHIN = 3;
+  const FOOT = 5;
+  const KNEE_Y = 0.49;
+  const HIP_BEND: readonly [number, number] = [0.69, NURSE_HEM_Y - 0.015];
+  const WAIST = 7;
+
+  const skinGeom = (
+    geom: THREE.BufferGeometry,
+    weigh: (x: number, y: number, z: number) => readonly [number, number, number, number?, number?],
+  ) => {
+    geom.deleteAttribute('uv');
+    const pos = geom.getAttribute('position');
+    const si: number[] = [];
+    const sw: number[] = [];
+    for (let i = 0; i < pos.count; i += 1) {
+      const [a, b, share, c = 0, extra = 0] = weigh(pos.getX(i), pos.getY(i), pos.getZ(i));
+      const base = 1 - (share + extra);
+      const waist = a === PELVIS ? base * smoothstep(pos.getY(i), 0.85, HIP_BEND[1]) : 0;
+      si.push(a, b, c, WAIST);
+      sw.push(base - waist, share, extra, waist);
+    }
+    geom.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+    geom.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+    SHARED_GEOMS.add(geom);
+    return geom;
+  };
+
+  const pants = skinGeom(trousers(gender, NURSE_WAIST_Y), (x, y, z) => {
+    const idx = x < 0 ? 0 : 1;
+    if (y < 0.58) return [SHIN + idx, THIGH + idx, smoothstep(y, KNEE_Y - 0.065, KNEE_Y + 0.065)];
+    const front = smoothstep(z, -0.08, 0.09);
+    const share = 1 - smoothstep(y, HIP_BEND[0] + 0.11 * front, HIP_BEND[1] - 0.02 * front);
+    const right = smoothstep(x, -legX * 0.8, legX * 0.8);
+    return [PELVIS, THIGH, share * (1 - right), THIGH + 1, share * right];
+  });
+  const socks: [THREE.BufferGeometry, THREE.BufferGeometry] = [
+    skinGeom(stocking(gender, -1), (_x, y) => [FOOT, SHIN, smoothstep(y, 0.067, 0.126)]),
+    skinGeom(stocking(gender, 1), (_x, y) => [FOOT + 1, SHIN + 1, smoothstep(y, 0.067, 0.126)]),
+  ];
+  const shoes: [THREE.BufferGeometry, THREE.BufferGeometry] = [
+    skinGeom(footwear(gender, -1, false), () => [FOOT, FOOT, 0]),
+    skinGeom(footwear(gender, 1, false), () => [FOOT + 1, FOOT + 1, 0]),
+  ];
+  cachedNurseLegs = { pants, socks, shoes };
+  return cachedNurseLegs;
+}
+
 export class DoctorRig3D {
   readonly object = new THREE.Group();
   /** Invisible capsule for hover and click picking. */
@@ -150,60 +210,25 @@ export class DoctorRig3D {
       const waistBone = new THREE.Bone();
       this.chest.add(waistBone);
       const bones = [pelvisBone, hips[0], hips[1], knees[0], knees[1], feet[0], feet[1], waistBone];
-      const WAIST = bones.length - 1;
       this.standingLegs.add(pelvisBone);
       pelvisBone.updateMatrixWorld(true);
       const skeleton = new THREE.Skeleton(bones);
+      const sharedLegs = getSharedNurseLegs(look.gender, legX);
+      const legBounds = new THREE.Sphere(new THREE.Vector3(0, 0.55, 0), 0.9);
 
-      const skinGeom = (
-        geom: THREE.BufferGeometry,
-        weigh: (x: number, y: number, z: number) => readonly [number, number, number, number?, number?],
-      ) => {
-        geom.deleteAttribute('uv');
-        const pos = geom.getAttribute('position');
-        const si: number[] = [];
-        const sw: number[] = [];
-        for (let i = 0; i < pos.count; i += 1) {
-          const [a, b, share, c = 0, extra = 0] = weigh(pos.getX(i), pos.getY(i), pos.getZ(i));
-          const base = 1 - (share + extra);
-          const waist = a === PELVIS ? base * smoothstep(pos.getY(i), 0.85, HIP_BEND[1]) : 0;
-          si.push(a, b, c, WAIST);
-          sw.push(base - waist, share, extra, waist);
-        }
-        geom.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
-        geom.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
-        return geom;
-      };
-
-      const pantsMesh = new THREE.SkinnedMesh(
-        skinGeom(trousers(look.gender, NURSE_WAIST_Y), (x, y, z) => {
-          const idx = x < 0 ? 0 : 1;
-          if (y < 0.58) return [SHIN + idx, THIGH + idx, smoothstep(y, KNEE_Y - 0.065, KNEE_Y + 0.065)];
-          const front = smoothstep(z, -0.08, 0.09);
-          const share = 1 - smoothstep(y, HIP_BEND[0] + 0.11 * front, HIP_BEND[1] - 0.02 * front);
-          const right = smoothstep(x, -legX * 0.8, legX * 0.8);
-          return [PELVIS, THIGH, share * (1 - right), THIGH + 1, share * right];
-        }),
-        clothMat,
-      );
+      const pantsMesh = new THREE.SkinnedMesh(sharedLegs.pants, clothMat);
       pantsMesh.bind(skeleton, new THREE.Matrix4());
-      pantsMesh.frustumCulled = false;
+      pantsMesh.boundingSphere = legBounds;
       this.standingLegs.add(pantsMesh);
 
       const sockMat = new THREE.MeshStandardMaterial({ color: '#24272e', roughness: 0.9 });
-      ([-1, 1] as const).forEach((side, idx) => {
-        const sockMesh = new THREE.SkinnedMesh(
-          skinGeom(stocking(look.gender, side), (_x, y) => [FOOT + idx, SHIN + idx, smoothstep(y, 0.067, 0.126)]),
-          sockMat,
-        );
+      ([0, 1] as const).forEach((idx) => {
+        const sockMesh = new THREE.SkinnedMesh(sharedLegs.socks[idx], sockMat);
         sockMesh.bind(skeleton, new THREE.Matrix4());
-        sockMesh.frustumCulled = false;
-        const shoeMesh = new THREE.SkinnedMesh(
-          skinGeom(footwear(look.gender, side, false), () => [FOOT + idx, FOOT + idx, 0]),
-          shoeMat,
-        );
+        sockMesh.boundingSphere = legBounds;
+        const shoeMesh = new THREE.SkinnedMesh(sharedLegs.shoes[idx], shoeMat);
         shoeMesh.bind(skeleton, new THREE.Matrix4());
-        shoeMesh.frustumCulled = false;
+        shoeMesh.boundingSphere = legBounds;
         this.standingLegs.add(sockMesh, shoeMesh);
       });
 
@@ -429,8 +454,8 @@ export class DoctorRig3D {
   }
 
   /** `elapsed` is the running clock in seconds; the character looks at `lookAt` when it is in view. */
-  update(dt: number, elapsed: number, lookAt?: Readonly<THREE.Vector3>): void {
-    this.updateActivity(dt);
+  update(dt: number, elapsed: number, lookAt?: Readonly<THREE.Vector3>, holdYaw = false): void {
+    this.updateActivity(dt, holdYaw);
     this.updateMouth(dt);
     // While examining a patient on the bed or pulling the curtain, keep head focused on the task.
     this.updateHead(dt, elapsed, this.examining || this.curtainPulling ? undefined : lookAt);
@@ -480,7 +505,7 @@ export class DoctorRig3D {
     this.applyArms(elapsed, breath);
   }
 
-  private updateActivity(dt: number): void {
+  private updateActivity(dt: number, holdYaw = false): void {
     const targetSit = this.examining && this.examTarget?.seated
       ? 1
       : this.startSeated && !this.examining
@@ -511,7 +536,7 @@ export class DoctorRig3D {
         this.object.position.z += (this.restPos.z - this.object.position.z) * move;
       }
       const diff = Math.atan2(Math.sin(this.restYaw - this.object.rotation.y), Math.cos(this.restYaw - this.object.rotation.y));
-      if (Math.abs(diff) > 0.01 && !this.examining) {
+      if (Math.abs(diff) > 0.01 && !this.examining && !holdYaw) {
         this.object.rotation.y += diff * damp(dt, 3.2);
       }
     }
@@ -542,7 +567,7 @@ export class DoctorRig3D {
     this.object.traverse((child) => {
       if (child instanceof THREE.SkinnedMesh) child.skeleton.dispose();
       if (child instanceof THREE.Mesh) {
-        child.geometry.dispose();
+        if (!SHARED_GEOMS.has(child.geometry)) child.geometry.dispose();
         const mats = Array.isArray(child.material) ? child.material : [child.material];
         for (const mat of mats) if (!shared.has(mat)) extras.add(mat);
       }

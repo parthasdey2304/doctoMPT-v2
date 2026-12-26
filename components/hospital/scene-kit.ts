@@ -15,7 +15,7 @@ export function canvasTexture(
   if (ctx) draw(ctx, width, height);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
+  texture.anisotropy = 4;
   return texture;
 }
 
@@ -43,7 +43,7 @@ function concreteTexture(): THREE.CanvasTexture {
   const texture = canvasTexture(512, 512, (ctx, w, h) => {
     ctx.fillStyle = '#c9c5bd';
     ctx.fillRect(0, 0, w, h);
-    for (let i = 0; i < 9000; i += 1) {
+    for (let i = 0; i < 3500; i += 1) {
       const shade = Math.random() > 0.5 ? 255 : 70;
       ctx.fillStyle = `rgba(${shade},${shade},${shade},${Math.random() * 0.07})`;
       ctx.fillRect(Math.random() * w, Math.random() * h, 2, 2);
@@ -60,7 +60,8 @@ function concreteTexture(): THREE.CanvasTexture {
 
 /* --------------------------------------------------------------- Materials */
 
-export function createMaterials(loader: THREE.TextureLoader) {
+export function createMaterials(loader: THREE.TextureLoader, maxAnisotropy = 4) {
+  const aniso = Math.min(4, Math.max(1, maxAnisotropy));
   /** Box UVs are in meters, so `repeat` converts meters to texture tiles. */
   const tiled = (url: string, meters: number) => {
     const texture = loader.load(url);
@@ -68,7 +69,7 @@ export function createMaterials(loader: THREE.TextureLoader) {
     texture.wrapS = THREE.RepeatWrapping;
     texture.wrapT = THREE.RepeatWrapping;
     texture.repeat.set(1 / meters, 1 / meters);
-    texture.anisotropy = 8;
+    texture.anisotropy = aniso;
     return texture;
   };
   const std = (params: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(params);

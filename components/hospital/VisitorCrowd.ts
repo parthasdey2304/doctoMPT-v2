@@ -457,6 +457,20 @@ class Visitor implements Vec2 {
     return null;
   }
 
+  /** True for non-child patients so doctors prioritize facing the parent/adult over a child. */
+  get isAdultVisitor(): boolean {
+    return !this.isChild;
+  }
+
+  /** World eye/face position of this visitor using the prior frame's updated skeleton matrix (zero forced recursion). */
+  headWorldPosition(out = new THREE.Vector3()): THREE.Vector3 {
+    this.body.head.getWorldPosition(out);
+    if (this.mode !== 'lying-exam') {
+      out.y += 0.1 * this.totalScale * this.genderScale;
+    }
+    return out;
+  }
+
   get occupiedSeatId(): string | null {
     return this.seat ? this.seat.id : null;
   }
@@ -1319,6 +1333,8 @@ export class VisitorCrowd {
   private playerRoom: RoomCode | null = null;
   private readonly shadowGeometry = new THREE.PlaneGeometry(0.85, 0.85).rotateX(-Math.PI / 2);
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
+  private readonly busyTargetPool = new Map<RoomCode, THREE.Vector3>();
+  private readonly busyPriority = new Map<RoomCode, number>();
 
   constructor(parent: THREE.Object3D) {
     const shadowMap = canvasTexture(64, 64, (ctx, w, h) => {
@@ -1366,6 +1382,27 @@ export class VisitorCrowd {
       if (code) rooms.add(code);
     }
     return rooms;
+  }
+
+  /** Maps each busy doctor room to the active dummy patient's world head position (zero per-frame allocations). */
+  getBusyPatientTargets(out = new Map<RoomCode, THREE.Vector3>()): Map<RoomCode, THREE.Vector3> {
+    out.clear();
+    this.busyPriority.clear();
+    for (const v of this.visitors) {
+      const code = v.busyDoctorRoom;
+      if (!code) continue;
+      // Prefer active bed exam (3), then seated adult (2), then seated child (1).
+      const rank = v.activeExamRoom === code ? 3 : v.isAdultVisitor ? 2 : 1;
+      if (rank <= (this.busyPriority.get(code) ?? 0)) continue;
+      this.busyPriority.set(code, rank);
+      let vec = this.busyTargetPool.get(code);
+      if (!vec) {
+        vec = new THREE.Vector3();
+        this.busyTargetPool.set(code, vec);
+      }
+      out.set(code, v.headWorldPosition(vec));
+    }
+    return out;
   }
 
   /** Seat IDs currently occupied by visitors so the player never sits inside a visitor. */

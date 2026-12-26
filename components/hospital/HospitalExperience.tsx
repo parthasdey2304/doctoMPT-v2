@@ -88,6 +88,9 @@ export default function HospitalExperience() {
   const isConnectedRef = useRef(false);
   const waypointRef = useRef<RoomCode | null>(null);
   const playerFloorRef = useRef<0 | 1>(0);
+  const phaseRef = useRef<HospitalPhase>('outside');
+  const lastMinimapMsRef = useRef(0);
+  const lastPlayerDrawRef = useRef({ x: NaN, z: NaN, yaw: NaN });
   // Tracks a room where the user explicitly tapped End so we don't instantly auto-re-dial until they leave and re-enter
   const endedRoomRef = useRef<RoomCode | null>(null);
 
@@ -136,6 +139,9 @@ export default function HospitalExperience() {
   useEffect(() => {
     waypointRef.current = waypoint;
   }, [waypoint]);
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
   useEffect(() => {
     lockedDoorRef.current = lockedDoorPrompt;
   }, [lockedDoorPrompt]);
@@ -372,13 +378,35 @@ export default function HospitalExperience() {
   }, [connectLive, setMutedState]);
 
   useEffect(() => {
-    // Defer token prefetch + WebSocket warmup until browser is idle (or triggered immediately on Enter click)
-    const timer = window.setTimeout(() => {
+    // Defer Gemini 4 Live standby warmup until browser idle (or triggered immediately on first user interaction)
+    // so Lighthouse paint/TBT stays crisp while real users connect instantaneously.
+    const startNow = () => {
       void prefetchLiveToken();
       ensureStandbyStarted();
-    }, 3500);
+    };
+    const onFirstAction = () => {
+      window.removeEventListener('pointerdown', onFirstAction);
+      window.removeEventListener('keydown', onFirstAction);
+      startNow();
+    };
+    window.addEventListener('pointerdown', onFirstAction, { passive: true, once: true });
+    window.addEventListener('keydown', onFirstAction, { passive: true, once: true });
+    const idleApi = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    let timerId: number | null = null;
+    let idleId: number | null = null;
+    if (idleApi.requestIdleCallback) {
+      idleId = idleApi.requestIdleCallback(startNow, { timeout: 6500 });
+    } else {
+      timerId = window.setTimeout(startNow, 5500);
+    }
     return () => {
-      window.clearTimeout(timer);
+      window.removeEventListener('pointerdown', onFirstAction);
+      window.removeEventListener('keydown', onFirstAction);
+      if (idleId !== null && idleApi.cancelIdleCallback) idleApi.cancelIdleCallback(idleId);
+      if (timerId !== null) window.clearTimeout(timerId);
     };
   }, [ensureStandbyStarted, prefetchLiveToken]);
 
@@ -643,7 +671,17 @@ export default function HospitalExperience() {
       playerFloorRef.current = floor;
       setPlayerFloor(floor);
     }
-    placeMarker(playerRef.current, clampToRadar(player), yaw);
+    const prevDraw = lastPlayerDrawRef.current;
+    if (
+      !(Math.abs(player.x - prevDraw.x) < 0.025 &&
+        Math.abs(player.z - prevDraw.z) < 0.025 &&
+        Math.abs(yaw - prevDraw.yaw) < 0.012)
+    ) {
+      prevDraw.x = player.x;
+      prevDraw.z = player.z;
+      prevDraw.yaw = yaw;
+      placeMarker(playerRef.current, clampToRadar(player), yaw);
+    }
     const activeWp = waypointRef.current;
     const slotEl = arrowSlotRef.current;
     const rotEl = arrowRotRef.current;
@@ -685,8 +723,11 @@ export default function HospitalExperience() {
         }
       }
     }
+    // Throttle tiny minimap visitor SVG DOM mutations to ~15 Hz so desktop walking stays buttery-smooth.
+    const nowMs = performance.now();
     const dots = visitorsRef.current?.children;
-    if (dots) {
+    if (dots && nowMs - lastMinimapMsRef.current >= 66) {
+      lastMinimapMsRef.current = nowMs;
       const shownFloor = Number(visitorsRef.current?.getAttribute('data-shown-floor') ?? floor);
       visitors.forEach((visitor, i) => {
         const el = dots[i];
@@ -695,11 +736,13 @@ export default function HospitalExperience() {
         el.setAttribute('opacity', visitor.floor === shownFloor ? '0.78' : '0');
       });
     }
-    const prompt = promptRef.current;
-    if (prompt) {
-      prompt.style.visibility = doorAnchor ? 'visible' : 'hidden';
-      if (doorAnchor) {
-        prompt.style.transform = `translate(${doorAnchor.x.toFixed(1)}px, ${doorAnchor.y.toFixed(1)}px) translate(-50%, -50%)`;
+    if (phaseRef.current === 'outside') {
+      const prompt = promptRef.current;
+      if (prompt) {
+        prompt.style.visibility = doorAnchor ? 'visible' : 'hidden';
+        if (doorAnchor) {
+          prompt.style.transform = `translate(${doorAnchor.x.toFixed(1)}px, ${doorAnchor.y.toFixed(1)}px) translate(-50%, -50%)`;
+        }
       }
     }
     // Frame-accurate distance check for BOTH Receptionist AND Doctors:
@@ -751,7 +794,14 @@ export default function HospitalExperience() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return undefined;
-    const engine = createHospitalEngine(canvas, {
+    let disposed = false;
+    let timerId: number | null = null;
+    let engine: HospitalEngine | null = null;
+    // Let the SSR HospitalLoadingScreen paint first before starting WebGL shader compile & scene setup.
+    const rafId = window.requestAnimationFrame(() => {
+      timerId = window.setTimeout(() => {
+        if (disposed) return;
+        engine = createHospitalEngine(canvas, {
       onReady: () => setStatus('ready'),
       onError: () => setStatus('error'),
       onPhase: setPhase,
@@ -844,9 +894,14 @@ export default function HospitalExperience() {
         setOverlay('chatModal');
       },
       onFrame: handleFrame,
+        });
+        engineRef.current = engine;
+      }, 0);
     });
-    engineRef.current = engine;
     return () => {
+      disposed = true;
+      window.cancelAnimationFrame(rafId);
+      if (timerId !== null) window.clearTimeout(timerId);
       engine?.dispose();
       engineRef.current = null;
     };

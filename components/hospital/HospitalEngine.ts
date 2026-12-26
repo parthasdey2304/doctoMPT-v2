@@ -77,7 +77,9 @@ export interface HospitalCallbacks {
   onFrame: (frame: HospitalFrame) => void;
 }
 
-const MAX_DPR = 1.75;
+// Match crisp desktop visuals while keeping pixel fill-rate snappy (phone stays 1.25 max; laptop starts 1.25 & adapts smoothly).
+const MAX_DPR = 1.25;
+const MIN_DPR = 0.85;
 const ENTER_SECONDS = 5.2;
 const CLICK_RANGE_INSIDE = 8;
 
@@ -98,6 +100,11 @@ export class HospitalEngine {
   private readonly entrance: SlidingGlassDoor;
   private readonly roomDoors: RoomDoor[];
   private readonly curtains: RoomCurtain[];
+  private readonly curtainByCode = new Map<RoomCode, RoomCurtain>();
+  private readonly roomByCode = new Map<RoomCode, HospitalRoom>();
+  private readonly groundPeople: Vec2[] = [];
+  private readonly doorPeople: FloorPerson[] = [];
+  private readonly player3D: FloorPerson = { x: 0, z: 0, y: 0 };
   private readonly nurses: NurseCast;
   private readonly crowd: VisitorCrowd;
   private readonly staff: StaffCast;
@@ -107,6 +114,7 @@ export class HospitalEngine {
   private readonly gazeTracker = new GazeCalloutTracker();
   private readonly gazeDir = new THREE.Vector3();
   private readonly seatEyeVec = new THREE.Vector3();
+  private readonly busyTargets = new Map<RoomCode, THREE.Vector3>();
   private readonly resizeObserver: ResizeObserver;
   private readonly anchor = new THREE.Vector3();
   private phase: HospitalPhase = 'outside';
@@ -134,6 +142,18 @@ export class HospitalEngine {
   private playerBodyExtraCleanup: (() => void) | null = null;
   private disposed = false;
   private lastTime = 0;
+  private tickCount = 0;
+  private lastHoverX = NaN;
+  private lastHoverZ = NaN;
+  private lastHoverYaw = NaN;
+  private lastPointerX = NaN;
+  private lastPointerY = NaN;
+  private viewportW = 1;
+  private viewportH = 1;
+  private targetDpr = 1;
+  private activeDpr = 1;
+  private frameEmaMs = 16.6;
+  private adaptCooldown = 45;
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly callbacks: HospitalCallbacks) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -146,7 +166,7 @@ export class HospitalEngine {
       if (!this.disposed) callbacks.onReady();
     });
     const loader = new THREE.TextureLoader(manager);
-    const materials = createMaterials(loader);
+    const materials = createMaterials(loader, this.renderer.capabilities.getMaxAnisotropy());
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const studio = new RoomEnvironment();
@@ -163,6 +183,8 @@ export class HospitalEngine {
     const firstFloor = buildFirstFloor(this.scene, materials);
     this.roomDoors = [...groundWing.doors, ...firstFloor.doors];
     this.curtains = [...groundWing.curtains, ...firstFloor.curtains];
+    for (const curtain of this.curtains) this.curtainByCode.set(curtain.roomCode, curtain);
+    for (const room of ROOMS) this.roomByCode.set(room.code, room);
     this.nurses = new NurseCast(this.scene, this.curtains);
     this.staff = new StaffCast(this.scene, receptionist, [...groundWing.doctors, ...firstFloor.doctors]);
     this.entrance = new SlidingGlassDoor(materials);
@@ -456,8 +478,13 @@ export class HospitalEngine {
     const host = this.canvas.parentElement ?? this.canvas;
     const width = Math.max(1, host.clientWidth);
     const height = Math.max(1, host.clientHeight);
+    this.viewportW = width;
+    this.viewportH = height;
     const maxDpr = width < 768 ? 1.25 : MAX_DPR;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, maxDpr));
+    this.targetDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+    this.activeDpr = Math.min(this.activeDpr || this.targetDpr, this.targetDpr);
+    if (this.activeDpr < MIN_DPR) this.activeDpr = this.targetDpr;
+    this.renderer.setPixelRatio(this.activeDpr);
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     // Widen the vertical field of view on portrait screens so the entrance still fits.
@@ -466,8 +493,31 @@ export class HospitalEngine {
   };
 
   private readonly tick = (time: number) => {
-    const dt = Math.min(0.05, this.lastTime ? (time - this.lastTime) / 1000 : 0.016);
+    const rawMs = this.lastTime ? time - this.lastTime : 16.6;
+    const dt = Math.min(0.05, rawMs / 1000);
     this.lastTime = time;
+    this.tickCount += 1;
+
+    // Gentle adaptive DPR scaler so mid-range laptops stay locked near 60 FPS with zero visible stutter.
+    if (rawMs > 4 && rawMs < 120) {
+      this.frameEmaMs += (rawMs - this.frameEmaMs) * 0.08;
+      if (this.adaptCooldown > 0) {
+        this.adaptCooldown -= 1;
+      } else if (this.viewportW >= 768) {
+        const floorDpr = Math.min(this.targetDpr, MIN_DPR);
+        if (this.frameEmaMs > 19.5 && this.activeDpr > floorDpr + 0.02) {
+          this.activeDpr = Math.max(floorDpr, this.activeDpr - 0.15);
+          this.renderer.setPixelRatio(this.activeDpr);
+          this.renderer.setSize(this.viewportW, this.viewportH, false);
+          this.adaptCooldown = 50;
+        } else if (this.frameEmaMs < 13.5 && this.activeDpr < this.targetDpr - 0.02) {
+          this.activeDpr = Math.min(this.targetDpr, this.activeDpr + 0.1);
+          this.renderer.setPixelRatio(this.activeDpr);
+          this.renderer.setSize(this.viewportW, this.viewportH, false);
+          this.adaptCooldown = 90;
+        }
+      }
+    }
 
     if (this.walk) this.advanceWalk(this.walk, dt);
     else if (this.glide) this.advanceGlide(this.glide, dt);
@@ -482,27 +532,36 @@ export class HospitalEngine {
       this.controls.applyTo(this.camera);
     }
     const player = this.controls.position;
-    this.crowd.update(dt, { x: player.x, z: player.z, y: this.controls.floorY });
-    const groundVisitors = this.crowd.visitors.filter((v) => v.y < 1.2);
-    const groundPeople = this.floor === 0 && !this.onStairs ? [player, ...groundVisitors] : groundVisitors;
-    this.entrance.update(dt, groundPeople);
-    const player3D: FloorPerson = { x: player.x, z: player.z, y: this.controls.floorY };
-    const doorPeople: FloorPerson[] = [player3D, ...this.crowd.visitors];
+    this.player3D.x = player.x;
+    this.player3D.z = player.z;
+    this.player3D.y = this.controls.floorY;
+    this.crowd.update(dt, this.player3D);
+
+    this.groundPeople.length = 0;
+    if (this.floor === 0 && !this.onStairs) this.groundPeople.push(player);
+    this.doorPeople.length = 0;
+    this.doorPeople.push(this.player3D);
+    for (let i = 0; i < this.crowd.visitors.length; i += 1) {
+      const v = this.crowd.visitors[i];
+      if (v.y < 1.2) this.groundPeople.push(v);
+      this.doorPeople.push(v);
+    }
+    this.entrance.update(dt, this.groundPeople);
     if (this.checkInBlockCooldown > 0) {
       this.checkInBlockCooldown = Math.max(0, this.checkInBlockCooldown - dt);
     }
     for (const door of this.roomDoors) {
       const code = door.collider.id.slice(0, 3) as RoomCode;
-      const curtain = this.curtains.find((c) => c.roomCode === code);
+      const curtain = this.curtainByCode.get(code);
       const privacyLocked = Boolean(curtain && curtain.currentProgress > 0.15);
       const checkInLocked = !this.checkedIn;
       const anyLocked = privacyLocked || checkInLocked;
       if (this.forcedEntryRooms.has(code)) {
-        const room = ROOMS.find((r) => r.code === code);
+        const room = this.roomByCode.get(code);
         const inside = room ? (room.side === -1 ? player.x < room.door.x : player.x > room.door.x) : false;
         const farAway =
           !room ||
-          Math.abs((player3D.y ?? 0) - room.floorY) > 1.8 ||
+          Math.abs((this.player3D.y ?? 0) - room.floorY) > 1.8 ||
           Math.hypot(player.x - room.door.x, player.z - room.door.z) > 3.6;
         if (!anyLocked || (!inside && farAway)) {
           this.forcedEntryRooms.delete(code);
@@ -511,20 +570,21 @@ export class HospitalEngine {
       const unlocked = this.forcedEntryRooms.has(code);
       door.update(
         dt,
-        doorPeople,
+        this.doorPeople,
         privacyLocked,
-        unlocked ? player3D : null,
-        checkInLocked && !unlocked ? player3D : null,
+        unlocked ? this.player3D : null,
+        checkInLocked && !unlocked ? this.player3D : null,
       );
     }
-    this.updateLockedDoorPrompt(player3D);
+    this.updateLockedDoorPrompt(this.player3D);
 
     // Nurses physically walk to the curtain track & pull curtains closed/open; doctors stand at bedside during exams.
     const examRooms = this.crowd.getExamRooms();
     if (this.activeSeat?.kind === 'bed' && this.activeSeat.roomCode) {
       examRooms.add(this.activeSeat.roomCode);
     }
-    this.nurses.update(dt, time / 1000, examRooms, this.camera.position);
+    const busyTargets = this.crowd.getBusyPatientTargets(this.busyTargets);
+    this.nurses.update(dt, time / 1000, examRooms, this.camera.position, busyTargets);
     for (const room of ROOMS) {
       this.staff.setRoomExamining(room.code, examRooms.has(room.code), room.couch, room.facing);
     }
@@ -538,7 +598,7 @@ export class HospitalEngine {
     this.updateZone(player);
     this.updateHover();
     this.updateGazeCallout(dt);
-    this.staff.update(dt, time / 1000, this.camera.position);
+    this.staff.update(dt, time / 1000, this.camera.position, busyTargets);
     this.renderer.render(this.scene, this.camera);
     this.callbacks.onFrame({
       player,
@@ -708,7 +768,22 @@ export class HospitalEngine {
   };
 
   private updateHover(): void {
-    const { pointer, position, floorY } = this.controls;
+    const { pointer, position, floorY, yaw } = this.controls;
+    const px = pointer ? pointer.x : NaN;
+    const py = pointer ? pointer.y : NaN;
+    const moved =
+      Math.abs(position.x - this.lastHoverX) > 0.08 ||
+      Math.abs(position.z - this.lastHoverZ) > 0.08 ||
+      Math.abs(yaw - this.lastHoverYaw) > 0.04 ||
+      px !== this.lastPointerX ||
+      py !== this.lastPointerY;
+    if (!moved && this.tickCount % 4 !== 0) return;
+    this.lastHoverX = position.x;
+    this.lastHoverZ = position.z;
+    this.lastHoverYaw = yaw;
+    this.lastPointerX = px;
+    this.lastPointerY = py;
+
     if (pointer) this.raycaster.setFromCamera(pointer, this.camera);
     this.staff.aim(position, floorY, pointer && this.raycaster, this.isIdle);
     const { hovered, nearby } = this.staff;

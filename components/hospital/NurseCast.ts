@@ -121,7 +121,13 @@ export class NurseCast {
     return best;
   }
 
-  update(dt: number, elapsed: number, examRooms: ReadonlySet<RoomCode>, viewer: THREE.Vector3): void {
+  update(
+    dt: number,
+    elapsed: number,
+    examRooms: ReadonlySet<RoomCode>,
+    viewer: THREE.Vector3,
+    busyTargets?: ReadonlyMap<RoomCode, THREE.Vector3>,
+  ): void {
     for (const nurse of this.nurses) {
       const wantClosed: 0 | 1 = examRooms.has(nurse.room.code) ? 1 : 0;
       const needsPull = Math.abs(nurse.curtain.currentProgress - wantClosed) > 0.01;
@@ -226,7 +232,13 @@ export class NurseCast {
         }
       }
 
-      nurse.rig.update(dt, elapsed, nurse.state === 'idle' ? viewer : undefined);
+      const lookAt =
+        nurse.state !== 'idle'
+          ? undefined
+          : nurse.speakTimer > 0
+            ? viewer
+            : (busyTargets?.get(nurse.room.code) ?? viewer);
+      nurse.rig.update(dt, elapsed, lookAt);
     }
   }
 

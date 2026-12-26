@@ -103,18 +103,43 @@ export class StaffCast {
     this.doctorRig(roomCode)?.setExamining(examining, bedPos, facing * 0.78);
   }
 
-  /** `viewer` is the camera position, so eye contact holds when the player sits down. */
-  update(dt: number, seconds: number, viewer: THREE.Vector3): void {
+  /** `viewer` is the player camera; `busyTargets` redirects busy doctors to look & talk toward their dummy patient. */
+  update(
+    dt: number,
+    seconds: number,
+    viewer: THREE.Vector3,
+    busyTargets?: ReadonlyMap<RoomCode, THREE.Vector3>,
+  ): void {
     const fade = 1 - Math.exp(-dt * 10);
-    for (const member of this.members) {
+    for (let i = 0; i < this.members.length; i += 1) {
+      const member = this.members[i];
       const { target, rig, ring } = member;
-      if (rig.isExamining) {
-        // Keep the doctor focused on the patient on the bed instead of twisting back to restYaw.
-      } else if (member.faceTimer > 0) {
+      const patientTarget = target.kind === 'doctor' ? busyTargets?.get(target.room.code) : undefined;
+      let lookTarget: THREE.Vector3 = viewer;
+      if (member.faceTimer > 0) {
         member.faceTimer = Math.max(0, member.faceTimer - dt);
         const goalYaw = Math.atan2(viewer.x - rig.object.position.x, viewer.z - rig.object.position.z);
         const diff = Math.atan2(Math.sin(goalYaw - rig.object.rotation.y), Math.cos(goalYaw - rig.object.rotation.y));
         rig.object.rotation.y += diff * (1 - Math.exp(-dt * 9));
+      } else if (rig.isExamining) {
+        // Keep the doctor focused on the patient on the bed/exam chair instead of twisting back to restYaw.
+        if (patientTarget) lookTarget = patientTarget;
+      } else if (patientTarget) {
+        // Turn and speak naturally toward the seated dummy patient instead of staring at the player.
+        lookTarget = patientTarget;
+        const goalYaw = Math.atan2(patientTarget.x - rig.object.position.x, patientTarget.z - rig.object.position.z);
+        const diff = Math.atan2(Math.sin(goalYaw - rig.object.rotation.y), Math.cos(goalYaw - rig.object.rotation.y));
+        rig.object.rotation.y += diff * (1 - Math.exp(-dt * 4.5));
+        // Alternating speaking phrases & listening pauses so the doctor looks genuinely engaged with the patient.
+        const cycle = (seconds + i * 2.1) % 6.2;
+        if (cycle < 3.6) {
+          const syllable = Math.max(0, Math.sin(seconds * 12.2 + i * 1.7) * 0.52 + Math.sin(seconds * 6.8 + i) * 0.3);
+          rig.setMouthPose({
+            open: Math.min(0.82, syllable * 0.78),
+            round: Math.sin(seconds * 4.4 + i) * 0.3,
+            energy: Math.min(0.85, 0.28 + syllable * 0.52),
+          });
+        }
       } else {
         const diff = Math.atan2(
           Math.sin(member.restYaw - rig.object.rotation.y),
@@ -124,7 +149,8 @@ export class StaffCast {
           rig.object.rotation.y += diff * (1 - Math.exp(-dt * 3.5));
         }
       }
-      rig.update(dt, seconds, viewer);
+      const holdYaw = member.faceTimer > 0 || Boolean(patientTarget);
+      rig.update(dt, seconds, lookTarget, holdYaw);
       const strength = target === this.hovered ? 0.7 : target === this.nearby ? 0.35 : 0;
       ring.material.opacity += (strength - ring.material.opacity) * fade;
       ring.visible = ring.material.opacity > 0.01;
