@@ -199,6 +199,7 @@ type VisitorMode =
   | 'leaving-seat'
   | 'to-bed'
   | 'lying-exam'
+  | 'getting-up-from-bed'
   | 'leaving-bed';
 
 class Visitor implements Vec2 {
@@ -224,8 +225,11 @@ class Visitor implements Vec2 {
   private seat: LoungeSeat | null = null;
   private seatPath: Vec2[] = [];
   private sitTimer = 0;
+  private getUpProgress = 0;
   private examRoom: HospitalRoom | null = null;
   private wantsExam = false;
+  private examDone = false;
+  private readonly certMesh: THREE.Group;
   private sideX = 0;
   private sideZ = 0;
   private bestDist = Infinity;
@@ -252,6 +256,23 @@ class Visitor implements Vec2 {
     this.root = this.body.root;
     this.root.add(shadow);
     this.root.scale.setScalar(look.scale);
+
+    // Crisp white-and-teal medical certificate / prescription sheet held after completing a bed exam.
+    this.certMesh = new THREE.Group();
+    const paper = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.24, 0.008),
+      new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.9 }),
+    );
+    const header = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 0.036, 0.01),
+      new THREE.MeshStandardMaterial({ color: '#0d9488', roughness: 0.6 }),
+    );
+    header.position.y = 0.095;
+    this.certMesh.add(paper, header);
+    this.certMesh.position.set(0.02, -0.24, 0.14);
+    this.certMesh.rotation.set(-0.6, 0.18, 0);
+    this.certMesh.visible = false;
+    this.body.forearms[1].add(this.certMesh);
 
     if (start.kind === 'exam') {
       const seat = seats.find((s) => s.roomCode === start.roomCode);
@@ -309,7 +330,8 @@ class Visitor implements Vec2 {
       this.mode === 'sitting-down' ||
       this.mode === 'seated' ||
       this.mode === 'standing-up' ||
-      this.mode === 'lying-exam'
+      this.mode === 'lying-exam' ||
+      this.mode === 'getting-up-from-bed'
     );
   }
 
@@ -340,9 +362,10 @@ class Visitor implements Vec2 {
     if (this.examRoom?.code === roomCode || this.seat?.roomCode === roomCode) {
       // If the player just walked in during an ongoing exam, let the patient finish on the bed
       // so the doctor stays at the bedside examining instead of abruptly abandoning them.
-      if (preserveActiveExam && (this.mode === 'lying-exam' || this.mode === 'to-bed' || this.wantsExam)) {
+      if (preserveActiveExam && (this.mode === 'lying-exam' || this.mode === 'getting-up-from-bed' || this.mode === 'to-bed' || this.wantsExam)) {
         return;
       }
+      if (this.mode === 'getting-up-from-bed') return;
       this.wantsExam = false;
       if (this.mode === 'lying-exam' && this.examRoom) {
         // Gracefully wrap up instead of popping straight off the bed in the player's face
@@ -492,8 +515,15 @@ class Visitor implements Vec2 {
       this.sit = 1;
       this.sitTimer -= dt;
       if (this.sitTimer <= 0) {
-        // After chatting in a doctor's chamber, most patients move to the exam bed behind the doctor.
-        if (this.seat.kind === 'doctor' && this.seat.roomCode && !blockedRooms.has(this.seat.roomCode) && Math.random() < 0.72) {
+        // After chatting in a doctor's chamber (before exam), move to the exam bed behind the doctor.
+        // After the bed exam finishes (`examDone`), collect the certificate here and leave cleanly.
+        if (
+          !this.examDone &&
+          this.seat.kind === 'doctor' &&
+          this.seat.roomCode &&
+          !blockedRooms.has(this.seat.roomCode) &&
+          Math.random() < 0.72
+        ) {
           this.wantsExam = true;
         }
         this.mode = 'standing-up';
@@ -513,7 +543,13 @@ class Visitor implements Vec2 {
         this.x = this.seat.seat.x;
         this.z = this.seat.seat.z;
         this.mode = 'seated';
-        this.sitTimer = this.seat.kind === 'doctor' ? 24 + Math.random() * 22 : 14 + Math.random() * 14;
+        if (this.examDone) {
+          // Hand over the medical certificate/prescription while seated back at the doctor's desk.
+          this.certMesh.visible = true;
+          this.sitTimer = 6.5 + Math.random() * 2.5;
+        } else {
+          this.sitTimer = this.seat.kind === 'doctor' ? 24 + Math.random() * 22 : 14 + Math.random() * 14;
+        }
       }
       this.applyPose(dt, 0, facing);
       return;
@@ -581,26 +617,55 @@ class Visitor implements Vec2 {
       this.floor = this.examRoom.floor;
       this.sitTimer -= dt;
       if (this.sitTimer <= 0) {
-        const room = this.examRoom;
-        const loungeNode = this.seat.loungeNode;
-        const bypass = this.seat.bypass;
-        const exitNode = this.seat.exitNode;
-        const loungePoint = WAYPOINTS.get(loungeNode) as Waypoint;
-        const clearZ = room.side === -1 ? room.center.z - 1.15 : room.center.z + 1.15;
-        this.x = room.couch.x + room.facing * 0.95;
-        this.z = clearZ;
-        this.y = room.floorY;
-        this.root.rotation.set(0, 0, 0);
-        this.seatPath = exitNode
-          ? [...roomBedPath(room).reverse().slice(1), bypass, exitNode, { x: loungePoint.x, z: loungePoint.z }]
-          : [...roomBedPath(room).reverse().slice(1), bypass, { x: loungePoint.x, z: loungePoint.z }];
-        this.seat.occupant = null;
-        this.seat = null;
-        this.examRoom = null;
-        this.node = loungeNode;
-        this.mode = 'leaving-bed';
+        // Play smooth get-up animation stepping out onto the room side (never through the back wall!)
+        this.getUpProgress = 0;
+        this.mode = 'getting-up-from-bed';
       }
       this.applyPose(dt, 0, 0);
+      return;
+    }
+
+    if (this.mode === 'getting-up-from-bed' && this.examRoom && this.seat) {
+      const room = this.examRoom;
+      this.getUpProgress = Math.min(1, this.getUpProgress + dt / 1.25);
+      const t = THREE.MathUtils.smootherstep(this.getUpProgress, 0, 1);
+      const clearZ = room.side === -1 ? room.center.z - 1.15 : room.center.z + 1.15;
+      // Smoothly lift off the bed toward the open room-facing edge (`+facing`, never into the back wall).
+      const standX = room.couch.x + room.facing * 0.9;
+      this.x = THREE.MathUtils.lerp(room.couch.x, standX, Math.max(0, (t - 0.15) / 0.85));
+      this.z = THREE.MathUtils.lerp(room.couch.z + 0.8, clearZ, t);
+      this.y = THREE.MathUtils.lerp(room.floorY + 0.81, room.floorY, t);
+      this.floor = room.floor;
+
+      const sitUpT = Math.min(1, t / 0.55);
+      this.root.position.set(this.x, this.y, this.z);
+      this.root.rotation.set(
+        THREE.MathUtils.lerp(-Math.PI / 2, 0, sitUpT),
+        THREE.MathUtils.lerp(0, (room.facing * Math.PI) / 2, t),
+        0,
+      );
+      this.shadow.visible = t > 0.65;
+      const sitBend = Math.sin(sitUpT * Math.PI) * 1.15;
+      for (const i of [0, 1] as const) {
+        this.body.thighs[i].rotation.x = -sitBend;
+        this.body.shins[i].rotation.x = sitBend;
+        this.body.feet[i].rotation.x = 0;
+        this.body.arms[i].rotation.set(-0.2 * (1 - t), 0, 0);
+        this.body.forearms[i].rotation.set(-0.35 * (1 - t), 0, 0);
+      }
+
+      if (this.getUpProgress >= 1) {
+        this.x = standX;
+        this.z = clearZ;
+        this.y = room.floorY;
+        this.root.rotation.set(0, (room.facing * Math.PI) / 2, 0);
+        this.heading = (room.facing * Math.PI) / 2;
+        this.examDone = true;
+        this.examRoom = null;
+        // Walk cleanly around the desk back to the patient chair to sit & receive the certificate.
+        this.seatPath = [...roomBedPath(room).reverse().slice(1), this.seat.approach, this.seat.seat];
+        this.mode = 'to-seat';
+      }
       return;
     }
 
@@ -613,6 +678,8 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.mode = 'walking';
+        this.examDone = false;
+        this.certMesh.visible = false;
         this.planNext(seats, blockedRooms);
       }
       this.applyPose(dt, moving, facing);
@@ -645,6 +712,8 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.mode = 'walking';
+        this.examDone = false;
+        this.certMesh.visible = false;
         this.planNext(seats, blockedRooms);
       }
       this.applyPose(dt, moving, facing);
