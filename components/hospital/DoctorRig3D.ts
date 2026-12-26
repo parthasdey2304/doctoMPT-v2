@@ -51,6 +51,11 @@ export class DoctorRig3D {
   private readonly upperBody = new THREE.Group();
   private readonly standingLegs = new THREE.Group();
   private readonly seatedLegs = new THREE.Group();
+  private readonly walkLegs: {
+    hips: [THREE.Group, THREE.Group];
+    knees: [THREE.Group, THREE.Group];
+    feet: [THREE.Group, THREE.Group];
+  } | null = null;
   private readonly chest = new THREE.Group();
   private readonly head: HeadParts;
   private readonly arms: ArmParts[];
@@ -62,6 +67,9 @@ export class DoctorRig3D {
   private examTarget: { x: number; z: number; standX: number; standZ: number } | null = null;
   private examining = false;
   private walking = false;
+  private walkSpeedScale = 1;
+  private walkPhase = 0;
+  private walkBlend = 0;
   private curtainPulling = false;
   private sitBlend = 0;
   /** Offsets breathing, blinking and gestures so the staff never move in unison. */
@@ -89,18 +97,62 @@ export class DoctorRig3D {
 
     const figure = new THREE.Group();
     figure.scale.setScalar(this.scale);
-    const legs = new SculptBatch();
-    addLegs(legs, m, look, body);
-    legs.flush(this.standingLegs);
-    figure.add(this.standingLegs);
 
-    // Sculpted seated trousers & shoes matching the doctor's exact outfit colors.
+    // Sculpted trouser/shoe materials for seated doctors and walking nurses.
     const clothMat = new THREE.MeshStandardMaterial({ color: look.trousers, roughness: 0.88 });
     const shoeMat = new THREE.MeshStandardMaterial({
       color: look.gender === 'male' ? '#271c19' : '#191d24',
       roughness: 0.38,
     });
     const soleMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 });
+
+    if (look.role === 'nurse') {
+      // Articulated hip/knee/ankle walking legs in matching pink trousers so the nurse walks step-by-step (no sliding!).
+      const hips: THREE.Group[] = [];
+      const knees: THREE.Group[] = [];
+      const feet: THREE.Group[] = [];
+      const hipY = 0.9;
+      const thighLen = 0.42;
+      const shinLen = 0.4;
+      for (const side of [-1, 1]) {
+        const hip = new THREE.Group();
+        hip.position.set(side * body.legX, hipY, 0);
+        const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, thighLen - 0.12, 4, 12), clothMat);
+        thigh.position.y = -thighLen / 2;
+        hip.add(thigh);
+
+        const knee = new THREE.Group();
+        knee.position.y = -thighLen;
+        const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.048, shinLen, 12), clothMat);
+        shin.position.y = -shinLen / 2;
+        knee.add(shin);
+
+        const foot = new THREE.Group();
+        foot.position.y = -shinLen;
+        const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.056, 0.19), shoeMat);
+        shoe.position.set(0, -0.04, 0.045);
+        const sole = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.018, 0.2), soleMat);
+        sole.position.set(0, -0.071, 0.045);
+        foot.add(shoe, sole);
+        knee.add(foot);
+        hip.add(knee);
+
+        this.standingLegs.add(hip);
+        hips.push(hip);
+        knees.push(knee);
+        feet.push(foot);
+      }
+      this.walkLegs = {
+        hips: [hips[0], hips[1]],
+        knees: [knees[0], knees[1]],
+        feet: [feet[0], feet[1]],
+      };
+    } else {
+      const legs = new SculptBatch();
+      addLegs(legs, m, look, body);
+      legs.flush(this.standingLegs);
+    }
+    figure.add(this.standingLegs);
     const thighY = 0.86 - this.sitDrop;
     const shinH = Math.max(0.32, thighY - 0.055);
     const legR = look.gender === 'female' ? 0.068 : 0.074;
@@ -218,9 +270,10 @@ export class DoctorRig3D {
     return this.examining;
   }
 
-  /** Used by room nurses while walking across the chamber. */
-  setWalking(walking: boolean): void {
+  /** Used by room nurses while walking across the chamber (`speedScale` slows steps while pulling curtains). */
+  setWalking(walking: boolean, speedScale = 1): void {
     this.walking = walking;
+    this.walkSpeedScale = speedScale;
   }
 
   /** Raises the arm toward the curtain track while physically pulling the privacy curtain. */
@@ -236,14 +289,35 @@ export class DoctorRig3D {
     this.updateHead(dt, elapsed, this.examining || this.curtainPulling ? undefined : lookAt);
     this.updateBlink(dt);
 
+    const walkTarget = this.walking ? 1 : 0;
+    this.walkBlend += (walkTarget - this.walkBlend) * damp(dt, 7.5);
+    if (this.walkBlend > 0.01) {
+      this.walkPhase += dt * 4.8 * this.walkSpeedScale;
+    }
+
     const breath = Math.sin(elapsed * 1.45 + this.phase);
-    const walkBob = this.walking ? Math.abs(Math.sin(elapsed * 7.2 + this.phase)) * 0.025 : 0;
+    const walkBob = Math.abs(Math.sin(this.walkPhase)) * 0.022 * this.walkBlend;
     this.upperBody.position.y = -this.sitDrop * this.sitBlend + walkBob;
     this.chest.scale.set(1 + breath * 0.003, 1 + breath * 0.0012, 1 + breath * 0.012);
-    this.upperBody.rotation.z = this.walking
-      ? Math.sin(elapsed * 7.2 + this.phase) * 0.022
-      : Math.sin(elapsed * 0.42 + this.phase) * 0.004;
-    this.upperBody.rotation.x = this.walking ? 0.04 : 0;
+    this.upperBody.rotation.z =
+      Math.sin(this.walkPhase) * 0.02 * this.walkBlend +
+      Math.sin(elapsed * 0.42 + this.phase) * 0.004 * (1 - this.walkBlend);
+    this.upperBody.rotation.x = 0.03 * this.walkBlend;
+
+    if (this.walkLegs) {
+      for (const i of [0, 1] as const) {
+        const cycle = this.walkPhase + i * Math.PI;
+        const swing = Math.sin(cycle);
+        const lift = Math.max(0, Math.cos(cycle + 0.35)) ** 2;
+        const hip = -(0.03 + 0.36 * swing + 0.12 * lift) * this.walkBlend;
+        const knee = (0.06 + 0.8 * lift) * this.walkBlend;
+        const foot = -(hip + knee) * 0.82;
+        this.walkLegs.hips[i].rotation.x = hip;
+        this.walkLegs.knees[i].rotation.x = knee;
+        this.walkLegs.feet[i].rotation.x = foot;
+      }
+    }
+
     this.applyArms(elapsed, breath);
   }
 
@@ -383,9 +457,9 @@ export class DoctorRig3D {
         continue;
       }
       if (walking && !curtainPulling) {
-        const swing = Math.sin(elapsed * 7.2 + phase) * side * 0.28;
+        const swing = Math.sin(this.walkPhase) * side * 0.28 * this.walkBlend;
         shoulder.rotation.set(swing, 0, side * (0.14 + breath * 0.004));
-        elbow.rotation.set(-(0.28 + Math.max(0, -swing) * 0.3), -side * 0.12, 0);
+        elbow.rotation.set(-(0.26 + Math.max(0, -swing) * 0.28), -side * 0.12, 0);
         hand.rotation.set(0, 0, 0);
         continue;
       }

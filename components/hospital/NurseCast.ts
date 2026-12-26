@@ -14,8 +14,9 @@ import type { RoomCurtain } from './RoomCurtain';
 type NurseState = 'idle' | 'to-curtain' | 'pulling' | 'returning';
 
 const RUG_TOP = 0.022;
-const WALK_SPEED = 1.9;
-const PULL_SPEED = 0.5;
+/** Calm, unhurried clinical walking pace and slow deliberate curtain pull (~5.2s across the full glass wall). */
+const WALK_SPEED = 0.96;
+const PULL_SPEED = 0.19;
 
 interface ChamberNurse {
   room: HospitalRoom;
@@ -100,23 +101,28 @@ export class NurseCast {
         const targetZ = needClearX ? nurse.homeZ : edgeZ;
         const reached = this.stepToward(nurse, targetX, targetZ, dt, WALK_SPEED);
         const arrived = reached && !needClearX;
-        nurse.rig.setWalking(!arrived);
+        nurse.rig.setWalking(!arrived, 1.0);
         nurse.rig.setCurtainPulling(false);
         if (arrived) {
           nurse.state = 'pulling';
         }
       } else if (nurse.state === 'pulling') {
+        const prevZ = pos.z;
         nurse.curtain.stepToward(dt, nurse.pullTarget, PULL_SPEED);
         const edgeZ = nurse.curtain.leadingEdgeZ;
-        pos.x += (nurse.trackX - pos.x) * Math.min(1, dt * 8);
-        pos.z += (edgeZ - pos.z) * Math.min(1, dt * 10);
-        // Face outward toward the glass curtain rail while holding and sliding the fabric edge
-        const railYaw = (nurse.room.facing * Math.PI) / 2;
-        this.turnToward(nurse, railYaw, dt, 10);
-        nurse.rig.setWalking(false);
+        const dzMove = Math.abs(edgeZ - pos.z);
+        pos.x += (nurse.trackX - pos.x) * Math.min(1, dt * 6);
+        pos.z += (edgeZ - pos.z) * Math.min(1, dt * 7);
+        // Face diagonally in the walking direction toward the curtain edge so legs step naturally forward!
+        const dirZ = edgeZ >= prevZ ? 1 : -1;
+        const pullYaw = Math.atan2(nurse.room.facing * 0.55, dirZ * 0.85);
+        this.turnToward(nurse, pullYaw, dt, 6);
+        // Keep legs actively walking step-by-step while sliding the curtain!
+        nurse.rig.setWalking(dzMove > 0.015 || Math.abs(nurse.curtain.currentProgress - nurse.pullTarget) > 0.02, 0.78);
         nurse.rig.setCurtainPulling(true);
         if (Math.abs(nurse.curtain.currentProgress - nurse.pullTarget) <= 0.01) {
           nurse.rig.setCurtainPulling(false);
+          nurse.rig.setWalking(false);
           nurse.state = 'returning';
         }
       } else if (nurse.state === 'returning') {
@@ -124,9 +130,9 @@ export class NurseCast {
         const needAlignZ = Math.abs(pos.z - nurse.homeZ) > 0.35 && Math.abs(pos.x - nurse.homeX) > 0.8;
         const targetX = needAlignZ ? nurse.trackX : nurse.homeX;
         const targetZ = nurse.homeZ;
-        const reached = this.stepToward(nurse, targetX, targetZ, dt, WALK_SPEED * 0.92);
+        const reached = this.stepToward(nurse, targetX, targetZ, dt, WALK_SPEED * 0.94);
         const arrived = reached && !needAlignZ;
-        nurse.rig.setWalking(!arrived);
+        nurse.rig.setWalking(!arrived, 0.95);
         nurse.rig.setCurtainPulling(false);
         if (arrived) {
           nurse.state = 'idle';
