@@ -543,11 +543,12 @@ export class HospitalEngine {
   private updateSeatPrompt(player: Vec2): void {
     let closest: SeatSpot | null = null;
     if (this.isIdle && !this.activeSeat && this.phase === 'inside') {
-      let bestDist = 1.28;
+      let bestDist = Infinity;
       for (const spot of SEAT_SPOTS) {
         if (spot.floor !== this.floor) continue;
+        const maxReach = spot.kind === 'bed' ? 1.85 : 1.55;
         const d = Math.hypot(player.x - spot.anchor.x, player.z - spot.anchor.z);
-        if (d >= bestDist) continue;
+        if (d > maxReach || d >= bestDist) continue;
         const taken = this.crowd.visitors.some(
           (v) =>
             v.floor === spot.floor &&

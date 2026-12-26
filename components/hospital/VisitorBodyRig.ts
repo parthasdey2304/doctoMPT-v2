@@ -120,8 +120,11 @@ function trunkRings(gender: VisitorGender): Ring[] {
   ];
 }
 
-function trunkProfile(gender: VisitorGender): Profile {
-  return new Profile(trunkRings(gender), TRUNK_POWER, chestRelief(BODY_SHAPES[gender].bust));
+type TemplateKey = VisitorGender | 'boy' | 'girl';
+
+function trunkProfile(gender: VisitorGender, isChild = false): Profile {
+  const bust = isChild || gender === 'male' ? 0 : BODY_SHAPES[gender].bust;
+  return new Profile(trunkRings(gender), TRUNK_POWER, chestRelief(bust));
 }
 
 /**
@@ -414,30 +417,34 @@ interface Template {
   scale: number;
 }
 
-const templates = new Map<VisitorGender, Template>();
+const templates = new Map<TemplateKey, Template>();
 
-function visitorTemplate(gender: VisitorGender): Template {
-  const cached = templates.get(gender);
+function visitorTemplate(gender: VisitorGender, isChild = false): Template {
+  const key: TemplateKey = isChild ? (gender === 'female' ? 'girl' : 'boy') : gender;
+  const cached = templates.get(key);
   if (cached) return cached;
+  // Children use the neutral straight/flat-chested torso & hips (zero bust, zero adult curves)
+  // while keeping their own gender's hair style (ponytail for girls, short hair for boys).
+  const bodyGender: VisitorGender = isChild ? 'male' : gender;
   const batch = new BodyBatch();
-  const trunk = trunkProfile(gender);
-  const joins = [new ShoulderJoin(gender, SIDES[0], trunk), new ShoulderJoin(gender, SIDES[1], trunk)] as const;
-  addTrunk(batch, gender, trunk, joins);
+  const trunk = trunkProfile(bodyGender, isChild);
+  const joins = [new ShoulderJoin(bodyGender, SIDES[0], trunk), new ShoulderJoin(bodyGender, SIDES[1], trunk)] as const;
+  addTrunk(batch, bodyGender, trunk, joins);
   addHead(batch, gender);
-  addLegs(batch, gender);
-  SIDES.forEach((side, index) => addArm(batch, gender, side, index, joins[index]));
+  addLegs(batch, bodyGender);
+  SIDES.forEach((side, index) => addArm(batch, bodyGender, side, index, joins[index]));
 
-  const scale = VISITOR_BUILDS[gender].height / SCULPT_HEIGHT;
-  const { legX } = BODY_SHAPES[gender];
+  const scale = VISITOR_BUILDS[bodyGender].height / SCULPT_HEIGHT;
+  const { legX } = BODY_SHAPES[bodyGender];
   const pair = (place: (side: number) => THREE.Vector3) => SIDES.map(place);
   const joints = [
     new THREE.Vector3(0, 0.96, 0), new THREE.Vector3(0, 1.08, 0), new THREE.Vector3(0, 1.525, -0.01),
-    ...pair((side) => new THREE.Vector3().applyMatrix4(armMatrix(gender, side))),
-    ...pair((side) => new THREE.Vector3(0, -UPPER_ARM, 0).applyMatrix4(armMatrix(gender, side))),
+    ...pair((side) => new THREE.Vector3().applyMatrix4(armMatrix(bodyGender, side))),
+    ...pair((side) => new THREE.Vector3(0, -UPPER_ARM, 0).applyMatrix4(armMatrix(bodyGender, side))),
     ...[HIP_Y, KNEE_Y, ANKLE_Y].flatMap((y) => pair((side) => new THREE.Vector3(side * legX, y, 0))),
   ].map((joint) => joint.multiplyScalar(scale));
   const template = { geometries: batch.bake(scale), joints, scale };
-  templates.set(gender, template);
+  templates.set(key, template);
   return template;
 }
 
@@ -462,8 +469,9 @@ export class VisitorBody {
   private readonly scale: number;
   private readonly shoeScale: number;
 
-  constructor(gender: VisitorGender, colors: VisitorColors) {
-    const { geometries, joints, scale } = visitorTemplate(gender);
+  constructor(gender: VisitorGender, colors: VisitorColors, isChild = false) {
+    const { geometries, joints, scale } = visitorTemplate(gender, isChild);
+    const bodyGender: VisitorGender = isChild ? 'male' : gender;
     const bones = joints.map(() => new THREE.Bone());
     bones.forEach((bone, i) => {
       bone.position.copy(joints[i]);
@@ -479,7 +487,7 @@ export class VisitorBody {
     this.feet = [bones[FOOT], bones[FOOT + 1]];
     this.restY = this.pelvis.position.y;
     this.scale = scale;
-    this.shoeScale = BODY_SHAPES[gender].shoeScale;
+    this.shoeScale = BODY_SHAPES[bodyGender].shoeScale;
 
     this.pelvis.updateMatrixWorld(true);
     const skeleton = new THREE.Skeleton(bones);
