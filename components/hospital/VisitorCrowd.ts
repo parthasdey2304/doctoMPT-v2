@@ -12,47 +12,51 @@ import { WAYPOINTS, findRoute, type Waypoint } from './visitor-waypoints';
 interface Look extends VisitorColors {
   gender: VisitorGender;
   scale: number;
+  /** True for children: uses flat-chested straight child body and forward seat clearance. */
+  isChild?: boolean;
 }
 
 const LOOKS: Look[] = [
-  // 0: male entering
-  { gender: 'male', skin: 0xb9825c, hair: 0x1c1512, top: 0x3f6f9f, bottom: 0x2c3340, shoe: 0x2a211c, scale: 1.02 },
-  // 1: female exiting
-  { gender: 'female', skin: 0xc68f68, hair: 0x15100e, top: 0xb5475f, bottom: 0xcfc4b4, shoe: 0x6b4a3a, scale: 0.98 },
-  // 2: mom walking toward Pediatrics 102
-  { gender: 'female', skin: 0xd09b74, hair: 0x2b1a13, top: 0x2f8f83, bottom: 0x23303d, shoe: 0xd8d3ca, scale: 1.0 },
-  // 3: kid boy walking with mom toward Pediatrics 102 (smaller scale of exact same dummy body)
-  { gender: 'male', skin: 0xc9956f, hair: 0x201714, top: 0x38bdf8, bottom: 0x1e3a8a, shoe: 0xf8fafc, scale: 0.62 },
-  // 4: female walking upstairs to 1F
-  { gender: 'female', skin: 0xc48d66, hair: 0x201714, top: 0xd98e3f, bottom: 0x7a3f55, shoe: 0x2b2326, scale: 0.96 },
-  // 5: female descending from 1F
-  { gender: 'female', skin: 0xcb9670, hair: 0x3a2218, top: 0x8a6fb0, bottom: 0x2e2b3a, shoe: 0x4a4450, scale: 1.01 },
-  // 6: lobby sofa female
-  { gender: 'female', skin: 0xb8825d, hair: 0x1c1412, top: 0xe8c474, bottom: 0x9b4f6e, shoe: 0x3b2d2a, scale: 0.99 },
-  // 7: lobby sofa kid girl (smaller scale of exact same dummy body)
-  { gender: 'female', skin: 0xc8926b, hair: 0x241915, top: 0xfb7185, bottom: 0x334155, shoe: 0xf1f5f9, scale: 0.59 },
-  // 8: lobby sofa female
-  { gender: 'female', skin: 0xb37c57, hair: 0x191210, top: 0x627ea8, bottom: 0x262d3a, shoe: 0x222024, scale: 0.97 },
-  // 9: lobby armchair male
-  { gender: 'male', skin: 0xa8714c, hair: 0x5d5a58, top: 0xe9e4d8, bottom: 0x4c4a48, shoe: 0x3b2a20, scale: 0.98 },
-  // 10: Room 101 General Medicine — female patient
-  { gender: 'female', skin: 0xc08a64, hair: 0x1a1412, top: 0x4b8e6b, bottom: 0x2e2d34, shoe: 0x2c282a, scale: 0.99 },
-  // 11: Room 102 Pediatrics — mom
-  { gender: 'female', skin: 0xb9825c, hair: 0x1c1512, top: 0x9d4edd, bottom: 0x2b2d42, shoe: 0x4a4450, scale: 0.98 },
-  // 12: Room 102 Pediatrics — kid girl seated beside mom
-  { gender: 'female', skin: 0xc8946e, hair: 0x1c1512, top: 0xfbbf24, bottom: 0x1e40af, shoe: 0xf8fafc, scale: 0.58 },
-  // 13: Room 103 Gynecology — female patient on exam bed
-  { gender: 'female', skin: 0xc68f68, hair: 0x15100e, top: 0xe07a5f, bottom: 0x3d405b, shoe: 0x2b2326, scale: 0.97 },
-  // 14: Room 201 Cardiology — female patient
-  { gender: 'female', skin: 0xb57d52, hair: 0x191210, top: 0x2a9d8f, bottom: 0x264653, shoe: 0x222024, scale: 1.0 },
-  // 15: Room 202 Orthopedics — male patient on exam bed
-  { gender: 'male', skin: 0xc28a62, hair: 0x231a16, top: 0xe76f51, bottom: 0x2e3642, shoe: 0x25211f, scale: 1.01 },
-  // 16: Room 203 Neurology — female patient
-  { gender: 'female', skin: 0xd09b74, hair: 0x2b1a13, top: 0x5c6bc0, bottom: 0x23272f, shoe: 0x3b2d2a, scale: 0.98 },
-  // 17: Room 301 Nutrition (1F) — male patient
-  { gender: 'male', skin: 0xb07a55, hair: 0x120e0c, top: 0x7a8b5a, bottom: 0x5a4a3c, shoe: 0xc9c5bd, scale: 1.02 },
-  // 18: corridor walker female
-  { gender: 'female', skin: 0xbb8660, hair: 0x1a1412, top: 0xd9779b, bottom: 0x30343d, shoe: 0x1c1b1d, scale: 0.97 },
+  // 0: male entering (tall)
+  { gender: 'male', skin: 0xb9825c, hair: 0x1c1512, top: 0x3f6f9f, bottom: 0x2c3340, shoe: 0x2a211c, scale: 1.06 },
+  // 1: female exiting (petite)
+  { gender: 'female', skin: 0xc68f68, hair: 0x15100e, top: 0xb5475f, bottom: 0xcfc4b4, shoe: 0x6b4a3a, scale: 0.92 },
+  // 2: mom walking toward Pediatrics 102 (average)
+  { gender: 'female', skin: 0xd09b74, hair: 0x2b1a13, top: 0x2f8f83, bottom: 0x23303d, shoe: 0xd8d3ca, scale: 0.99 },
+  // 3: boy walking with mom toward Pediatrics 102 (flat child body)
+  { gender: 'male', skin: 0xc9956f, hair: 0x201714, top: 0x38bdf8, bottom: 0x1e3a8a, shoe: 0xf8fafc, scale: 0.62, isChild: true },
+  // 4: female walking upstairs to 1F (tall woman)
+  { gender: 'female', skin: 0xc48d66, hair: 0x201714, top: 0xd98e3f, bottom: 0x7a3f55, shoe: 0x2b2326, scale: 1.04 },
+  // 5: female descending from 1F (short woman)
+  { gender: 'female', skin: 0xcb9670, hair: 0x3a2218, top: 0x8a6fb0, bottom: 0x2e2b3a, shoe: 0x4a4450, scale: 0.94 },
+  // 6: lobby sofa mom (average-tall)
+  { gender: 'female', skin: 0xb8825d, hair: 0x1c1412, top: 0xe8c474, bottom: 0x9b4f6e, shoe: 0x3b2d2a, scale: 1.01 },
+  // 7: lobby sofa girl sitting beside her mom (flat child body!)
+  { gender: 'female', skin: 0xc8926b, hair: 0x241915, top: 0xfb7185, bottom: 0x334155, shoe: 0xf1f5f9, scale: 0.59, isChild: true },
+  // 8: lobby sofa female (petite)
+  { gender: 'female', skin: 0xb37c57, hair: 0x191210, top: 0x627ea8, bottom: 0x262d3a, shoe: 0x222024, scale: 0.91 },
+  // 9: lobby armchair male (shorter adult man)
+  { gender: 'male', skin: 0xa8714c, hair: 0x5d5a58, top: 0xe9e4d8, bottom: 0x4c4a48, shoe: 0x3b2a20, scale: 0.94 },
+  // 10: Room 101 General Medicine — female patient (tall)
+  { gender: 'female', skin: 0xc08a64, hair: 0x1a1412, top: 0x4b8e6b, bottom: 0x2e2d34, shoe: 0x2c282a, scale: 1.03 },
+  // 11: Room 102 Pediatrics — mom (average)
+  { gender: 'female', skin: 0xb9825c, hair: 0x1c1512, top: 0x9d4edd, bottom: 0x2b2d42, shoe: 0x4a4450, scale: 0.97 },
+  // 12: Room 102 Pediatrics — daughter seated beside mom (flat child body!)
+  { gender: 'female', skin: 0xc8946e, hair: 0x1c1512, top: 0xfbbf24, bottom: 0x1e40af, shoe: 0xf8fafc, scale: 0.58, isChild: true },
+  // 13: Room 103 Gynecology — female patient on exam bed (short)
+  { gender: 'female', skin: 0xc68f68, hair: 0x15100e, top: 0xe07a5f, bottom: 0x3d405b, shoe: 0x2b2326, scale: 0.93 },
+  // 14: Room 201 Cardiology — female patient (average-tall)
+  { gender: 'female', skin: 0xb57d52, hair: 0x191210, top: 0x2a9d8f, bottom: 0x264653, shoe: 0x222024, scale: 1.02 },
+  // 15: Room 202 Orthopedics — male patient on exam bed (average)
+  { gender: 'male', skin: 0xc28a62, hair: 0x231a16, top: 0xe76f51, bottom: 0x2e3642, shoe: 0x25211f, scale: 0.99 },
+  // 16: Room 203 Neurology — female patient (petite)
+  { gender: 'female', skin: 0xd09b74, hair: 0x2b1a13, top: 0x5c6bc0, bottom: 0x23272f, shoe: 0x3b2d2a, scale: 0.92 },
+  // 17: Room 301 Nutrition (1F) — male patient (tall)
+  { gender: 'male', skin: 0xb07a55, hair: 0x120e0c, top: 0x7a8b5a, bottom: 0x5a4a3c, shoe: 0xc9c5bd, scale: 1.07 },
+  // 18: corridor walker female (average)
+  { gender: 'female', skin: 0xbb8660, hair: 0x1a1412, top: 0xd9779b, bottom: 0x30343d, shoe: 0x1c1b1d, scale: 0.96 },
+  // 19: dad accompanying mom & daughter inside Room 102 Pediatrics (tall)
+  { gender: 'male', skin: 0xb57a54, hair: 0x1a1412, top: 0x334155, bottom: 0x475569, shoe: 0x292524, scale: 1.04 },
 ];
 
 /** Cushion top elevation matching `furniture.ts` (sofa: 0.48 m, consultation visitor chair: 0.50 m). */
@@ -177,7 +181,7 @@ function keepOutsideStairBox(p: Vec2): void {
 
 type StartSpec =
   | { kind: 'walk'; node: string; goal: string; followIndex?: number }
-  | { kind: 'sit'; seatId: string; sitFor: number }
+  | { kind: 'sit'; seatId: string; sitFor: number; followIndex?: number }
   | { kind: 'exam'; roomCode: RoomCode; examFor: number };
 
 /** Clear path walking around the non-cupboard end of the room desk to the front side of the exam bed. */
@@ -203,19 +207,21 @@ const STARTS: readonly StartSpec[] = [
   { kind: 'walk', node: 'recep-w', goal: 'door-102', followIndex: 2 },
   { kind: 'walk', node: 'stair-bot', goal: 'door-302' },
   { kind: 'walk', node: '1f-landing', goal: 'out-w' },
-  { kind: 'sit', seatId: 'lounge-w-sofa-n', sitFor: 22 },
-  { kind: 'sit', seatId: 'lounge-w-sofa-s', sitFor: 26 },
+  { kind: 'sit', seatId: 'lounge-w-sofa-n', sitFor: 28 },
+  { kind: 'sit', seatId: 'lounge-w-sofa-s', sitFor: 28, followIndex: 6 },
   { kind: 'sit', seatId: 'lounge-e-sofa-m', sitFor: 24 },
   { kind: 'sit', seatId: 'lounge-e-arm-n', sitFor: 30 },
   { kind: 'sit', seatId: 'room-101-chair', sitFor: 36 },
   { kind: 'sit', seatId: 'room-102-chair', sitFor: 42 },
-  { kind: 'sit', seatId: 'room-102-chair-2', sitFor: 42 },
+  { kind: 'sit', seatId: 'room-102-chair-2', sitFor: 42, followIndex: 11 },
   { kind: 'exam', roomCode: '103', examFor: 50 },
   { kind: 'sit', seatId: 'room-201-chair', sitFor: 28 },
   { kind: 'exam', roomCode: '202', examFor: 45 },
   { kind: 'sit', seatId: 'room-203-chair', sitFor: 34 },
   { kind: 'sit', seatId: 'room-301-chair', sitFor: 32 },
   { kind: 'walk', node: 'pass-e', goal: 'lounge-e' },
+  // Father accompanying mother & daughter in Pediatrics 102 (stands right beside them)
+  { kind: 'walk', node: 'door-102', goal: 'door-102', followIndex: 11 },
 ];
 
 export const VISITOR_COUNT = STARTS.length;
@@ -240,6 +246,7 @@ class Visitor implements Vec2 {
   readonly root: THREE.Group;
   private readonly body: VisitorBody;
   private readonly gender: VisitorGender;
+  private readonly isChild: boolean;
   private readonly shadow: THREE.Mesh;
   private readonly genderScale: number;
   private readonly totalScale: number;
@@ -277,12 +284,13 @@ class Visitor implements Vec2 {
     index: number,
   ) {
     this.gender = look.gender;
-    this.genderScale = VISITOR_BUILDS[look.gender].height / SCULPT_HEIGHT;
+    this.isChild = Boolean(look.isChild);
+    this.genderScale = VISITOR_BUILDS[this.isChild ? 'male' : look.gender].height / SCULPT_HEIGHT;
     this.totalScale = look.scale;
     this.phase = index * 1.37;
     this.laneOffset = 0.24 + (index % 3) * 0.12;
     this.shadow = shadow;
-    this.body = new VisitorBody(look.gender, look);
+    this.body = new VisitorBody(look.gender, look, this.isChild);
     this.root = this.body.root;
     this.root.add(shadow);
     this.root.scale.setScalar(look.scale);
@@ -330,8 +338,9 @@ class Visitor implements Vec2 {
         seat.occupant = this;
         this.seat = seat;
         this.node = seat.loungeNode;
-        this.x = seat.seat.x;
-        this.z = seat.seat.z;
+        const shift = this.isChild ? (seat.kind === 'lounge' ? 0.3 : 0.12) : 0;
+        this.x = seat.seat.x + Math.sin(seat.heading) * shift;
+        this.z = seat.seat.z + Math.cos(seat.heading) * shift;
         this.y = seat.floorY;
         this.floor = seat.floor;
         this.heading = seat.heading;
@@ -533,16 +542,33 @@ class Visitor implements Vec2 {
     return true;
   }
 
-  /** Keep a child walking right beside/behind their parent across corridors and doors. */
+  /** Keep a child seated right beside their parent while sitting, and walking alongside when parent moves. */
   followParent(dt: number, parent: Visitor): void {
-    const offX = -Math.sin(parent.heading) * -0.58 + Math.cos(parent.heading) * 0.62;
-    const offZ = -Math.cos(parent.heading) * -0.58 - Math.sin(parent.heading) * 0.62;
+    this.elapsed += dt;
+    // While this companion already sits next to a seated parent, keep them together!
+    if (this.mode === 'seated' && this.seat && (parent.mode === 'seated' || parent.mode === 'sitting-down')) {
+      this.sit = 1;
+      this.applyPose(dt, 0, this.seat.heading);
+      return;
+    }
+    // If the parent stands up or walks away, stand up cleanly and follow them.
+    if (this.mode === 'seated' && this.seat) {
+      this.seat.occupant = null;
+      this.seat = null;
+      this.sit = 0;
+      this.mode = 'walking';
+    }
+    // Keep standing accompanying parent behind the seated parent (`-forward`, clear of desk & chairs!)
+    const isSeatedCompanion = parent.mode === 'seated' || parent.mode === 'sitting-down';
+    const backDist = isSeatedCompanion ? 0.78 : 0.58;
+    const sideDist = isSeatedCompanion ? 0.55 : 0.62;
+    const offX = -Math.sin(parent.heading) * backDist + Math.cos(parent.heading) * sideDist;
+    const offZ = -Math.cos(parent.heading) * backDist - Math.sin(parent.heading) * sideDist;
     const tx = parent.x + offX;
     const tz = parent.z + offZ;
     const dx = tx - this.x;
     const dz = tz - this.z;
     const dist = Math.hypot(dx, dz);
-    this.elapsed += dt;
     this.floor = parent.floor;
     this.y += (parent.y - this.y) * Math.min(1, dt * 12);
     if (dist > 0.14) {
@@ -602,11 +628,14 @@ class Visitor implements Vec2 {
       this.y = this.seat.floorY;
       this.floor = this.seat.floor;
       this.sit = Math.min(1, this.sit + dt / SIT_TRANSITION_S);
-      this.x += (this.seat.seat.x - this.x) * Math.min(1, dt * 6);
-      this.z += (this.seat.seat.z - this.z) * Math.min(1, dt * 6);
+      const shift = this.isChild ? (this.seat.kind === 'lounge' ? 0.3 : 0.12) : 0;
+      const sx = this.seat.seat.x + Math.sin(this.seat.heading) * shift;
+      const sz = this.seat.seat.z + Math.cos(this.seat.heading) * shift;
+      this.x += (sx - this.x) * Math.min(1, dt * 6);
+      this.z += (sz - this.z) * Math.min(1, dt * 6);
       if (this.sit >= 1) {
-        this.x = this.seat.seat.x;
-        this.z = this.seat.seat.z;
+        this.x = sx;
+        this.z = sz;
         this.mode = 'seated';
         if (this.examDone) {
           // Hand over the medical certificate/prescription while seated back at the doctor's desk.
@@ -1025,7 +1054,7 @@ class Visitor implements Vec2 {
     body.plantFeet();
     if (s > 0 && this.seat) {
       const standingPelvisY = body.pelvis.position.y;
-      const cushionClearance = this.gender === 'female' ? 0.172 : 0.152;
+      const cushionClearance = this.isChild ? 0.152 : this.gender === 'female' ? 0.172 : 0.152;
       const seatedPelvisY = this.seat.seatTopY / this.totalScale + cushionClearance * this.genderScale;
       body.pelvis.position.y = THREE.MathUtils.lerp(standingPelvisY, seatedPelvisY, s);
     }
@@ -1154,7 +1183,7 @@ export class VisitorCrowd {
     const playerY = player.y ?? 0;
     this.visitors.forEach((visitor, i) => {
       const start = STARTS[i];
-      if (start?.kind === 'walk' && start.followIndex !== undefined) {
+      if (start && start.kind !== 'exam' && start.followIndex !== undefined) {
         const parentVisitor = this.visitors[start.followIndex];
         if (parentVisitor) {
           visitor.followParent(dt, parentVisitor);

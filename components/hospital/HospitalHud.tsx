@@ -160,11 +160,11 @@ export function HospitalHud({
       )}
 
       {!playerSeat && seatPrompt && onSit && (
-        <div className="pointer-events-none absolute inset-x-3 bottom-32 z-30 flex justify-center md:bottom-24">
+        <div className="pointer-events-none fixed inset-x-3 bottom-40 z-50 flex justify-center md:bottom-36">
           <button
             type="button"
             onClick={() => onSit(seatPrompt)}
-            className="pointer-events-auto flex min-h-10 cursor-pointer items-center gap-2 rounded-full bg-teal-700/95 px-4 py-2 text-xs font-semibold text-white shadow-lg ring-1 ring-white/20 backdrop-blur-sm hover:bg-teal-700"
+            className="pointer-events-auto flex min-h-10 cursor-pointer items-center gap-2 rounded-full bg-teal-700/95 px-4 py-2 text-xs font-semibold text-white shadow-xl ring-1 ring-white/25 backdrop-blur-sm hover:bg-teal-600"
           >
             {seatPrompt.label} [E]
           </button>
