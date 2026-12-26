@@ -223,7 +223,7 @@ export function HospitalHud({
       )}
 
       <p className={`${PANEL} pointer-events-none absolute bottom-5 left-5 hidden px-4 py-2.5 text-xs text-slate-700 md:pointer-fine:block`}>
-        <b>W A S D</b> / arrows walk · <b>Space</b> jump · <b>Left-Click</b> {isLookActive ? 'show cursor' : 'look mode'} · <b>Right-Click</b> select · <b>E</b> chat
+        <b>W A S D</b> / arrows walk · <b>R</b> auto-walk · <b>Space</b> jump · <b>E</b> sit · <b>T</b> talk · <b>Left-Click</b> {isLookActive ? 'show cursor' : 'look mode'} · <b>Right-Click</b> select
       </p>
 
       {/* Phone-only PUBG/BGMI/FreeFire dual-circle virtual joystick + Walk / double-tap Fast button */}

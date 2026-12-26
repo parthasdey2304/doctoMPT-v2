@@ -88,6 +88,7 @@ export default function HospitalExperience() {
   const patientIntakeRef = useRef<PatientIntake | null>(null);
   const isConnectedRef = useRef(false);
   const waypointRef = useRef<RoomCode | null>(null);
+  const zoneRef = useRef<TriggerZone | null>(null);
   const playerFloorRef = useRef<0 | 1>(0);
   const phaseRef = useRef<HospitalPhase>('outside');
   const lastMinimapMsRef = useRef(0);
@@ -142,6 +143,9 @@ export default function HospitalExperience() {
   useEffect(() => {
     waypointRef.current = waypoint;
   }, [waypoint]);
+  useEffect(() => {
+    zoneRef.current = zone;
+  }, [zone]);
   useEffect(() => {
     phaseRef.current = phase;
   }, [phase]);
@@ -478,14 +482,14 @@ export default function HospitalExperience() {
   }, [prewarmDoctorStandby]);
 
   // Wake Receptionist right inside the 3D scene (NO modal popup!)
-  const activateReceptionVoice = useCallback(() => {
+  const activateReceptionVoice = useCallback((forceReconnect = false) => {
     const prompt = buildReceptionistGreetingPrompt(patientIntakeRef.current);
     setActiveSpeaker('reception');
     activeSpeakerRef.current = 'reception';
     setRxStatus(null);
     setRxError(null);
 
-    if (connectedPersonaRef.current === 'reception' && isConnectedRef.current) {
+    if (!forceReconnect && connectedPersonaRef.current === 'reception' && isConnectedRef.current) {
       setMutedState(false);
       sendLivePrompt(prompt);
       return;
@@ -506,27 +510,37 @@ export default function HospitalExperience() {
         }
       }, 50);
     } else {
+      // Already on the reception persona but disconnected / retrying -> reconnect now!
       setMutedState(false);
+      void connectLive();
     }
   }, [connectLive, disconnectLive, sendLivePrompt, setMessages, setMutedState, stopCamera, stopDictation]);
 
   // Wake a specialist doctor inside their 3D room (NEVER asks name again after Reception!)
   const activateDoctorVoice = useCallback(
-    (doctor: HospitalDoctor) => {
-      if (activeSpeakerRef.current !== 'none' && activeSpeakerRef.current !== 'reception') {
-        if (activeSpeakerRef.current.roomCode === doctor.roomCode) return;
+    (doctor: HospitalDoctor, forceReconnect = false) => {
+      const sameActiveDoctor =
+        activeSpeakerRef.current !== 'none' &&
+        activeSpeakerRef.current !== 'reception' &&
+        activeSpeakerRef.current.roomCode === doctor.roomCode;
+      if (!forceReconnect && sameActiveDoctor && isConnectedRef.current) {
+        setMutedState(false);
+        return;
       }
       const intake = patientIntakeRef.current ?? WALK_IN;
       const prompt = buildHospitalGreetingPrompt(doctor, intake);
 
-      setMessages([]);
+      // Keep existing transcript on manual reconnect to the same doctor; reset when switching rooms.
+      if (!sameActiveDoctor) {
+        setMessages([]);
+      }
       setRxStatus(null);
       setRxError(null);
       setActiveSpeaker(doctor);
       activeSpeakerRef.current = doctor;
       setWaypoint((current) => (current === doctor.roomCode ? null : current));
 
-      if (connectedPersonaRef.current === doctor.roomCode && isConnectedRef.current) {
+      if (!forceReconnect && connectedPersonaRef.current === doctor.roomCode && isConnectedRef.current) {
         setMutedState(false);
         sendLivePrompt(prompt);
         return;
@@ -546,7 +560,9 @@ export default function HospitalExperience() {
           }
         }, 50);
       } else {
+        // Same doctor persona, disconnected or user clicked Reconnect -> connect immediately!
         setMutedState(false);
+        void connectLive();
       }
     },
     [connectLive, disconnectLive, sendLivePrompt, setMessages, setMutedState, stopCamera, stopDictation]
@@ -996,6 +1012,31 @@ export default function HospitalExperience() {
           return;
         }
       }
+      // Pressing T talks with / reconnects the doctor in the current chamber (or Receptionist).
+      if (lower === 't' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        const currentZone = zoneRef.current;
+        const roomInZone = currentZone ? ROOMS.find((r) => r.code === currentZone.id) ?? null : null;
+        if (roomInZone) {
+          if (engineRef.current?.isDoctorBusy(roomInZone.code)) {
+            announceDoctorBusyRef.current(roomInZone.doctor);
+            return;
+          }
+          endedRoomRef.current = null;
+          wakeDoctorRef.current(roomInZone.doctor, !isConnectedRef.current);
+          return;
+        }
+        if (currentZone?.id === 'reception' || activeSpeakerRef.current === 'reception') {
+          wakeReceptionRef.current(!isConnectedRef.current);
+          return;
+        }
+        if (activeSpeakerRef.current !== 'none') {
+          wakeDoctorRef.current(activeSpeakerRef.current, !isConnectedRef.current);
+          return;
+        }
+        engineRef.current?.interact();
+        return;
+      }
       if (lower !== 'e' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       event.preventDefault();
       if (engineRef.current?.interactSeat()) return;
@@ -1206,8 +1247,8 @@ export default function HospitalExperience() {
             setOverlay(activeSpeaker === 'reception' ? 'reception' : 'chatModal')
           }
           onReconnect={() => {
-            if (activeSpeaker === 'reception') activateReceptionVoice();
-            else activateDoctorVoice(activeSpeaker);
+            if (activeSpeaker === 'reception') activateReceptionVoice(true);
+            else activateDoctorVoice(activeSpeaker, true);
           }}
           onEnd={() => {
             if (activeSpeaker !== 'reception') {
@@ -1247,7 +1288,10 @@ export default function HospitalExperience() {
           onSendMessage={async (text) => {
             await askWithVision(text);
           }}
-          onReconnect={() => void connectLive()}
+          onReconnect={() => {
+            setMutedState(false);
+            void connectLive();
+          }}
           onGenerateRx={handleGenerateRx}
           isGeneratingRx={isGeneratingRx}
           rxStatus={rxStatus}

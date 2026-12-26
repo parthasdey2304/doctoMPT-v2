@@ -85,6 +85,7 @@ export class FirstPersonControls {
   private touchLook: { id: number; x: number; y: number; travelled: number } | null = null;
   private joystick = { strafe: 0, forward: 0 };
   private autoWalk: AutoWalkMode = 'off';
+  private lastRTapMs = 0;
   private readonly pressed = new Set<MoveKey>();
   private running = false;
   private readonly velocity = { x: 0, z: 0 };
@@ -310,9 +311,31 @@ export class FirstPersonControls {
       }
       return;
     }
+    // R toggles continuous forward auto-walk on laptop/desktop (double-tap R for faster sprint walk).
+    if (
+      event.code === 'KeyR' &&
+      !event.repeat &&
+      this.canMove &&
+      !isTyping(event.target) &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      const now = performance.now();
+      const isDoubleTap = now - this.lastRTapMs <= 400;
+      this.lastRTapMs = now;
+      this.autoWalk = isDoubleTap && this.autoWalk === 'walk'
+        ? 'fast'
+        : this.autoWalk === 'off'
+          ? 'walk'
+          : 'off';
+      return;
+    }
     const key = KEY_BINDINGS[event.code];
     if (!key || !this.canMove || isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
+    this.autoWalk = 'off';
     this.pressed.add(key);
   };
 
