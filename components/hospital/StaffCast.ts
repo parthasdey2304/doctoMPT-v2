@@ -93,7 +93,8 @@ export class StaffCast {
 
   /** Switches a doctor between their desk posture and examining a patient on the room's exam bed. */
   setRoomExamining(roomCode: RoomCode, examining: boolean, bedPos: Vec2, facing: -1 | 1): void {
-    this.doctorRig(roomCode)?.setExamining(examining, bedPos, -facing * 0.72);
+    // `+facing` steps toward the interior of the room (in front of the bed), never into the back wall!
+    this.doctorRig(roomCode)?.setExamining(examining, bedPos, facing * 0.78);
   }
 
   /** `viewer` is the camera position, so eye contact holds when the player sits down. */

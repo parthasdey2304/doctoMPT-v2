@@ -336,9 +336,9 @@ function buildSeatSpots(): SeatSpot[] {
       floorY: room.floorY,
       roomCode: room.code,
       eye: { x: room.couch.x, y: room.floorY + 1.06, z: room.couch.z - 0.55 },
-      lookAt: { x: room.couch.x - room.facing * 1.15, y: room.floorY + 1.4, z: room.couch.z },
-      standPos: { x: room.couch.x - room.facing * 0.95, z: room.couch.z + (room.side === -1 ? -0.95 : 0.95) },
-      anchor: { x: room.couch.x - room.facing * 0.55, z: room.couch.z },
+      lookAt: { x: room.couch.x + room.facing * 1.15, y: room.floorY + 1.4, z: room.couch.z },
+      standPos: { x: room.couch.x + room.facing * 0.95, z: room.couch.z + (room.side === -1 ? -0.95 : 0.95) },
+      anchor: { x: room.couch.x + room.facing * 0.65, z: room.couch.z },
     });
   }
   return spots;

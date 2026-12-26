@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import type { RoomCode } from './doctors-config';
 import {
@@ -153,13 +154,13 @@ type StartSpec =
   | { kind: 'sit'; seatId: string; sitFor: number }
   | { kind: 'exam'; roomCode: RoomCode; examFor: number };
 
-/** Clear path walking around the non-cupboard end of the room desk to/from the examination bed. */
+/** Clear path walking around the non-cupboard end of the room desk to the front side of the exam bed. */
 function roomBedPath(room: HospitalRoom): Vec2[] {
   const clearZ = room.side === -1 ? room.center.z - 1.45 : room.center.z + 1.45;
   return [
     { x: room.desk.x + room.facing * 1.0, z: clearZ },
-    { x: room.couch.x - room.facing * 1.15, z: clearZ },
-    { x: room.couch.x - room.facing * 0.68, z: room.couch.z },
+    { x: room.couch.x + room.facing * 1.15, z: clearZ },
+    { x: room.couch.x + room.facing * 0.76, z: room.couch.z },
   ];
 }
 
@@ -261,8 +262,8 @@ class Visitor implements Vec2 {
         this.examRoom = room;
         this.node = seat.loungeNode;
         this.x = room.couch.x;
-        this.z = room.couch.z + 0.82;
-        this.y = room.floorY + 0.73;
+        this.z = room.couch.z + 0.8;
+        this.y = room.floorY + 0.81;
         this.floor = room.floor;
         this.sit = 0;
         this.mode = 'lying-exam';
@@ -563,8 +564,8 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.x = this.examRoom.couch.x;
-        this.z = this.examRoom.couch.z + 0.82;
-        this.y = this.examRoom.floorY + 0.73;
+        this.z = this.examRoom.couch.z + 0.8;
+        this.y = this.examRoom.floorY + 0.81;
         this.sit = 0;
         this.mode = 'lying-exam';
         this.sitTimer = 20 + Math.random() * 14;
@@ -575,8 +576,8 @@ class Visitor implements Vec2 {
 
     if (this.mode === 'lying-exam' && this.examRoom && this.seat) {
       this.x = this.examRoom.couch.x;
-      this.z = this.examRoom.couch.z + 0.82;
-      this.y = this.examRoom.floorY + 0.73;
+      this.z = this.examRoom.couch.z + 0.8;
+      this.y = this.examRoom.floorY + 0.81;
       this.floor = this.examRoom.floor;
       this.sitTimer -= dt;
       if (this.sitTimer <= 0) {
@@ -586,7 +587,7 @@ class Visitor implements Vec2 {
         const exitNode = this.seat.exitNode;
         const loungePoint = WAYPOINTS.get(loungeNode) as Waypoint;
         const clearZ = room.side === -1 ? room.center.z - 1.15 : room.center.z + 1.15;
-        this.x = room.couch.x - room.facing * 0.95;
+        this.x = room.couch.x + room.facing * 0.95;
         this.z = clearZ;
         this.y = room.floorY;
         this.root.rotation.set(0, 0, 0);
@@ -800,19 +801,20 @@ class Visitor implements Vec2 {
   private applyPose(dt: number, moving: number, facing: number): void {
     if (this.mode === 'lying-exam') {
       this.root.position.set(this.x, this.y, this.z);
-      // Head rests on the north headrest (-Z) with face looking straight up to the ceiling.
+      // Head rests cleanly ON TOP of the soft north pillow, face looking up at the ceiling.
       this.root.rotation.set(-Math.PI / 2, 0, 0);
       this.shadow.visible = false;
       this.body.pelvis.rotation.set(0, 0, 0);
       this.body.pelvis.position.x = 0;
       this.body.chest.rotation.set(0, 0, 0);
-      this.body.head.rotation.set(0, Math.sin(this.elapsed * 0.4 + this.phase) * 0.08, 0);
+      this.body.head.rotation.set(0.08, Math.sin(this.elapsed * 0.4 + this.phase) * 0.08, 0);
       for (const i of [0, 1] as const) {
+        const side = i === 0 ? -1 : 1;
         this.body.thighs[i].rotation.x = 0;
         this.body.shins[i].rotation.x = 0;
-        this.body.feet[i].rotation.x = 0;
-        this.body.arms[i].rotation.set(0, 0, 0);
-        this.body.forearms[i].rotation.set(0, 0, 0);
+        this.body.feet[i].rotation.x = 0.25;
+        this.body.arms[i].rotation.set(0, 0, side * 0.14);
+        this.body.forearms[i].rotation.set(side === 1 ? -0.18 : -0.05, 0, 0);
       }
       return;
     }
@@ -909,9 +911,11 @@ export class VisitorCrowd {
   private playerRoom: RoomCode | null = null;
   private readonly shadowGeometry = new THREE.PlaneGeometry(0.85, 0.85).rotateX(-Math.PI / 2);
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
-  private readonly drapeGeometry = new THREE.BoxGeometry(0.68, 0.24, 1.24);
+  private readonly drapeGeometry = new RoundedBoxGeometry(0.64, 0.055, 0.56, 2, 0.02);
   private readonly drapeMaterial = new THREE.MeshStandardMaterial({ color: '#bae6fd', roughness: 0.92 });
-  private readonly drapes = new Map<RoomCode, THREE.Mesh>();
+  private readonly rashMaterial = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.72, transparent: true, opacity: 0.68 });
+  private readonly bandageMaterial = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.88 });
+  private readonly drapeGroups = new Map<RoomCode, THREE.Group>();
 
   constructor(parent: THREE.Object3D) {
     const shadowMap = canvasTexture(64, 64, (ctx, w, h) => {
@@ -923,13 +927,39 @@ export class VisitorCrowd {
     });
     this.shadowMaterial = new THREE.MeshBasicMaterial({ map: shadowMap, transparent: true, depthWrite: false });
 
-    // Modest clinical examination drape sheet per room (only shown while a patient lies on that bed).
+    // Slim folded clinical lap sheet + visible forearm rash/scratch spots & gauze wrap on the clothed patient.
     for (const room of ROOMS) {
+      const group = new THREE.Group();
       const drape = new THREE.Mesh(this.drapeGeometry, this.drapeMaterial);
-      drape.position.set(room.couch.x, room.floorY + 0.82, room.couch.z + 0.16);
-      drape.visible = false;
-      parent.add(drape);
-      this.drapes.set(room.code, drape);
+      drape.position.set(room.couch.x, room.floorY + 0.91, room.couch.z + 0.14);
+      group.add(drape);
+
+      // Side-facing exposed forearm bandage + visible rash/irritated skin spots facing the doctor inside the room.
+      const armSideX = room.couch.x + room.facing * 0.23;
+      const bandage = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.044, 0.041, 0.14, 12),
+        this.bandageMaterial,
+      );
+      bandage.rotation.x = Math.PI / 2;
+      bandage.position.set(armSideX, room.floorY + 0.85, room.couch.z - 0.14);
+      group.add(bandage);
+
+      const spotOffsets: readonly [number, number, number][] = [
+        [0, 0.015, -0.02],
+        [0.018, 0.012, -0.055],
+        [-0.012, 0.018, 0.015],
+        [0.014, 0.01, 0.05],
+      ];
+      for (const [dx, dy, dz] of spotOffsets) {
+        const spot = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), this.rashMaterial);
+        spot.scale.set(1.2, 0.45, 1.3);
+        spot.position.set(armSideX + dx, room.floorY + 0.88 + dy, room.couch.z - 0.02 + dz);
+        group.add(spot);
+      }
+
+      group.visible = false;
+      parent.add(group);
+      this.drapeGroups.set(room.code, group);
     }
 
     this.visitors = STARTS.map((start, i) => {
@@ -1032,10 +1062,10 @@ export class VisitorCrowd {
       }
     }
 
-    // Sync modest examination drape sheets with rooms currently having a patient lying on the bed.
+    // Sync slim clinical lap sheet & visible forearm bandage/rash spots with active bed exams.
     const activeExams = this.getExamRooms();
-    for (const [code, drape] of this.drapes) {
-      drape.visible = activeExams.has(code);
+    for (const [code, group] of this.drapeGroups) {
+      group.visible = activeExams.has(code);
     }
   }
 
@@ -1047,5 +1077,7 @@ export class VisitorCrowd {
     this.shadowMaterial.dispose();
     this.drapeGeometry.dispose();
     this.drapeMaterial.dispose();
+    this.rashMaterial.dispose();
+    this.bandageMaterial.dispose();
   }
 }
