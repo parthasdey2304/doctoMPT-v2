@@ -25,7 +25,7 @@ import {
   buildReceptionistInstruction,
   resolveHospitalDoctorVoice,
 } from './hospital-consultation-helpers';
-import { RECEPTION, ROOMS, STAIRCASE, type TriggerZone, type Vec2 } from './hospital-layout';
+import { RECEPTION, ROOMS, STAIRCASE, type SeatSpot, type TriggerZone, type Vec2 } from './hospital-layout';
 import { pickGazeCalloutLine, type GazeTarget, type GazeZone } from './gaze-callout';
 import { InRoomLiveBar } from './InRoomLiveBar';
 import type { PatientIntake } from './ReceptionModal';
@@ -98,6 +98,8 @@ export default function HospitalExperience() {
   const [doorHover, setDoorHover] = useState(false);
   const [isLookActive, setIsLookActive] = useState(false);
   const [staffTarget, setStaffTarget] = useState<StaffTarget | null>(null);
+  const [seatPrompt, setSeatPrompt] = useState<SeatSpot | null>(null);
+  const [playerSeat, setPlayerSeat] = useState<SeatSpot | null>(null);
   const [overlay, setOverlay] = useState<'reception' | 'chatModal' | 'rxModal' | null>(null);
   const [mapExpanded, setMapExpanded] = useState(false);
   // Active speaker whose 3D voice/mouth is currently engaged (hidden when 'none' / in silent standby)
@@ -733,6 +735,8 @@ export default function HospitalExperience() {
         }
       },
       onStaffTarget: setStaffTarget,
+      onSeatPrompt: setSeatPrompt,
+      onPlayerSeatChange: setPlayerSeat,
       // Clicking / right-clicking Receptionist wakes her live 3D voice (no popup!)
       onOpenReception: () => {
         wakeReceptionRef.current();
@@ -795,9 +799,23 @@ export default function HospitalExperience() {
   useEffect(() => {
     if (modalOpen) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== 'e' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       if (isTyping(event.target)) return;
+      const lower = event.key.toLowerCase();
+      // Stand up seamlessly from any sofa, chair, or exam bed on Space / movement / E.
+      if (
+        engineRef.current?.isPlayerSeated &&
+        !event.repeat &&
+        (lower === 'e' || lower === ' ' || ['keyw', 'keya', 'keys', 'keyd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(event.code.toLowerCase()))
+      ) {
+        engineRef.current.standUp();
+        if (lower === 'e' || lower === ' ') {
+          event.preventDefault();
+          return;
+        }
+      }
+      if (lower !== 'e' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
       event.preventDefault();
+      if (engineRef.current?.interactSeat()) return;
       if (activeSpeakerRef.current === 'reception') {
         setOverlay('reception');
         return;
@@ -897,6 +915,10 @@ export default function HospitalExperience() {
               ? null
               : staffTarget
           }
+          seatPrompt={modalOpen ? null : seatPrompt}
+          playerSeat={modalOpen ? null : playerSeat}
+          onSit={(seat) => engineRef.current?.sitOn(seat)}
+          onStandUp={() => engineRef.current?.standUp()}
           isLookActive={isLookActive}
           hasLiveBar={activeSpeaker !== 'none' && overlay !== 'chatModal' && overlay !== 'reception'}
           onClearWaypoint={clearWaypoint}

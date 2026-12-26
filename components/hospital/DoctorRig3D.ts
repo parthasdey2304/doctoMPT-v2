@@ -12,6 +12,14 @@ import { addLegs, buildArm, type ArmParts } from './rig-limbs';
 import { createRigMaterials, type RigMaterials } from './rig-materials';
 import { addTorso } from './rig-outfit';
 import { SculptBatch } from './rig-sculpt';
+import type { Vec2 } from './hospital-layout';
+
+export interface DoctorRigOptions {
+  /** Start seated at the desk chair; stands up automatically during exams. */
+  startSeated?: boolean;
+  /** Carry a slim medical clipboard/tablet when standing at the desk. */
+  hasClipboard?: boolean;
+}
 
 const { clamp, degToRad } = THREE.MathUtils;
 
@@ -38,9 +46,19 @@ export class DoctorRig3D {
   private readonly materials: RigMaterials = createRigMaterials();
   private readonly scale: number;
   private readonly upperBody = new THREE.Group();
+  private readonly standingLegs = new THREE.Group();
+  private readonly seatedLegs = new THREE.Group();
   private readonly chest = new THREE.Group();
   private readonly head: HeadParts;
   private readonly arms: ArmParts[];
+  private readonly clipboard: THREE.Group | null;
+  private readonly sitDrop: number;
+  private readonly startSeated: boolean;
+  private restPos: { x: number; z: number } | null = null;
+  private restYaw = 0;
+  private examTarget: { x: number; z: number; standX: number; standZ: number } | null = null;
+  private examining = false;
+  private sitBlend = 0;
   /** Offsets breathing, blinking and gestures so the staff never move in unison. */
   private readonly phase: number;
   private readonly target: MouthPose = { open: 0, round: 0, energy: 0 };
@@ -53,30 +71,85 @@ export class DoctorRig3D {
   private blinkIn: number;
   private blinkTime = BLINK_SECONDS;
 
-  constructor(id: StaffId, index: number) {
+  constructor(id: StaffId, index: number, options: DoctorRigOptions = {}) {
     const look = CHARACTER_LOOKS[id];
     const body = BODY_SHAPES[look.gender];
     const m = this.materials;
     this.scale = body.height / SCULPT_HEIGHT;
     this.phase = index * 1.7;
     this.blinkIn = 1 + index * 0.55;
+    this.startSeated = Boolean(options.startSeated);
+    this.sitBlend = this.startSeated ? 1 : 0;
+    this.sitDrop = look.gender === 'female' ? 0.29 : 0.32;
 
     const figure = new THREE.Group();
     figure.scale.setScalar(this.scale);
     const legs = new SculptBatch();
     addLegs(legs, m, look, body);
-    legs.flush(figure);
+    legs.flush(this.standingLegs);
+    figure.add(this.standingLegs);
+
+    // Sculpted seated trousers & shoes matching the doctor's exact outfit colors.
+    const clothMat = new THREE.MeshStandardMaterial({ color: look.trousers, roughness: 0.88 });
+    const shoeMat = new THREE.MeshStandardMaterial({
+      color: look.gender === 'male' ? '#271c19' : '#191d24',
+      roughness: 0.38,
+    });
+    const soleMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 });
+    const thighY = 0.86 - this.sitDrop;
+    const shinH = Math.max(0.32, thighY - 0.055);
+    const legR = look.gender === 'female' ? 0.068 : 0.074;
+    for (const side of [-1, 1]) {
+      const lx = side * body.legX;
+      const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(legR, 0.32, 4, 12), clothMat);
+      thigh.rotation.x = Math.PI / 2;
+      thigh.position.set(lx, thighY, 0.21);
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(legR * 0.86, legR * 0.68, shinH, 12), clothMat);
+      shin.position.set(lx, 0.055 + shinH / 2, 0.39);
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.055, 0.21), shoeMat);
+      shoe.position.set(lx, 0.032, 0.45);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.22), soleMat);
+      sole.position.set(lx, 0.008, 0.45);
+      this.seatedLegs.add(thigh, shin, shoe, sole);
+    }
+    this.seatedLegs.visible = this.startSeated;
+    figure.add(this.seatedLegs);
 
     const torso = new SculptBatch();
     addTorso(torso, m, look, body);
     torso.flush(this.chest);
     this.upperBody.add(this.chest);
+    this.upperBody.position.y = this.startSeated ? -this.sitDrop : 0;
 
     const pose = REST_POSES[look.pose];
     this.arms = [
       buildArm(this.upperBody, m, look, body, 1, pose.left),
       buildArm(this.upperBody, m, look, body, -1, pose.right),
     ];
+
+    if (options.hasClipboard) {
+      this.clipboard = new THREE.Group();
+      const board = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.26, 0.014),
+        new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.55 }),
+      );
+      const paper = new THREE.Mesh(
+        new THREE.BoxGeometry(0.175, 0.22, 0.004),
+        new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.9 }),
+      );
+      paper.position.z = 0.009;
+      const clip = new THREE.Mesh(
+        new THREE.BoxGeometry(0.068, 0.022, 0.018),
+        new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.65, roughness: 0.3 }),
+      );
+      clip.position.set(0, 0.115, 0.008);
+      this.clipboard.add(board, paper, clip);
+      this.clipboard.position.set(-0.02, -0.055, 0.085);
+      this.clipboard.rotation.set(-0.55, 0.18, 0.05);
+      this.arms[0].hand.add(this.clipboard);
+    } else {
+      this.clipboard = null;
+    }
 
     this.head = buildHead(look, m);
     this.head.group.position.set(0, HEAD_PIVOT_Y, 0.004);
@@ -114,10 +187,38 @@ export class DoctorRig3D {
     );
   }
 
+  /** Records the doctor's resting desk position & yaw so returning after an exam lands cleanly. */
+  captureRestPose(): void {
+    this.restPos = { x: this.object.position.x, z: this.object.position.z };
+    this.restYaw = this.object.rotation.y;
+  }
+
+  /** Switches between desk mode (sitting or standing with tablet) and examining a patient on the bed. */
+  setExamining(examining: boolean, bedPos?: Vec2, standOffsetX = 0): void {
+    this.examining = examining;
+    if (examining && bedPos) {
+      if (!this.restPos) this.captureRestPose();
+      this.examTarget = {
+        x: bedPos.x,
+        z: bedPos.z,
+        standX: bedPos.x + standOffsetX,
+        standZ: bedPos.z,
+      };
+    } else if (!examining) {
+      this.examTarget = null;
+    }
+  }
+
+  get isExamining(): boolean {
+    return this.examining;
+  }
+
   /** `elapsed` is the running clock in seconds; the character looks at `lookAt` when it is in view. */
   update(dt: number, elapsed: number, lookAt?: Readonly<THREE.Vector3>): void {
+    this.updateActivity(dt);
     this.updateMouth(dt);
-    this.updateHead(dt, elapsed, lookAt);
+    // While examining a patient on the bed, glance down toward the bed instead of staring at passersby.
+    this.updateHead(dt, elapsed, this.examining ? undefined : lookAt);
     this.updateBlink(dt);
 
     const breath = Math.sin(elapsed * 1.45 + this.phase);
@@ -126,15 +227,53 @@ export class DoctorRig3D {
     this.applyArms(elapsed, breath);
   }
 
+  private updateActivity(dt: number): void {
+    const targetSit = this.startSeated && !this.examining ? 1 : 0;
+    this.sitBlend += (targetSit - this.sitBlend) * damp(dt, 6);
+    const seatedNow = this.sitBlend > 0.45;
+    this.upperBody.position.y = -this.sitDrop * this.sitBlend;
+    this.seatedLegs.visible = seatedNow;
+    this.standingLegs.visible = !seatedNow;
+    if (this.clipboard) this.clipboard.visible = !this.examining;
+
+    if (this.examining && this.examTarget) {
+      const move = damp(dt, 2.4);
+      this.object.position.x += (this.examTarget.standX - this.object.position.x) * move;
+      this.object.position.z += (this.examTarget.standZ - this.object.position.z) * move;
+      const goalYaw = Math.atan2(
+        this.examTarget.x - this.object.position.x,
+        this.examTarget.z - this.object.position.z,
+      );
+      const diff = Math.atan2(Math.sin(goalYaw - this.object.rotation.y), Math.cos(goalYaw - this.object.rotation.y));
+      this.object.rotation.y += diff * damp(dt, 5);
+    } else if (this.restPos) {
+      const dist = Math.hypot(this.restPos.x - this.object.position.x, this.restPos.z - this.object.position.z);
+      if (dist > 0.01) {
+        const move = damp(dt, 2.6);
+        this.object.position.x += (this.restPos.x - this.object.position.x) * move;
+        this.object.position.z += (this.restPos.z - this.object.position.z) * move;
+      }
+      const diff = Math.atan2(Math.sin(this.restYaw - this.object.rotation.y), Math.cos(this.restYaw - this.object.rotation.y));
+      if (Math.abs(diff) > 0.01 && !this.examining) {
+        this.object.rotation.y += diff * damp(dt, 3.2);
+      }
+    }
+  }
+
   dispose(): void {
     this.object.removeFromParent();
+    const shared = new Set<THREE.Material>(Object.values(this.materials));
+    const extras = new Set<THREE.Material>();
     this.object.traverse((child) => {
       if (child instanceof THREE.SkinnedMesh) child.skeleton.dispose();
-      if (child instanceof THREE.Mesh) child.geometry.dispose();
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        const mats = Array.isArray(child.material) ? child.material : [child.material];
+        for (const mat of mats) if (!shared.has(mat)) extras.add(mat);
+      }
     });
-    for (const material of Object.values(this.materials)) material.dispose();
-    const { material } = this.hitTarget;
-    for (const entry of Array.isArray(material) ? material : [material]) entry.dispose();
+    for (const material of shared) material.dispose();
+    for (const material of extras) material.dispose();
   }
 
   private updateMouth(dt: number): void {
@@ -212,13 +351,37 @@ export class DoctorRig3D {
   }
 
   private applyArms(elapsed: number, breath: number): void {
-    const { emphasis, phase } = this;
+    const { emphasis, phase, sitBlend, examining, clipboard } = this;
     for (const { side, shoulder, elbow, hand, rest } of this.arms) {
       const [pitch, tilt, bend, inward] = rest;
+      if (examining) {
+        // Gentle clinical bedside examination gesture facing the patient on the bed
+        const examWave = Math.sin(elapsed * 2.1 + phase + side) * 0.12;
+        shoulder.rotation.set(-0.36 + examWave * 0.6, 0, side * (0.16 + breath * 0.004));
+        elbow.rotation.set(-(0.92 + examWave * 0.5), -side * 0.28, 0);
+        hand.rotation.set(-0.14, side * 0.12, 0);
+        continue;
+      }
+      if (clipboard && side === 1) {
+        // Left hand holds medical clipboard/tablet steadily in front while glancing at it
+        shoulder.rotation.set(-0.24, 0, side * 0.17);
+        elbow.rotation.set(-(1.34 + Math.sin(elapsed * 0.9 + phase) * 0.04), -side * 0.36, 0);
+        hand.rotation.set(-0.18, 0.22, 0);
+        continue;
+      }
+      if (clipboard && side === -1) {
+        // Right hand gently taps/notes on the tablet periodically
+        const tap = Math.max(0, Math.sin(elapsed * 2.8 + phase)) * 0.16;
+        shoulder.rotation.set(-0.2 + tap * 0.25, 0, side * 0.19);
+        elbow.rotation.set(-(1.22 + tap * 0.5), -side * 0.52, 0);
+        hand.rotation.set(-0.12 + tap * 0.2, -0.18, 0);
+        continue;
+      }
+      const deskLean = sitBlend * 0.22;
       // The left hand leads; the right follows out of step at half strength.
       const lift = emphasis * (side === 1 ? 1 : 0.5) * (0.65 + 0.35 * Math.sin(elapsed * 2.7 + phase + side));
-      shoulder.rotation.set(pitch - lift * 0.16, 0, side * (tilt + breath * 0.004));
-      elbow.rotation.set(-(bend + lift * 0.34), -side * (inward - lift * 0.32), 0);
+      shoulder.rotation.set(pitch - deskLean - lift * 0.16, 0, side * (tilt + breath * 0.004));
+      elbow.rotation.set(-(bend - sitBlend * 0.18 + lift * 0.34), -side * (inward - lift * 0.32), 0);
       hand.rotation.set(-lift * 0.18, side * lift * 0.5, 0);
     }
   }

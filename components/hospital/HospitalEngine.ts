@@ -3,9 +3,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { MouthPose } from '@/lib/lip-sync';
 import {
   CAMERA_ARRIVAL, CAMERA_START, ENTRANCE, ENTRANCE_DOOR_COLLIDER, EYE_HEIGHT,
-  FIRST_FLOOR_COLLIDERS, FIRST_FLOOR_Y, RECEPTION, ROOMS, STAIRCASE, STAIR_RAMP_COLLIDERS, STATIC_COLLIDERS,
+  FIRST_FLOOR_COLLIDERS, FIRST_FLOOR_Y, RECEPTION, ROOMS, SEAT_SPOTS, STAIRCASE, STAIR_RAMP_COLLIDERS, STATIC_COLLIDERS,
   onStairFootprint, stairElevationAt, zoneAt,
-  type Collider, type HospitalRoom, type TriggerZone, type Vec2,
+  type Collider, type HospitalRoom, type SeatSpot, type TriggerZone, type Vec2,
 } from './hospital-layout';
 import { CameraGlide, SEAT_SECONDS, STAND_SECONDS, seatPath, standPath } from './ConsultationCamera';
 import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
@@ -13,6 +13,7 @@ import type { HospitalDoctor, RoomCode } from './doctors-config';
 import { FirstPersonControls, type MoveKey } from './FirstPersonControls';
 import { FloorGuidePath } from './FloorGuidePath';
 import { GazeCalloutTracker, RECEPTIONIST_GAZE_TARGET, type GazeTarget, type GazeZone } from './gaze-callout';
+import type { RoomCurtain } from './RoomCurtain';
 import { SlidingGlassDoor } from './SlidingGlassDoor';
 import { StaffCast, type StaffTarget } from './StaffCast';
 import { VisitorCrowd } from './VisitorCrowd';
@@ -55,6 +56,10 @@ export interface HospitalCallbacks {
   onOpenConsultation: (doctor: HospitalDoctor) => void;
   /** Player stared at a female doctor's or receptionist's chest or lower torso/back (male patients only). */
   onGazeCallout?: (target: GazeTarget, zone: GazeZone) => void;
+  /** Unoccupied sofa, chair, or exam bed within reach of the player. */
+  onSeatPrompt?: (seat: SeatSpot | null) => void;
+  /** Fires whenever the player sits down on a seat/bed or stands back up. */
+  onPlayerSeatChange?: (seat: SeatSpot | null) => void;
   onFrame: (frame: HospitalFrame) => void;
 }
 
@@ -78,6 +83,7 @@ export class HospitalEngine {
   private readonly controls: FirstPersonControls;
   private readonly entrance: SlidingGlassDoor;
   private readonly roomDoors: RoomDoor[];
+  private readonly curtains: RoomCurtain[];
   private readonly crowd: VisitorCrowd;
   private readonly staff: StaffCast;
   private readonly guide = new FloorGuidePath(this.scene);
@@ -85,6 +91,7 @@ export class HospitalEngine {
   private readonly raycaster = new THREE.Raycaster();
   private readonly gazeTracker = new GazeCalloutTracker();
   private readonly gazeDir = new THREE.Vector3();
+  private readonly seatEyeVec = new THREE.Vector3();
   private readonly resizeObserver: ResizeObserver;
   private readonly anchor = new THREE.Vector3();
   private phase: HospitalPhase = 'outside';
@@ -95,6 +102,8 @@ export class HospitalEngine {
   private walk: Walk | null = null;
   private glide: CameraGlide | null = null;
   private consultingRoom: HospitalRoom | null = null;
+  private nearbySeat: SeatSpot | null = null;
+  private activeSeat: SeatSpot | null = null;
   private staffTarget: StaffTarget | null = null;
   private hovering = false;
   private inputLocked = false;
@@ -129,6 +138,7 @@ export class HospitalEngine {
     const groundWing = buildClinicWings(this.scene, materials);
     const firstFloor = buildFirstFloor(this.scene, materials);
     this.roomDoors = [...groundWing.doors, ...firstFloor.doors];
+    this.curtains = [...groundWing.curtains, ...firstFloor.curtains];
     this.staff = new StaffCast(this.scene, receptionist, [...groundWing.doctors, ...firstFloor.doctors]);
     this.entrance = new SlidingGlassDoor(materials);
     this.scene.add(this.entrance.group);
@@ -214,6 +224,50 @@ export class HospitalEngine {
     return this.activeRoom?.code ?? null;
   }
 
+  /** Sits the player on a lobby sofa/armchair, consultation chair, or exam bed (closes curtains if on a bed!). */
+  sitOn(seat: SeatSpot): void {
+    if (!this.isIdle || this.activeSeat) return;
+    this.activeSeat = seat;
+    this.seatEyeVec.set(seat.eye.x, seat.eye.y, seat.eye.z);
+    this.controls.position.x = seat.standPos.x;
+    this.controls.position.z = seat.standPos.z;
+    this.controls.floorY = seat.floorY;
+    this.controls.lookAt(
+      new THREE.Vector3(seat.eye.x, seat.eye.y, seat.eye.z),
+      new THREE.Vector3(seat.lookAt.x, seat.lookAt.y, seat.lookAt.z),
+    );
+    this.callbacks.onSeatPrompt?.(null);
+    this.callbacks.onPlayerSeatChange?.(seat);
+  }
+
+  /** Stands the player back up beside their current seat or exam bed. */
+  standUp(): void {
+    if (!this.activeSeat) return;
+    const standPos = this.activeSeat.standPos;
+    this.activeSeat = null;
+    this.controls.position.x = standPos.x;
+    this.controls.position.z = standPos.z;
+    this.callbacks.onPlayerSeatChange?.(null);
+  }
+
+  /** True when the player is currently seated or lying on an exam bed. */
+  get isPlayerSeated(): boolean {
+    return this.activeSeat !== null;
+  }
+
+  /** Sits on the nearest unoccupied seat/bed when within reach. */
+  interactSeat(): boolean {
+    if (this.activeSeat) {
+      this.standUp();
+      return true;
+    }
+    if (this.isIdle && this.nearbySeat) {
+      this.sitOn(this.nearbySeat);
+      return true;
+    }
+    return false;
+  }
+
   /** Talks to whoever is within reach; bound to the E key. */
   interact(): void {
     if (this.isIdle && this.staff.nearby) this.engage(this.staff.nearby);
@@ -282,7 +336,12 @@ export class HospitalEngine {
 
     if (this.walk) this.advanceWalk(this.walk, dt);
     else if (this.glide) this.advanceGlide(this.glide, dt);
-    else if (!this.consultingRoom) {
+    else if (this.activeSeat) {
+      this.camera.position.lerp(this.seatEyeVec, Math.min(1, dt * 8));
+      this.camera.rotation.order = 'YXZ';
+      this.camera.rotation.y = this.controls.yaw;
+      this.camera.rotation.x = this.controls.pitch;
+    } else if (!this.consultingRoom) {
       this.controls.update(dt, this.activeColliders());
       this.updateElevation(this.controls.position);
       this.controls.applyTo(this.camera);
@@ -295,6 +354,17 @@ export class HospitalEngine {
     const player3D: FloorPerson = { x: player.x, z: player.z, y: this.controls.floorY };
     const doorPeople: FloorPerson[] = [player3D, ...this.crowd.visitors];
     for (const door of this.roomDoors) door.update(dt, doorPeople);
+
+    // Pull room privacy curtains shut & send doctors to the bedside whenever a patient lies on the exam bed.
+    const examRooms = this.crowd.getExamRooms();
+    if (this.activeSeat?.kind === 'bed' && this.activeSeat.roomCode) {
+      examRooms.add(this.activeSeat.roomCode);
+    }
+    for (const curtain of this.curtains) curtain.update(dt, examRooms.has(curtain.roomCode));
+    for (const room of ROOMS) {
+      this.staff.setRoomExamining(room.code, examRooms.has(room.code), room.couch, room.facing);
+    }
+    this.updateSeatPrompt(player);
     this.guide.update(dt, time / 1000);
 
     if (this.floor === 0) {
@@ -445,8 +515,31 @@ export class HospitalEngine {
     this.callbacks.onDoorHover(hovering);
   }
 
+  private updateSeatPrompt(player: Vec2): void {
+    let closest: SeatSpot | null = null;
+    if (this.isIdle && !this.activeSeat && this.phase === 'inside') {
+      let bestDist = 1.28;
+      for (const spot of SEAT_SPOTS) {
+        if (spot.floor !== this.floor) continue;
+        const d = Math.hypot(player.x - spot.anchor.x, player.z - spot.anchor.z);
+        if (d >= bestDist) continue;
+        const taken = this.crowd.visitors.some(
+          (v) =>
+            v.floor === spot.floor &&
+            Math.hypot(v.x - spot.eye.x, v.z - spot.eye.z) < 0.48,
+        );
+        if (taken) continue;
+        bestDist = d;
+        closest = spot;
+      }
+    }
+    if (closest === this.nearbySeat) return;
+    this.nearbySeat = closest;
+    this.callbacks.onSeatPrompt?.(closest);
+  }
+
   private updateGazeCallout(dt: number): void {
-    const enabled = this.patientGender !== 'female' && this.isIdle && this.phase === 'inside';
+    const enabled = this.patientGender !== 'female' && this.isIdle && !this.activeSeat && this.phase === 'inside';
     let target: GazeTarget | null = null;
     let rig = undefined;
 

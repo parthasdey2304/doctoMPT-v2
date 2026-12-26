@@ -4,7 +4,8 @@ import {
   GROUND_ROOMS, ROOM_DOOR_WIDTH, STAIRWELL, WING_CEILING, roomDoorCollider,
   type Collider, type HospitalRoom,
 } from './hospital-layout';
-import { addMonitor, addOfficeChair, addVisitorChair } from './furniture';
+import { addMedicalCupboard, addMonitor, addOfficeChair, addVisitorChair } from './furniture';
+import { RoomCurtain } from './RoomCurtain';
 import { StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
 
 export interface FloorPerson {
@@ -142,7 +143,10 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
   batch.box(m.white, 0.3, 0.015, 0.21, desk.x, y0 + 0.76, desk.z + 0.5, { rotY: 0.15 });
   // Place furniture directly using a local group when on the first floor (furniture helpers assume y=0)
   const roomFurn = y0 === 0 ? batch : new StaticBatch();
-  addOfficeChair(roomFurn, m, officeChair.x, officeChair.z, (facing * Math.PI) / 2 + facing * 0.35);
+  addOfficeChair(
+    roomFurn, m, officeChair.x, officeChair.z,
+    room.doctorSeated ? (facing * Math.PI) / 2 : (facing * Math.PI) / 2 + facing * 0.35,
+  );
   for (const chair of room.chairs) addVisitorChair(roomFurn, m, chair.x, chair.z, (-facing * Math.PI) / 2);
   if (roomFurn !== batch) {
     const furnGroup = new THREE.Group();
@@ -156,6 +160,9 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
   batch.box(m.vinyl, 0.7, 0.1, 1.95, couch.x, y0 + 0.55, couch.z);
   batch.box(m.vinyl, 0.66, 0.09, 0.5, couch.x, y0 + 0.7, couch.z - 0.68, { rotX: 0.3 });
   batch.box(m.white, 0.46, 0.006, 1.3, couch.x, y0 + 0.651, couch.z + 0.2, flat);
+
+  // Stocked medical supply cupboard on the left side of the bed, front facing the bed directly.
+  addMedicalCupboard(batch, m, room.cupboard.x, y0, room.cupboard.z, room.cupboard.rotY);
 
   // Storage on the north partition, consultation rug and LED panel.
   batch.box(m.white, 1.5, 0.85, 0.36, side * 12.2, y0, bounds.minZ + 0.18);
@@ -217,13 +224,14 @@ function addCorridorShell(batch: StaticBatch, m: HospitalMaterials): void {
 export function buildClinicWings(
   parent: THREE.Object3D,
   m: HospitalMaterials,
-): { doors: RoomDoor[]; doctors: DoctorRig3D[] } {
+): { doors: RoomDoor[]; curtains: RoomCurtain[]; doctors: DoctorRig3D[] } {
   const batch = new StaticBatch();
   addCorridorShell(batch, m);
   const safetyBand = new THREE.MeshStandardMaterial({
     color: '#eef4f6', roughness: 0.9, transparent: true, opacity: 0.22, depthWrite: false,
   });
   const doors: RoomDoor[] = [];
+  const curtains: RoomCurtain[] = [];
   const doctors: DoctorRig3D[] = [];
   GROUND_ROOMS.forEach((room, i) => {
     const accent = new THREE.MeshStandardMaterial({ color: room.doctor.accent, roughness: 0.6 });
@@ -232,13 +240,18 @@ export function buildClinicWings(
     addHangingSign(parent, batch, m, room);
     addWayfinding(batch, accent, room);
     doors.push(new RoomDoor(parent, m, room));
+    curtains.push(new RoomCurtain(parent, m, room));
 
-    const doctor = new DoctorRig3D(room.code, i + 1);
+    const doctor = new DoctorRig3D(room.code, i + 1, {
+      startSeated: room.doctorSeated,
+      hasClipboard: !room.doctorSeated,
+    });
     doctor.object.position.set(room.doctorSpot.x, RUG_TOP, room.doctorSpot.z);
     doctor.object.rotation.y = (room.facing * Math.PI) / 2;
+    doctor.captureRestPose();
     doctors.push(doctor);
     parent.add(doctor.object);
   });
   batch.flush(parent);
-  return { doors, doctors };
+  return { doors, curtains, doctors };
 }

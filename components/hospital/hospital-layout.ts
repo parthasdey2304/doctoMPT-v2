@@ -127,11 +127,34 @@ export interface HospitalRoom {
   door: Vec2;
   desk: Vec2;
   doctorSpot: Vec2;
-  /** The doctor's own chair, pushed back beside them while they stand. */
+  /** The doctor's own chair, positioned behind the desk. */
   officeChair: Vec2;
+  /** True when the doctor sits behind the desk by default (standing doctors use a tablet/clipboard). */
+  doctorSeated: boolean;
   chairs: Vec2[];
   couch: Vec2;
+  /** Medical supply cupboard placed beside the exam bed, front facing the bed. */
+  cupboard: { x: number; z: number; rotY: number };
 }
+
+export interface ExamScenario {
+  title: string;
+  detail: string;
+}
+
+export const EXAM_SCENARIOS: Record<HospitalDoctor['roomCode'], ExamScenario> = {
+  '101': { title: 'Skin / General Exam', detail: 'Evaluating rash & scratch behind closed privacy curtains (draped exam gown).' },
+  '102': { title: 'Pediatric Checkup', detail: 'Chest & throat examination on exam bed behind privacy curtains.' },
+  '103': { title: 'Private Gynecology Exam', detail: 'Confidential clinical examination behind fully closed privacy curtains (draped).' },
+  '201': { title: 'Cardiology Auscultation', detail: 'Heart sound & blood-pressure check on exam bed behind closed curtains (draped).' },
+  '202': { title: 'Orthopedic Mobility Exam', detail: 'Joint swelling, scratch & range-of-motion check on exam bed behind closed curtains.' },
+  '203': { title: 'Neurology Reflex Exam', detail: 'Sensory & limb reflex examination behind closed privacy curtains.' },
+  '301': { title: 'Nutrition Vitals Check', detail: 'Body composition & vitals assessment behind closed privacy curtains.' },
+  '302': { title: 'Private Urology Exam', detail: 'Confidential clinical examination behind fully closed privacy curtains (draped).' },
+};
+
+/** 4 doctors sit at their desk by default; 4 stand holding a medical clipboard/tablet. */
+const SEATED_ROOMS = new Set<HospitalDoctor['roomCode']>(['101', '103', '201', '301']);
 
 const ROOM_Z_RANGES: Record<string, readonly [number, number]> = {
   '1': [-2.0, 2.8],
@@ -153,6 +176,13 @@ function makeRoom(doctor: HospitalDoctor): HospitalRoom {
   const [minZ, maxZ] = isFirst ? ROOM_Z_RANGES['2'] : ROOM_Z_RANGES[doctor.roomCode[2]];
   const z = (minZ + maxZ) / 2;
   const deskX = side * 10.5 + facing * 0.4;
+  const doctorSeated = SEATED_ROOMS.has(doctor.roomCode);
+  // Left side when facing the bed from inside the room: +Z (south) in west wing, -Z (north) in east wing.
+  const cupboard = {
+    x: side * 13.55,
+    z: side === -1 ? maxZ - 0.22 : minZ + 0.22,
+    rotY: side === -1 ? Math.PI : 0,
+  };
   return {
     code: doctor.roomCode,
     doctor,
@@ -169,13 +199,17 @@ function makeRoom(doctor: HospitalDoctor): HospitalRoom {
     center: { x: side * 10.5, z },
     door: { x: side * ROOM_GLASS_X, z },
     desk: { x: deskX, z },
-    doctorSpot: { x: deskX - facing * 0.8, z },
-    officeChair: { x: deskX - facing * 1.35, z: z + 0.8 },
+    doctorSpot: { x: deskX - facing * 0.72, z },
+    officeChair: doctorSeated
+      ? { x: deskX - facing * 0.72, z }
+      : { x: deskX - facing * 1.15, z: z + 0.78 },
+    doctorSeated,
     chairs: [
       { x: deskX + facing * 1.15, z: z - 0.5 },
       { x: deskX + facing * 1.15, z: z + 0.5 },
     ],
     couch: { x: side * 13.95, z },
+    cupboard,
   };
 }
 
@@ -216,6 +250,101 @@ function loungeSide(s: -1 | 1): FurnitureItem[] {
 }
 
 export const FURNITURE: readonly FurnitureItem[] = [...loungeSide(-1), ...loungeSide(1)];
+
+/* ----------------------------------------------------------- Seat spots */
+
+export interface SeatSpot {
+  id: string;
+  kind: 'sofa' | 'armchair' | 'chair' | 'bed';
+  label: string;
+  floor: 0 | 1;
+  floorY: number;
+  roomCode?: HospitalDoctor['roomCode'];
+  /** Camera position (eye level when seated/lying). */
+  eye: { x: number; y: number; z: number };
+  /** Initial look target when seated/lying. */
+  lookAt: { x: number; y: number; z: number };
+  /** Where the player stands up cleanly. */
+  standPos: Vec2;
+  /** Proximity trigger center. */
+  anchor: Vec2;
+}
+
+function buildSeatSpots(): SeatSpot[] {
+  const spots: SeatSpot[] = [];
+  for (const s of [-1, 1] as const) {
+    const tag = s === -1 ? 'w' : 'e';
+    const lookCenter = { x: s * 8.2, y: 1.15, z: 11.25 };
+    for (const [key, dz] of [['n', -0.6], ['m', 0], ['s', 0.6]] as const) {
+      spots.push({
+        id: `lobby-sofa-${tag}-${key}`,
+        kind: 'sofa',
+        label: 'Sit on Sofa',
+        floor: 0,
+        floorY: 0,
+        eye: { x: s * 10.96, y: 1.12, z: 11.25 + dz },
+        lookAt: lookCenter,
+        standPos: { x: s * 10.05, z: 11.25 + dz },
+        anchor: { x: s * 10.5, z: 11.25 + dz },
+      });
+    }
+    spots.push(
+      {
+        id: `lobby-arm-${tag}-n`,
+        kind: 'armchair',
+        label: 'Sit on Sofa Chair',
+        floor: 0,
+        floorY: 0,
+        eye: { x: s * 9.7, y: 1.12, z: 9.54 },
+        lookAt: { x: s * 9.7, y: 1.15, z: 12.2 },
+        standPos: { x: s * 9.7, z: 10.35 },
+        anchor: { x: s * 9.7, z: 9.95 },
+      },
+      {
+        id: `lobby-arm-${tag}-s`,
+        kind: 'armchair',
+        label: 'Sit on Sofa Chair',
+        floor: 0,
+        floorY: 0,
+        eye: { x: s * 9.7, y: 1.12, z: 12.96 },
+        lookAt: { x: s * 9.7, y: 1.15, z: 10.2 },
+        standPos: { x: s * 9.7, z: 12.15 },
+        anchor: { x: s * 9.7, z: 12.55 },
+      },
+    );
+  }
+  for (const room of ROOMS) {
+    room.chairs.forEach((chair, idx) => {
+      spots.push({
+        id: `room-${room.code}-chair-${idx}`,
+        kind: 'chair',
+        label: 'Sit on Chair',
+        floor: room.floor,
+        floorY: room.floorY,
+        roomCode: room.code,
+        eye: { x: chair.x - room.facing * 0.04, y: room.floorY + 1.14, z: chair.z },
+        lookAt: { x: room.doctorSpot.x, y: room.floorY + 1.38, z: room.doctorSpot.z },
+        standPos: { x: chair.x + room.facing * 0.72, z: chair.z },
+        anchor: { x: chair.x, z: chair.z },
+      });
+    });
+    spots.push({
+      id: `room-${room.code}-bed`,
+      kind: 'bed',
+      label: 'Lie on Exam Bed',
+      floor: room.floor,
+      floorY: room.floorY,
+      roomCode: room.code,
+      eye: { x: room.couch.x, y: room.floorY + 1.06, z: room.couch.z - 0.55 },
+      lookAt: { x: room.couch.x - room.facing * 1.15, y: room.floorY + 1.4, z: room.couch.z },
+      standPos: { x: room.couch.x - room.facing * 0.95, z: room.couch.z + (room.side === -1 ? -0.95 : 0.95) },
+      anchor: { x: room.couch.x - room.facing * 0.55, z: room.couch.z },
+    });
+  }
+  return spots;
+}
+
+export const SEAT_SPOTS: readonly SeatSpot[] = buildSeatSpots();
 
 /* -------------------------------------------------------------- Colliders */
 
@@ -288,8 +417,9 @@ export const FURNITURE_COLLIDERS: readonly Collider[] = [
   ...GROUND_ROOMS.flatMap((r) => [
     around(`${r.code}-desk`, r.desk, 0.8, 1.9, 0.76),
     around(`${r.code}-doctor`, r.doctorSpot, 0.5, 0.6, 1.7),
-    around(`${r.code}-office-chair`, r.officeChair, 0.6, 0.6, 1.1),
+    ...(r.doctorSeated ? [] : [around(`${r.code}-office-chair`, r.officeChair, 0.6, 0.6, 1.1)]),
     around(`${r.code}-couch`, r.couch, 0.75, 1.95, 0.7),
+    around(`${r.code}-cupboard`, r.cupboard, 1.08, 0.42, 1.95),
     ...r.chairs.map((c, i) => around(`${r.code}-chair-${i}`, c, 0.5, 0.5, 0.85)),
   ]),
 ];
@@ -330,8 +460,9 @@ export const FIRST_FLOOR_WALL_COLLIDERS: readonly Collider[] = [
 export const FIRST_FLOOR_FURNITURE_COLLIDERS: readonly Collider[] = FIRST_FLOOR_ROOMS.flatMap((r) => [
   around(`${r.code}-desk`, r.desk, 0.8, 1.9, 0.76, 1),
   around(`${r.code}-doctor`, r.doctorSpot, 0.5, 0.6, 1.7, 1),
-  around(`${r.code}-office-chair`, r.officeChair, 0.6, 0.6, 1.1, 1),
+  ...(r.doctorSeated ? [] : [around(`${r.code}-office-chair`, r.officeChair, 0.6, 0.6, 1.1, 1)]),
   around(`${r.code}-couch`, r.couch, 0.75, 1.95, 0.7, 1),
+  around(`${r.code}-cupboard`, r.cupboard, 1.08, 0.42, 1.95, 1),
   ...r.chairs.map((c, i) => around(`${r.code}-chair-${i}`, c, 0.5, 0.5, 0.85, 1)),
 ]);
 
