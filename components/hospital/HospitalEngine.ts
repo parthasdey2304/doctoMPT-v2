@@ -59,6 +59,8 @@ export interface HospitalCallbacks {
   onGazeCallout?: (target: GazeTarget, zone: GazeZone) => void;
   /** Unoccupied sofa, chair, or exam bed within reach of the player. */
   onSeatPrompt?: (seat: SeatSpot | null) => void;
+  /** Fires when the player enters or clicks a busy doctor's chamber so the nurse asks them to wait outside. */
+  onDoctorBusy?: (doctor: HospitalDoctor) => void;
   /** Fires whenever the player sits down on a seat/bed or stands back up. */
   onPlayerSeatChange?: (seat: SeatSpot | null) => void;
   onFrame: (frame: HospitalFrame) => void;
@@ -276,10 +278,29 @@ export class HospitalEngine {
     if (this.isIdle && this.staff.nearby) this.engage(this.staff.nearby);
   }
 
+  /** True when another patient is currently consulting with or being examined by this doctor. */
+  isDoctorBusy(roomCode: RoomCode): boolean {
+    return this.crowd.getBusyRooms().has(roomCode);
+  }
+
+  /** Animates the room's nurse turning toward the player to ask them to wait outside. */
+  nurseSpeak(roomCode: RoomCode, duration = 4.2): void {
+    this.nurses.speak(roomCode, duration);
+  }
+
+  nurseStopSpeaking(roomCode: RoomCode): void {
+    this.nurses.stopSpeaking(roomCode);
+  }
+
   /** Seats the camera across the desk from the room's doctor, then opens the consultation. */
   consultDoctor(roomCode: RoomCode): void {
     const room = ROOMS.find(({ code }) => code === roomCode);
     if (!room || this.phase !== 'inside' || this.walk || this.consultingRoom) return;
+    if (this.isDoctorBusy(roomCode)) {
+      this.nurses.speak(roomCode, 4.2);
+      this.callbacks.onDoctorBusy?.(room.doctor);
+      return;
+    }
     this.consultingRoom = room;
     const path = seatPath(room, this.controls.position, this.controls.eyeY);
     this.glide = new CameraGlide(this.controls, path, this.faceOf(room), SEAT_SECONDS, () => {
@@ -549,7 +570,7 @@ export class HospitalEngine {
 
     if (enabled) {
       const room = this.activeRoom;
-      if (room?.doctor.gender === 'female') {
+      if (room?.doctor.gender === 'female' && !this.staff.doctorRig(room.code)?.isExamining) {
         target = {
           id: room.doctor.id,
           name: room.doctor.name,

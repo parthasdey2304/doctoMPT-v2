@@ -339,6 +339,17 @@ class Visitor implements Vec2 {
     return this.mode === 'lying-exam' && this.examRoom ? this.examRoom.code : null;
   }
 
+  /** Room code if this visitor is actively consulting with the doctor (seated chat or bed exam). */
+  get busyDoctorRoom(): RoomCode | null {
+    if (this.mode === 'lying-exam' || this.mode === 'getting-up-from-bed' || this.mode === 'to-bed') {
+      return this.examRoom?.code ?? null;
+    }
+    if (this.mode === 'sitting-down' || this.mode === 'seated') {
+      return this.seat?.kind === 'doctor' ? (this.seat.roomCode ?? null) : null;
+    }
+    return null;
+  }
+
   get occupiedSeatId(): string | null {
     return this.seat ? this.seat.id : null;
   }
@@ -1045,6 +1056,16 @@ export class VisitorCrowd {
     const rooms = new Set<RoomCode>();
     for (const v of this.visitors) {
       const code = v.activeExamRoom;
+      if (code) rooms.add(code);
+    }
+    return rooms;
+  }
+
+  /** Rooms where the doctor is actively seeing another patient (seated consultation or bed exam). */
+  getBusyRooms(): Set<RoomCode> {
+    const rooms = new Set<RoomCode>();
+    for (const v of this.visitors) {
+      const code = v.busyDoctorRoom;
       if (code) rooms.add(code);
     }
     return rooms;
