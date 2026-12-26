@@ -117,7 +117,9 @@ export default function HospitalExperience() {
   const [prescription, setPrescription] = useState<PrescriptionData | null>(null);
   const [isSavingRxToDb, setIsSavingRxToDb] = useState(false);
   const [gazeToast, setGazeToast] = useState<{ doctorName: string; line: string } | null>(null);
+  const [nurseToast, setNurseToast] = useState<{ roomCode: RoomCode; line: string } | null>(null);
   const gazeToastTimerRef = useRef<number | null>(null);
+  const nurseToastTimerRef = useRef<number | null>(null);
   const sendLivePromptRef = useRef<(prompt: string) => void>(() => {});
 
   useEffect(() => {
@@ -280,9 +282,52 @@ export default function HospitalExperience() {
       if (gazeToastTimerRef.current !== null) {
         window.clearTimeout(gazeToastTimerRef.current);
       }
+      if (nurseToastTimerRef.current !== null) {
+        window.clearTimeout(nurseToastTimerRef.current);
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore browser speech cancel errors
+        }
+      }
     },
     []
   );
+
+  const announceDoctorBusy = useCallback((doctor: HospitalDoctor) => {
+    const line = `The doctor is seeing another patient right now — please wait outside until they're finished.`;
+    setNurseToast({ roomCode: doctor.roomCode, line });
+    engineRef.current?.nurseSpeak(doctor.roomCode, 4.5);
+    if (nurseToastTimerRef.current !== null) {
+      window.clearTimeout(nurseToastTimerRef.current);
+    }
+    nurseToastTimerRef.current = window.setTimeout(() => {
+      setNurseToast(null);
+      nurseToastTimerRef.current = null;
+    }, 5200);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(line);
+        const voices = window.speechSynthesis.getVoices();
+        const female = voices.find((v) =>
+          /female|zira|heera|samantha|victoria|karen|veena|moira|aria|jenny|sonia|neerja/i.test(v.name)
+        );
+        if (female) utter.voice = female;
+        utter.rate = 1.0;
+        utter.pitch = 1.05;
+        window.speechSynthesis.speak(utter);
+      } catch {
+        // Ignore unavailable TTS engines
+      }
+    }
+  }, []);
+  const announceDoctorBusyRef = useRef(announceDoctorBusy);
+  useEffect(() => {
+    announceDoctorBusyRef.current = announceDoctorBusy;
+  }, [announceDoctorBusy]);
 
   // If a speaker woke us before standby finished connecting, deliver the wake prompt immediately once connected
   useEffect(() => {
@@ -694,16 +739,35 @@ export default function HospitalExperience() {
       onArrive: () => {
         wakeReceptionRef.current();
       },
-      // Entering a doctor's room -> instantly switch to / wake that doctor's 3D live voice!
+      // Entering a doctor's room -> if busy with another patient, Nurse speaks and asks you to wait outside!
       onEnterRoom: (doctor) => {
         if (overlayRef.current === 'reception') setOverlay(null);
         endedRoomRef.current = null;
+        if (engineRef.current?.isDoctorBusy(doctor.roomCode)) {
+          silenceRef.current(false);
+          announceDoctorBusyRef.current(doctor);
+          return;
+        }
+        setNurseToast(null);
         wakeDoctorRef.current(doctor);
+      },
+      onDoctorBusy: (doctor) => {
+        silenceRef.current(false);
+        announceDoctorBusyRef.current(doctor);
       },
       // Leaving a doctor's room -> return Gemini 4 Live to silent muted standby!
       onLeaveRoom: (roomCode) => {
         if (endedRoomRef.current === roomCode) endedRoomRef.current = null;
         setGazeToast(null);
+        setNurseToast((prev) => (prev?.roomCode === roomCode ? null : prev));
+        engineRef.current?.nurseStopSpeaking(roomCode);
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+          try {
+            window.speechSynthesis.cancel();
+          } catch {
+            // Ignore browser speech cancel errors
+          }
+        }
         if (overlayRef.current === 'chatModal') return;
         const current = activeSpeakerRef.current;
         if (current !== 'none' && current !== 'reception' && current.roomCode === roomCode) {
@@ -761,7 +825,12 @@ export default function HospitalExperience() {
     const roomInZone = zone ? ROOMS.find((r) => r.code === zone.id) ?? null : null;
 
     if (activeSpeaker === 'none') {
-      if (roomInZone && endedRoomRef.current !== roomInZone.code && overlay === null) {
+      if (
+        roomInZone &&
+        endedRoomRef.current !== roomInZone.code &&
+        overlay === null &&
+        !engineRef.current?.isDoctorBusy(roomInZone.code)
+      ) {
         wakeDoctorRef.current(roomInZone.doctor);
       }
       return;
@@ -942,6 +1011,21 @@ export default function HospitalExperience() {
             />
           }
         />
+      )}
+
+      {nurseToast && overlay === null && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed inset-x-3 bottom-36 z-50 flex justify-center md:bottom-44"
+        >
+          <div className="max-w-md rounded-2xl border border-pink-300/60 bg-pink-950/92 px-4 py-2.5 text-center text-sm font-medium text-pink-50 shadow-2xl backdrop-blur-md">
+            <span className="block text-[11px] font-bold tracking-wide text-pink-300 uppercase">
+              Nurse · Room {nurseToast.roomCode}
+            </span>
+            {nurseToast.line}
+          </div>
+        </div>
       )}
 
       {gazeToast && overlay === null && (

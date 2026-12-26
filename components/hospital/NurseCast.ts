@@ -27,6 +27,7 @@ interface ChamberNurse {
   trackX: number;
   state: NurseState;
   pullTarget: 0 | 1;
+  speakTimer: number;
 }
 
 export class NurseCast {
@@ -57,8 +58,22 @@ export class NurseCast {
         trackX: room.door.x - room.facing * 0.42,
         state: 'idle',
         pullTarget: curtain.currentProgress > 0.5 ? 1 : 0,
+        speakTimer: 0,
       });
     });
+  }
+
+  /** Turns the room's nurse toward the player with lip-sync speaking animation while advising them to wait outside. */
+  speak(roomCode: RoomCode, duration = 4.2): void {
+    const nurse = this.nurses.find((n) => n.room.code === roomCode);
+    if (nurse) nurse.speakTimer = duration;
+  }
+
+  stopSpeaking(roomCode: RoomCode): void {
+    const nurse = this.nurses.find((n) => n.room.code === roomCode);
+    if (!nurse) return;
+    nurse.speakTimer = 0;
+    nurse.rig.setMouthPose({ open: 0, round: 0, energy: 0 });
   }
 
   update(dt: number, elapsed: number, examRooms: ReadonlySet<RoomCode>, viewer: THREE.Vector3): void {
@@ -119,7 +134,19 @@ export class NurseCast {
       } else {
         nurse.rig.setWalking(false);
         nurse.rig.setCurtainPulling(false);
-        this.turnToward(nurse, nurse.homeYaw, dt, 4);
+        if (nurse.speakTimer > 0) {
+          nurse.speakTimer = Math.max(0, nurse.speakTimer - dt);
+          const posNow = nurse.rig.object.position;
+          this.turnToward(nurse, Math.atan2(viewer.x - posNow.x, viewer.z - posNow.z), dt, 7);
+          const syllable = Math.max(0, Math.sin(elapsed * 13 + nurse.homeX) * 0.55 + Math.sin(elapsed * 7.5) * 0.3);
+          nurse.rig.setMouthPose({
+            open: Math.min(1, syllable * 0.85),
+            round: Math.sin(elapsed * 5.2) * 0.35,
+            energy: Math.min(1, 0.35 + syllable * 0.55),
+          });
+        } else {
+          this.turnToward(nurse, nurse.homeYaw, dt, 4);
+        }
       }
 
       nurse.rig.update(dt, elapsed, nurse.state === 'idle' ? viewer : undefined);
