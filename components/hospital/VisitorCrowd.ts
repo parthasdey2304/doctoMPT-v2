@@ -203,12 +203,13 @@ function roomBedPath(room: HospitalRoom): Vec2[] {
 const STARTS: readonly StartSpec[] = [
   { kind: 'walk', node: 'door-out-e', goal: 'recep-e' },
   { kind: 'walk', node: 'door-in-w', goal: 'out-w' },
-  { kind: 'walk', node: 'recep-w', goal: 'door-102' },
-  { kind: 'walk', node: 'recep-w', goal: 'door-102', followIndex: 2 },
+  { kind: 'walk', node: 'recep-w', goal: 'lounge-e' },
+  { kind: 'walk', node: 'recep-w', goal: 'lounge-e', followIndex: 2 },
   { kind: 'walk', node: 'stair-bot', goal: 'door-302' },
   { kind: 'walk', node: '1f-landing', goal: 'out-w' },
   { kind: 'sit', seatId: 'lounge-w-sofa-n', sitFor: 28 },
-  { kind: 'sit', seatId: 'lounge-w-sofa-s', sitFor: 28, followIndex: 6 },
+  // Sit right on the adjacent middle cushion directly beside Mom (never separated by an empty cushion!)
+  { kind: 'sit', seatId: 'lounge-w-sofa-m', sitFor: 28, followIndex: 6 },
   { kind: 'sit', seatId: 'lounge-e-sofa-m', sitFor: 24 },
   { kind: 'sit', seatId: 'lounge-e-arm-n', sitFor: 30 },
   { kind: 'sit', seatId: 'room-101-chair', sitFor: 36 },
@@ -220,7 +221,7 @@ const STARTS: readonly StartSpec[] = [
   { kind: 'sit', seatId: 'room-203-chair', sitFor: 34 },
   { kind: 'sit', seatId: 'room-301-chair', sitFor: 32 },
   { kind: 'walk', node: 'pass-e', goal: 'lounge-e' },
-  // Father accompanying mother & daughter in Pediatrics 102 (stands right beside them)
+  // Father accompanying mother & daughter inside Pediatrics 102 (snapped beside them right on spawn!)
   { kind: 'walk', node: 'door-102', goal: 'door-102', followIndex: 11 },
 ];
 
@@ -466,12 +467,16 @@ class Visitor implements Vec2 {
     }
   }
 
-  /** People still inside visit lounges, ground-floor doctors, AND climb the stairs to First Floor rooms 301/302! */
+  /** People visit lounges and ONLY completely empty, unblocked doctor chambers (never barging into occupied rooms!). */
   private planNext(seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): void {
     const here = WAYPOINTS.get(this.node) as Waypoint;
-    const freeSeats = seats.filter((s) => !s.occupant && (!s.roomCode || !blockedRooms.has(s.roomCode)));
+    const occupiedRooms = new Set(
+      seats.filter((s) => s.kind === 'doctor' && s.occupant !== null && s.roomCode).map((s) => s.roomCode as RoomCode),
+    );
+    const isRoomFree = (code?: RoomCode) => Boolean(code && !blockedRooms.has(code) && !occupiedRooms.has(code));
+    const freeSeats = seats.filter((s) => !s.occupant && (!s.roomCode || isRoomFree(s.roomCode)));
 
-    // Actively send visitors into non-blocked doctor chambers so ~2.5x more rooms stay lively
+    // Actively send visitors ONLY to empty unblocked doctor chambers
     const freeDoctorRooms = freeSeats.filter((s) => s.kind === 'doctor' && s.loungeNode !== here.id);
     if (here.role !== 'outside' && freeDoctorRooms.length > 0 && Math.random() < 0.58) {
       const pick = freeDoctorRooms[Math.floor(Math.random() * freeDoctorRooms.length)];
@@ -488,10 +493,12 @@ class Visitor implements Vec2 {
       }
     }
 
-    // Encourage stair traffic to First Floor rooms from ground floor even if just visiting
+    // Encourage stair traffic to First Floor rooms only when free
     if (here.floor === 0 && here.role !== 'outside' && Math.random() < 0.3) {
       const upperTargets = (['door-301', 'door-302', '1f-landing'] as const).filter(
-        (id) => !(id === 'door-301' && blockedRooms.has('301')) && !(id === 'door-302' && blockedRooms.has('302')),
+        (id) =>
+          !(id === 'door-301' && !isRoomFree('301')) &&
+          !(id === 'door-302' && !isRoomFree('302')),
       );
       if (upperTargets.length > 0) {
         this.route = findRoute(this.node, upperTargets[Math.floor(Math.random() * upperTargets.length)]);
@@ -507,24 +514,27 @@ class Visitor implements Vec2 {
           w.role !== 'transit' &&
           w.role !== 'stair' &&
           w.id !== here.id &&
-          !(w.id.startsWith('door-') && blockedRooms.has(w.id.slice(5) as RoomCode)),
+          !(w.id.startsWith('door-') && !isRoomFree(w.id.slice(5) as RoomCode)),
     );
     if (goals.length === 0) return;
     this.route = findRoute(this.node, goals[Math.floor(Math.random() * goals.length)].id);
   }
 
   private tryClaimSeat(loungeNode: string, seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): boolean {
+    const occupiedRooms = new Set(
+      seats.filter((s) => s.kind === 'doctor' && s.occupant !== null && s.roomCode).map((s) => s.roomCode as RoomCode),
+    );
     const open = seats.filter(
-      (s) => s.loungeNode === loungeNode && !s.occupant && (!s.roomCode || !blockedRooms.has(s.roomCode)),
+      (s) =>
+        s.loungeNode === loungeNode &&
+        !s.occupant &&
+        (!s.roomCode || (!blockedRooms.has(s.roomCode) && !occupiedRooms.has(s.roomCode))),
     );
     if (open.length === 0) return false;
     const chosen = open[Math.floor(Math.random() * open.length)];
-    // Allow up to 7 of 8 specialist chambers occupied simultaneously (parent + child share room 102).
+    // Allow up to 7 of 8 specialist chambers occupied simultaneously, strictly 1 patient/family per room.
     if (chosen.kind === 'doctor') {
-      const occupiedRoomCount = new Set(
-        seats.filter((s) => s.kind === 'doctor' && s.occupant !== null).map((s) => s.roomCode),
-      ).size;
-      if (occupiedRoomCount >= 7 || Math.random() > 0.88) return false;
+      if (occupiedRooms.size >= 7 || Math.random() > 0.88) return false;
       chosen.occupant = this;
       this.seat = chosen;
       // Walk dead-center through the open sliding glass door (exitNode -> bypass -> approach -> seat)
@@ -1124,6 +1134,15 @@ export class VisitorCrowd {
       const visitor = new Visitor(LOOKS[i % LOOKS.length], start, this.seats, shadow, i);
       parent.add(visitor.root);
       return visitor;
+    });
+    // Place standing accompanying family members (like Dad in Pediatrics 102) immediately inside beside their spouse/child.
+    STARTS.forEach((start, i) => {
+      if (start.kind === 'walk' && start.followIndex !== undefined) {
+        const companion = this.visitors[start.followIndex];
+        if (companion && (companion.isSeatedOrTransitioning)) {
+          this.visitors[i].followParent(10, companion);
+        }
+      }
     });
   }
 
