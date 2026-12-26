@@ -554,14 +554,22 @@ class Visitor implements Vec2 {
     return null;
   }
 
-  /** People visit lounges and ONLY completely empty, unblocked doctor chambers (never barging into occupied rooms!). */
+  /** Room 103 (Gynecology) is strictly for adult female patients only. */
+  private canEnterRoom(code?: RoomCode): boolean {
+    if (!code) return true;
+    if (code === '103' && (this.gender !== 'female' || this.isChild)) return false;
+    return true;
+  }
+
+  /** People visit lounges and ONLY completely empty, unblocked, eligible doctor chambers (never barging into occupied rooms!). */
   private planNext(
     seats: readonly LoungeSeat[],
     blockedRooms: ReadonlySet<RoomCode>,
     occupiedRooms: ReadonlySet<RoomCode>,
   ): void {
     const here = WAYPOINTS.get(this.node) as Waypoint;
-    const isRoomFree = (code?: RoomCode) => Boolean(code && !blockedRooms.has(code) && !occupiedRooms.has(code));
+    const isRoomFree = (code?: RoomCode) =>
+      Boolean(code && this.canEnterRoom(code) && !blockedRooms.has(code) && !occupiedRooms.has(code));
     const freeSeats = seats.filter((s) => !s.occupant && (!s.roomCode || isRoomFree(s.roomCode)));
 
     // Actively send visitors ONLY to empty unblocked doctor chambers
@@ -618,7 +626,7 @@ class Visitor implements Vec2 {
       (s) =>
         s.loungeNode === loungeNode &&
         !s.occupant &&
-        (!s.roomCode || (!blockedRooms.has(s.roomCode) && !occupiedRooms.has(s.roomCode))),
+        (!s.roomCode || (this.canEnterRoom(s.roomCode) && !blockedRooms.has(s.roomCode) && !occupiedRooms.has(s.roomCode))),
     );
     if (open.length === 0) return false;
     const chosen = open[Math.floor(Math.random() * open.length)];
@@ -728,6 +736,7 @@ class Visitor implements Vec2 {
           !this.examDone &&
           this.seat.kind === 'doctor' &&
           this.seat.roomCode &&
+          this.canEnterRoom(this.seat.roomCode) &&
           !blockedRooms.has(this.seat.roomCode) &&
           Math.random() < 0.72
         ) {
