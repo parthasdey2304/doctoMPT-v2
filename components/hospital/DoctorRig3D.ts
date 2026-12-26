@@ -12,7 +12,8 @@ import { JAW_DROP, LID_OPEN, LID_SHUT, MOUTH_Y, buildHead, type HeadParts } from
 import { addLegs, buildArm, type ArmParts } from './rig-limbs';
 import { createRigMaterials, type RigMaterials } from './rig-materials';
 import { addTorso } from './rig-outfit';
-import { Profile, SculptBatch, loftProfile } from './rig-sculpt';
+import { SculptBatch, smoothstep } from './rig-sculpt';
+import { footwear, stocking, trousers } from './visitor-builds';
 import type { Vec2 } from './hospital-layout';
 
 export interface DoctorRigOptions {
@@ -52,9 +53,10 @@ export class DoctorRig3D {
   private readonly standingLegs = new THREE.Group();
   private readonly seatedLegs = new THREE.Group();
   private readonly walkLegs: {
-    hips: [THREE.Group, THREE.Group];
-    knees: [THREE.Group, THREE.Group];
-    feet: [THREE.Group, THREE.Group];
+    pelvis: THREE.Bone;
+    hips: [THREE.Bone, THREE.Bone];
+    knees: [THREE.Bone, THREE.Bone];
+    feet: [THREE.Bone, THREE.Bone];
   } | null = null;
   private readonly chest = new THREE.Group();
   private readonly head: HeadParts;
@@ -107,47 +109,94 @@ export class DoctorRig3D {
     const soleMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 });
 
     if (look.role === 'nurse') {
-      // Sculpted matching pink pelvis/abdomen bridging the pink top (y=1.008) seamlessly over both thighs (y=0.90).
-      const pelvisGeo = loftProfile(new Profile(body.hips, 2.35), 0.74, 1.035, 40, 12);
-      const pelvis = new THREE.Mesh(pelvisGeo, clothMat);
-      this.standingLegs.add(pelvis);
+      // Exact same one-piece sculpted female trousers, hips, glutes, stockings & shoes as female doctors,
+      // skinned onto a 7-bone leg skeleton so the nurse walks smoothly with zero seams or mini-skirt look!
+      const PELVIS = 0;
+      const THIGH = 1;
+      const SHIN = 3;
+      const FOOT = 5;
+      const HIP_Y = 0.9;
+      const KNEE_Y = 0.49;
+      const ANKLE_Y = 0.08;
+      const HIP_BEND: readonly [number, number] = [0.69, 0.945];
+      const legX = body.legX;
 
-      // Articulated hip/knee/ankle walking legs in matching pink trousers so the nurse walks step-by-step (no sliding!).
-      const hips: THREE.Group[] = [];
-      const knees: THREE.Group[] = [];
-      const feet: THREE.Group[] = [];
-      const hipY = 0.88;
-      const thighLen = 0.4;
-      const shinLen = 0.4;
-      for (const side of [-1, 1]) {
-        const hip = new THREE.Group();
-        hip.position.set(side * body.legX, hipY, 0);
-        const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, thighLen - 0.1, 4, 12), clothMat);
-        thigh.position.y = -thighLen / 2;
-        hip.add(thigh);
-
-        const knee = new THREE.Group();
-        knee.position.y = -thighLen;
-        const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.049, shinLen, 12), clothMat);
-        shin.position.y = -shinLen / 2;
-        knee.add(shin);
-
-        const foot = new THREE.Group();
-        foot.position.y = -shinLen;
-        const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.082, 0.056, 0.19), shoeMat);
-        shoe.position.set(0, -0.04, 0.045);
-        const sole = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.018, 0.2), soleMat);
-        sole.position.set(0, -0.071, 0.045);
-        foot.add(shoe, sole);
+      const pelvisBone = new THREE.Bone();
+      pelvisBone.position.set(0, 0.96, 0);
+      const hips: THREE.Bone[] = [];
+      const knees: THREE.Bone[] = [];
+      const feet: THREE.Bone[] = [];
+      for (const side of [-1, 1] as const) {
+        const hip = new THREE.Bone();
+        hip.position.set(side * legX, HIP_Y - 0.96, 0);
+        const knee = new THREE.Bone();
+        knee.position.set(0, KNEE_Y - HIP_Y, 0);
+        const foot = new THREE.Bone();
+        foot.position.set(0, ANKLE_Y - KNEE_Y, 0);
         knee.add(foot);
         hip.add(knee);
-
-        this.standingLegs.add(hip);
+        pelvisBone.add(hip);
         hips.push(hip);
         knees.push(knee);
         feet.push(foot);
       }
+      const bones = [pelvisBone, hips[0], hips[1], knees[0], knees[1], feet[0], feet[1]];
+      this.standingLegs.add(pelvisBone);
+      pelvisBone.updateMatrixWorld(true);
+      const skeleton = new THREE.Skeleton(bones);
+
+      const skinGeom = (
+        geom: THREE.BufferGeometry,
+        weigh: (x: number, y: number, z: number) => readonly [number, number, number, number?, number?],
+      ) => {
+        geom.deleteAttribute('uv');
+        const pos = geom.getAttribute('position');
+        const si: number[] = [];
+        const sw: number[] = [];
+        for (let i = 0; i < pos.count; i += 1) {
+          const [a, b, share, c = 0, extra = 0] = weigh(pos.getX(i), pos.getY(i), pos.getZ(i));
+          si.push(a, b, c, 0);
+          sw.push(1 - (share + extra), share, extra, 0);
+        }
+        geom.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
+        geom.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
+        return geom;
+      };
+
+      const pantsMesh = new THREE.SkinnedMesh(
+        skinGeom(trousers(look.gender, 1.02), (x, y, z) => {
+          const idx = x < 0 ? 0 : 1;
+          if (y < 0.58) return [SHIN + idx, THIGH + idx, smoothstep(y, KNEE_Y - 0.065, KNEE_Y + 0.065)];
+          const front = smoothstep(z, -0.08, 0.09);
+          const share = 1 - smoothstep(y, HIP_BEND[0] + 0.11 * front, HIP_BEND[1] - 0.02 * front);
+          const right = smoothstep(x, -legX * 0.8, legX * 0.8);
+          return [PELVIS, THIGH, share * (1 - right), THIGH + 1, share * right];
+        }),
+        clothMat,
+      );
+      pantsMesh.bind(skeleton, new THREE.Matrix4());
+      pantsMesh.frustumCulled = false;
+      this.standingLegs.add(pantsMesh);
+
+      const sockMat = new THREE.MeshStandardMaterial({ color: '#24272e', roughness: 0.9 });
+      ([-1, 1] as const).forEach((side, idx) => {
+        const sockMesh = new THREE.SkinnedMesh(
+          skinGeom(stocking(look.gender, side), (_x, y) => [FOOT + idx, SHIN + idx, smoothstep(y, 0.067, 0.126)]),
+          sockMat,
+        );
+        sockMesh.bind(skeleton, new THREE.Matrix4());
+        sockMesh.frustumCulled = false;
+        const shoeMesh = new THREE.SkinnedMesh(
+          skinGeom(footwear(look.gender, side, false), () => [FOOT + idx, FOOT + idx, 0]),
+          shoeMat,
+        );
+        shoeMesh.bind(skeleton, new THREE.Matrix4());
+        shoeMesh.frustumCulled = false;
+        this.standingLegs.add(sockMesh, shoeMesh);
+      });
+
       this.walkLegs = {
+        pelvis: pelvisBone,
         hips: [hips[0], hips[1]],
         knees: [knees[0], knees[1]],
         feet: [feet[0], feet[1]],
@@ -310,13 +359,14 @@ export class DoctorRig3D {
     this.upperBody.rotation.x = 0.03 * this.walkBlend;
 
     if (this.walkLegs) {
+      this.walkLegs.pelvis.rotation.y = Math.sin(this.walkPhase) * 0.045 * this.walkBlend;
       for (const i of [0, 1] as const) {
         const cycle = this.walkPhase + i * Math.PI;
         const swing = Math.sin(cycle);
         const lift = Math.max(0, Math.cos(cycle + 0.35)) ** 2;
-        const hip = -(0.03 + 0.36 * swing + 0.12 * lift) * this.walkBlend;
-        const knee = (0.06 + 0.8 * lift) * this.walkBlend;
-        const foot = -(hip + knee) * 0.82;
+        const hip = -(0.03 + 0.34 * swing + 0.11 * lift) * this.walkBlend;
+        const knee = (0.05 + 0.76 * lift) * this.walkBlend;
+        const foot = -(hip + knee) * 0.8;
         this.walkLegs.hips[i].rotation.x = hip;
         this.walkLegs.knees[i].rotation.x = knee;
         this.walkLegs.feet[i].rotation.x = foot;
