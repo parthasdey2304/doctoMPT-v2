@@ -241,7 +241,7 @@ export function buildClinicWings(
     addHangingSign(parent, batch, m, room);
     addWayfinding(batch, accent, room);
     doors.push(new RoomDoor(parent, m, room));
-    curtains.push(new RoomCurtain(parent, m, room));
+    curtains.push(new RoomCurtain(parent, m, room, room.code === '202'));
 
     const doctor = new DoctorRig3D(room.code, i + 1, {
       startSeated: room.doctorSeated,

@@ -274,13 +274,20 @@ function addLanyard(batch: SculptBatch, m: RigMaterials, jacket: Profile, look: 
 /** Everything that breathes with the chest. */
 export function addTorso(batch: SculptBatch, m: RigMaterials, look: CharacterLook, body: BodyShape): void {
   const doctor = look.role === 'doctor';
-  const jacket = createJacket(look, body);
+  const nurse = look.role === 'nurse';
   const skin = new THREE.Color(look.skin);
   const shade = mix(skin, new THREE.Color('#3a1c14'), 0.22);
   // Darkens under the chin, where the baked lights cannot cast a shadow.
   batch.add(m.skin, loftProfile(new Profile(body.neck, 2.1), 1.46, 1.6, 28, 10),
     (_x, y) => mix(skin, shade, smoothstep(y, 1.5, 1.56)));
-  addTop(batch, m, look, torsoSurface(body, look), body.neck[1][1]);
+  const shirt = torsoSurface(body, look);
+  addTop(batch, m, look, shirt, body.neck[1][1]);
+  if (nurse) {
+    // Nurse wears the fitted pink top & pink pants directly without a white coat or blazer.
+    addLanyard(batch, m, shirt, look);
+    return;
+  }
+  const jacket = createJacket(look, body);
   addJacket(batch, m, jacket);
   addPocketsAndButtons(batch, m, jacket, doctor);
   if (doctor) addStethoscope(batch, m, jacket.surface);
@@ -288,6 +295,10 @@ export function addTorso(batch: SculptBatch, m: RigMaterials, look: CharacterLoo
 }
 
 export function jacketColors(look: CharacterLook): { sleeve: THREE.Color; cuff: THREE.Color } {
+  if (look.role === 'nurse') {
+    const sleeve = new THREE.Color(look.topColor);
+    return { sleeve, cuff: mix(sleeve, BLACK, 0.14) };
+  }
   const sleeve = look.role === 'doctor' ? COAT_WHITE : BLAZER_TEAL;
   return { sleeve, cuff: mix(sleeve, BLACK, look.role === 'doctor' ? 0.08 : 0.2) };
 }
