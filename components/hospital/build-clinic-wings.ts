@@ -47,11 +47,19 @@ export class RoomDoor {
     return this.progress > 0.6;
   }
 
-  update(dt: number, people: readonly FloorPerson[]): void {
+  update(dt: number, people: readonly FloorPerson[], privacyLocked = false): void {
     const { x, z, floorY } = { x: this.room.door.x, z: this.room.door.z, floorY: this.room.floorY };
-    const near = people.some(
-      (p) => Math.abs((p.y ?? 0) - floorY) < 1.8 && Math.hypot(p.x - x, p.z - z) < DOOR_RANGE,
-    );
+    const { side } = this.room;
+    const near = people.some((p) => {
+      if (Math.abs((p.y ?? 0) - floorY) >= 1.8) return false;
+      if (Math.hypot(p.x - x, p.z - z) >= DOOR_RANGE) return false;
+      // While the privacy curtain is drawn, keep the sliding door closed to outsiders (only allow exiting from inside).
+      if (privacyLocked) {
+        const inside = side === -1 ? p.x < x : p.x > x;
+        return inside;
+      }
+      return true;
+    });
     const next = THREE.MathUtils.clamp(this.progress + (near ? dt / 0.8 : -dt / 1.3), 0, 1);
     if (next === this.progress) return;
     this.progress = next;

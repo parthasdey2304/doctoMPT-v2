@@ -61,7 +61,8 @@ export class RoomCurtain {
     // Gather open neatly on the far edge side (away from the central corridor sightline).
     this.anchorZ = side === -1 ? bounds.minZ + 0.05 : bounds.maxZ - 0.05;
     this.pullDir = side === -1 ? 1 : -1;
-    const trackX = door.x - facing * 0.12;
+    // Hang rail 0.24m inside the room so the sliding glass door & handles (at 0.09–0.135m) NEVER pass through the curtain!
+    const trackX = door.x - facing * 0.24;
 
     // Overhead brushed-aluminum ceiling curtain rail spanning the full glass front
     const rail = new StaticBatch();
