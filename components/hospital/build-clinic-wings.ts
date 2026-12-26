@@ -4,6 +4,7 @@ import {
   GROUND_ROOMS, ROOM_DOOR_WIDTH, STAIRWELL, WING_CEILING, roomDoorCollider,
   type Collider, type HospitalRoom,
 } from './hospital-layout';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { addMedicalCupboard, addMonitor, addOfficeChair, addVisitorChair } from './furniture';
 import { RoomCurtain } from './RoomCurtain';
 import { StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
@@ -155,11 +156,11 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
     parent.add(furnGroup);
   }
 
-  // Exam couch along the far wall with a raised headrest and paper roll.
+  // Exam couch along the far wall with a flush soft pillow (never covers the lying patient's face!) and paper sheet.
   batch.box(m.white, 0.62, 0.5, 1.8, couch.x, y0 + 0.05, couch.z);
   batch.box(m.vinyl, 0.7, 0.1, 1.95, couch.x, y0 + 0.55, couch.z);
-  batch.box(m.vinyl, 0.66, 0.09, 0.5, couch.x, y0 + 0.7, couch.z - 0.68, { rotX: 0.3 });
-  batch.box(m.white, 0.46, 0.006, 1.3, couch.x, y0 + 0.651, couch.z + 0.2, flat);
+  batch.add(m.white, new RoundedBoxGeometry(0.48, 0.075, 0.34, 2, 0.025), couch.x, y0 + 0.688, couch.z - 0.74);
+  batch.box(m.white, 0.48, 0.006, 1.32, couch.x, y0 + 0.651, couch.z + 0.2, flat);
 
   // Stocked medical supply cupboard on the left side of the bed, front facing the bed directly.
   addMedicalCupboard(batch, m, room.cupboard.x, y0, room.cupboard.z, room.cupboard.rotY);
