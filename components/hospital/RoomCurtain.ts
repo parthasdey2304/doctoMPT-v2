@@ -90,7 +90,8 @@ export class RoomCurtain {
       ctx.fillStyle = '#99f6e4';
       fitText(ctx, 'Privacy curtain closed — please wait', w * 0.52, h * 0.8, w * 0.86, h * 0.24, 500);
     }, { transparent: false });
-    this.badge.position.set(door.x + facing * 0.14, floorY + 1.56, door.z);
+    // Clear above the sliding door nameplate (y = 1.29..1.81) and beneath the door header (y = 2.40).
+    this.badge.position.set(door.x + facing * 0.14, floorY + 2.08, door.z);
     this.badge.rotation.y = (facing * Math.PI) / 2;
     this.badge.visible = false;
     parent.add(this.badge);

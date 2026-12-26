@@ -3,6 +3,7 @@ import type { MouthPose } from '@/lib/lip-sync';
 import type { DoctorRig3D } from './DoctorRig3D';
 import type { RoomCode } from './doctors-config';
 import type { GazeTarget } from './gaze-callout';
+import { GYN_STATION } from './gynecology-chair';
 import { FACADE_Z, RECEPTION_ZONE, ROOMS, contains, type HospitalRoom, type Vec2 } from './hospital-layout';
 
 export type StaffTarget = { kind: 'reception' } | { kind: 'doctor'; room: HospitalRoom };
@@ -93,6 +94,11 @@ export class StaffCast {
 
   /** Switches a doctor between their desk posture and examining a patient on the room's exam bed. */
   setRoomExamining(roomCode: RoomCode, examining: boolean, bedPos: Vec2, facing: -1 | 1): void {
+    // Room 103 (Gynecology): sit on the clinician stool at the foot end (-Z) facing +Z toward the chair.
+    if (roomCode === '103') {
+      this.doctorRig(roomCode)?.setExamining(examining, GYN_STATION.chair, 0, GYN_STATION.stool);
+      return;
+    }
     // `+facing` steps toward the interior of the room (in front of the bed), never into the back wall!
     this.doctorRig(roomCode)?.setExamining(examining, bedPos, facing * 0.78);
   }

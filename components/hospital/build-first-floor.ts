@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { DoctorRig3D } from './DoctorRig3D';
 import {
-  FIRST_FLOOR_CEILING, FIRST_FLOOR_ROOMS, FIRST_FLOOR_SLAB, FIRST_FLOOR_WALL_COLLIDERS, FIRST_FLOOR_Y,
+  FIRST_FLOOR_CEILING, FIRST_FLOOR_FURNITURE, FIRST_FLOOR_ROOMS, FIRST_FLOOR_SLAB, FIRST_FLOOR_WALL_COLLIDERS, FIRST_FLOOR_Y,
   ROOM_GLASS_X, STAIRCASE, STAIRWELL, WING_CEILING,
 } from './hospital-layout';
 import { RoomDoor, addGlassFront, addHangingSign, addRoomInterior } from './build-clinic-wings';
+import { addFurniture } from './furniture';
 import { RoomCurtain } from './RoomCurtain';
 import { SIGN_FONT, StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
 
@@ -222,5 +223,14 @@ export function buildFirstFloor(
   });
 
   batch.flush(parent);
+
+  // Add symmetrical waiting sofas & plants flanking both sides of the First Floor gallery.
+  const upperFurniture = new StaticBatch();
+  addFurniture(upperFurniture, m, FIRST_FLOOR_FURNITURE);
+  const upperGroup = new THREE.Group();
+  upperGroup.position.y = FIRST_FLOOR_Y;
+  upperFurniture.flush(upperGroup);
+  parent.add(upperGroup);
+
   return { doors, curtains, doctors };
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { SCULPT_HEIGHT } from './DoctorBodyProfiles';
+import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import type { RoomCode } from './doctors-config';
+import { GYN_STATION, seatGynPatient } from './gynecology-chair';
 import {
   FIRST_FLOOR_Y, ROOMS, STAIRCASE, onStairFootprint, type HospitalRoom, type Vec2,
 } from './hospital-layout';
@@ -120,6 +121,24 @@ function makeSeats(): LoungeSeat[] {
         approach: { x: s * 9.7, z: 12.3 }, bypass: { x: s * 8.65, z: 12.2 }, occupant: null,
       },
     );
+    // First-floor waiting sofa seats flanking both sides of the gallery outside Rooms 301 & 302.
+    const upNode = s === -1 ? '1f-lounge-w' : '1f-lounge-e';
+    const upHeading = s === -1 ? Math.PI / 2 : -Math.PI / 2;
+    for (const [key, dz] of [['n', -0.6], ['m', 0], ['s', 0.6]] as const) {
+      seats.push({
+        id: `${upNode}-sofa-${key}`,
+        kind: 'lounge',
+        loungeNode: upNode,
+        floor: 1,
+        floorY: FIRST_FLOOR_Y,
+        seatTopY: SOFA_TOP_Y,
+        seat: { x: s * 5.83, z: -11.2 + dz },
+        heading: upHeading,
+        approach: { x: s * 5.05, z: -11.2 + dz },
+        bypass: { x: s * 4.85, z: -11.2 },
+        occupant: null,
+      });
+    }
   }
   // Patient chair seats inside EVERY specialist room (chairs[0]), plus chairs[1] in Pediatrics 102 for parent + child.
   for (const room of ROOMS) {
@@ -176,6 +195,31 @@ function keepOutsideStairBox(p: Vec2): void {
     } else {
       p.x = (p.x < 0 ? -1 : 1) * halfW;
     }
+  }
+}
+
+/**
+ * Keeps visitors (including accompanying kids & parents in `followParent`) strictly clear of
+ * every doctor's desk (`desk.x ± 0.58`, `desk.z ± 1.14`) so nobody ever walks across a desk.
+ */
+function keepOutsideDesks(p: Vec2, floor: 0 | 1): void {
+  if (Math.abs(p.x) < 7.0) return;
+  for (const room of ROOMS) {
+    if (room.floor !== floor) continue;
+    const minX = room.desk.x - 0.58;
+    const maxX = room.desk.x + 0.58;
+    const minZ = room.desk.z - 1.14;
+    const maxZ = room.desk.z + 1.14;
+    if (p.x <= minX || p.x >= maxX || p.z <= minZ || p.z >= maxZ) continue;
+    const dMinX = p.x - minX;
+    const dMaxX = maxX - p.x;
+    const dMinZ = p.z - minZ;
+    const dMaxZ = maxZ - p.z;
+    const best = Math.min(dMinX, dMaxX, dMinZ, dMaxZ);
+    if (best === dMinX) p.x = minX;
+    else if (best === dMaxX) p.x = maxX;
+    else if (best === dMinZ) p.z = minZ;
+    else p.z = maxZ;
   }
 }
 
@@ -248,6 +292,8 @@ class Visitor implements Vec2 {
   private readonly body: VisitorBody;
   private readonly gender: VisitorGender;
   private readonly isChild: boolean;
+  private readonly skinColor: number;
+  private leaveGynChair?: () => void;
   private readonly shadow: THREE.Mesh;
   private readonly genderScale: number;
   private readonly totalScale: number;
@@ -267,7 +313,10 @@ class Visitor implements Vec2 {
   private examRoom: HospitalRoom | null = null;
   private wantsExam = false;
   private examDone = false;
-  private readonly certMesh: THREE.Group;
+  private readonly certMesh = new THREE.Group();
+  private readonly forearmCast = new THREE.Group();
+  private prescription?: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
+  private readonly readingPose: { arm: THREE.Quaternion; forearm: THREE.Quaternion }[] = [];
   private sideX = 0;
   private sideZ = 0;
   private bestDist = Infinity;
@@ -286,6 +335,7 @@ class Visitor implements Vec2 {
   ) {
     this.gender = look.gender;
     this.isChild = Boolean(look.isChild);
+    this.skinColor = look.skin;
     this.genderScale = VISITOR_BUILDS[this.isChild ? 'male' : look.gender].height / SCULPT_HEIGHT;
     this.totalScale = look.scale;
     this.phase = index * 1.37;
@@ -296,22 +346,33 @@ class Visitor implements Vec2 {
     this.root.add(shadow);
     this.root.scale.setScalar(look.scale);
 
-    // Crisp white-and-teal medical certificate / prescription sheet held after completing a bed exam.
-    this.certMesh = new THREE.Group();
-    const paper = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, 0.24, 0.008),
+    this.certMesh.visible = false;
+    this.body.forearms[0].add(this.certMesh);
+
+    // Attach the white gauze/plaster forearm sleeve & subtle rash dots directly onto the patient's
+    // actual forearm bone so nothing ever floats off the arm during bed exams.
+    const castWrap = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.041, 0.036, 0.135, 16),
       new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.9 }),
     );
-    const header = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, 0.036, 0.01),
-      new THREE.MeshStandardMaterial({ color: '#0d9488', roughness: 0.6 }),
-    );
-    header.position.y = 0.095;
-    this.certMesh.add(paper, header);
-    this.certMesh.position.set(0.02, -0.24, 0.14);
-    this.certMesh.rotation.set(-0.6, 0.18, 0);
-    this.certMesh.visible = false;
-    this.body.forearms[1].add(this.certMesh);
+    castWrap.position.set(0, -0.135, 0);
+    this.forearmCast.add(castWrap);
+    const dotMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.72, transparent: true, opacity: 0.72 });
+    const dotOffsets: readonly [number, number, number][] = [
+      [0.01, -0.042, 0.037],
+      [-0.012, -0.056, 0.036],
+      [0.014, -0.068, 0.034],
+      [-0.004, -0.034, 0.038],
+    ];
+    for (const [dx, dy, dz] of dotOffsets) {
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.0085, 8, 6), dotMat);
+      dot.scale.set(1.2, 1.0, 0.5);
+      dot.position.set(dx, dy, dz);
+      this.forearmCast.add(dot);
+    }
+    this.forearmCast.scale.setScalar(this.genderScale);
+    this.forearmCast.visible = false;
+    this.body.forearms[1].add(this.forearmCast);
 
     if (start.kind === 'exam') {
       const seat = seats.find((s) => s.roomCode === start.roomCode);
@@ -321,9 +382,15 @@ class Visitor implements Vec2 {
         this.seat = seat;
         this.examRoom = room;
         this.node = seat.loungeNode;
-        this.x = room.couch.x;
-        this.z = room.couch.z + 0.8;
-        this.y = room.floorY + 0.81;
+        if (room.code === '103') {
+          this.x = GYN_STATION.chair.x;
+          this.z = GYN_STATION.patientPelvis.z;
+          this.y = room.floorY + GYN_STATION.seatTopY;
+        } else {
+          this.x = room.couch.x;
+          this.z = room.couch.z + 0.8;
+          this.y = room.floorY + 0.81;
+        }
         this.floor = room.floor;
         this.sit = 0;
         this.mode = 'lying-exam';
@@ -467,12 +534,33 @@ class Visitor implements Vec2 {
     }
   }
 
+  /** Room code if this visitor is physically inside or heading into/out of a doctor's chamber. */
+  get claimedRoom(): RoomCode | null {
+    if (this.seat?.kind === 'doctor' && this.seat.roomCode) return this.seat.roomCode;
+    if (this.examRoom) return this.examRoom.code;
+    if (Math.abs(this.x) > 6.55) {
+      for (const room of ROOMS) {
+        if (
+          room.floor === this.floor &&
+          this.x >= room.bounds.minX &&
+          this.x <= room.bounds.maxX &&
+          this.z >= room.bounds.minZ &&
+          this.z <= room.bounds.maxZ
+        ) {
+          return room.code;
+        }
+      }
+    }
+    return null;
+  }
+
   /** People visit lounges and ONLY completely empty, unblocked doctor chambers (never barging into occupied rooms!). */
-  private planNext(seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): void {
+  private planNext(
+    seats: readonly LoungeSeat[],
+    blockedRooms: ReadonlySet<RoomCode>,
+    occupiedRooms: ReadonlySet<RoomCode>,
+  ): void {
     const here = WAYPOINTS.get(this.node) as Waypoint;
-    const occupiedRooms = new Set(
-      seats.filter((s) => s.kind === 'doctor' && s.occupant !== null && s.roomCode).map((s) => s.roomCode as RoomCode),
-    );
     const isRoomFree = (code?: RoomCode) => Boolean(code && !blockedRooms.has(code) && !occupiedRooms.has(code));
     const freeSeats = seats.filter((s) => !s.occupant && (!s.roomCode || isRoomFree(s.roomCode)));
 
@@ -520,10 +608,12 @@ class Visitor implements Vec2 {
     this.route = findRoute(this.node, goals[Math.floor(Math.random() * goals.length)].id);
   }
 
-  private tryClaimSeat(loungeNode: string, seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): boolean {
-    const occupiedRooms = new Set(
-      seats.filter((s) => s.kind === 'doctor' && s.occupant !== null && s.roomCode).map((s) => s.roomCode as RoomCode),
-    );
+  private tryClaimSeat(
+    loungeNode: string,
+    seats: readonly LoungeSeat[],
+    blockedRooms: ReadonlySet<RoomCode>,
+    occupiedRooms: ReadonlySet<RoomCode>,
+  ): boolean {
     const open = seats.filter(
       (s) =>
         s.loungeNode === loungeNode &&
@@ -568,16 +658,23 @@ class Visitor implements Vec2 {
       this.sit = 0;
       this.mode = 'walking';
     }
-    // Keep standing accompanying parent behind the seated parent (`-forward`, clear of desk & chairs!)
+    // Keep standing accompanying family inside ONLY Pediatrics (102) when both parents visit with a child;
+    // never trail a 2nd/3rd person into non-Pediatrics specialist chambers.
+    const parentRoom = parent.seat?.kind === 'doctor' ? parent.seat.roomCode : null;
+    if (parentRoom && parentRoom !== '102') {
+      this.applyPose(dt, 0, this.heading);
+      return;
+    }
     const isSeatedCompanion = parent.mode === 'seated' || parent.mode === 'sitting-down';
-    const backDist = isSeatedCompanion ? 0.78 : 0.58;
-    const sideDist = isSeatedCompanion ? 0.55 : 0.62;
+    const inRoom = Math.abs(parent.x) > 7.0;
+    const backDist = isSeatedCompanion ? 0.78 : inRoom ? 0.68 : 0.58;
+    const sideDist = isSeatedCompanion ? 0.55 : inRoom ? 0.1 : 0.62;
     const offX = -Math.sin(parent.heading) * backDist + Math.cos(parent.heading) * sideDist;
     const offZ = -Math.cos(parent.heading) * backDist - Math.sin(parent.heading) * sideDist;
-    const tx = parent.x + offX;
-    const tz = parent.z + offZ;
-    const dx = tx - this.x;
-    const dz = tz - this.z;
+    const target: Vec2 = { x: parent.x + offX, z: parent.z + offZ };
+    keepOutsideDesks(target, parent.floor);
+    const dx = target.x - this.x;
+    const dz = target.z - this.z;
     const dist = Math.hypot(dx, dz);
     this.floor = parent.floor;
     this.y += (parent.y - this.y) * Math.min(1, dt * 12);
@@ -585,8 +682,10 @@ class Visitor implements Vec2 {
       const step = Math.min(dist, Math.max(0.85, parent.speed) * dt * 1.12);
       this.x += (dx / dist) * step;
       this.z += (dz / dist) * step;
+      keepOutsideDesks(this, this.floor);
       this.applyPose(dt, 1, Math.atan2(dx, dz));
     } else {
+      keepOutsideDesks(this, this.floor);
       this.applyPose(dt, 0, parent.heading);
     }
   }
@@ -601,10 +700,17 @@ class Visitor implements Vec2 {
     const step = Math.min(dist, this.speed * speedMult * dt);
     this.x += (dx / dist) * step;
     this.z += (dz / dist) * step;
+    keepOutsideDesks(this, this.floor);
     return { moving: 1, facing: Math.atan2(dx, dz), arrived: dist - step <= stopDist };
   }
 
-  update(dt: number, others: readonly Vec2[], seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): void {
+  update(
+    dt: number,
+    others: readonly Vec2[],
+    seats: readonly LoungeSeat[],
+    blockedRooms: ReadonlySet<RoomCode>,
+    occupiedRooms: ReadonlySet<RoomCode>,
+  ): void {
     this.elapsed += dt;
     let moving = 0;
     let facing = this.heading;
@@ -649,7 +755,7 @@ class Visitor implements Vec2 {
         this.mode = 'seated';
         if (this.examDone) {
           // Hand over the medical certificate/prescription while seated back at the doctor's desk.
-          this.certMesh.visible = true;
+          this.holdPrescription();
           this.sitTimer = 6.5 + Math.random() * 2.5;
         } else {
           this.sitTimer = this.seat.kind === 'doctor' ? 24 + Math.random() * 22 : 14 + Math.random() * 14;
@@ -703,9 +809,15 @@ class Visitor implements Vec2 {
         facing = res.facing;
         if (res.arrived) this.seatPath.shift();
       } else {
-        this.x = this.examRoom.couch.x;
-        this.z = this.examRoom.couch.z + 0.8;
-        this.y = this.examRoom.floorY + 0.81;
+        if (this.examRoom.code === '103') {
+          this.x = GYN_STATION.chair.x;
+          this.z = GYN_STATION.patientPelvis.z;
+          this.y = this.examRoom.floorY + GYN_STATION.seatTopY;
+        } else {
+          this.x = this.examRoom.couch.x;
+          this.z = this.examRoom.couch.z + 0.8;
+          this.y = this.examRoom.floorY + 0.81;
+        }
         this.sit = 0;
         this.mode = 'lying-exam';
         this.sitTimer = 20 + Math.random() * 14;
@@ -715,9 +827,15 @@ class Visitor implements Vec2 {
     }
 
     if (this.mode === 'lying-exam' && this.examRoom && this.seat) {
-      this.x = this.examRoom.couch.x;
-      this.z = this.examRoom.couch.z + 0.8;
-      this.y = this.examRoom.floorY + 0.81;
+      if (this.examRoom.code === '103') {
+        this.x = GYN_STATION.chair.x;
+        this.z = GYN_STATION.patientPelvis.z;
+        this.y = this.examRoom.floorY + GYN_STATION.seatTopY;
+      } else {
+        this.x = this.examRoom.couch.x;
+        this.z = this.examRoom.couch.z + 0.8;
+        this.y = this.examRoom.floorY + 0.81;
+      }
       this.floor = this.examRoom.floor;
       this.sitTimer -= dt;
       if (this.sitTimer <= 0) {
@@ -733,27 +851,43 @@ class Visitor implements Vec2 {
       const room = this.examRoom;
       this.getUpProgress = Math.min(1, this.getUpProgress + dt / 1.25);
       const t = THREE.MathUtils.smootherstep(this.getUpProgress, 0, 1);
-      const clearZ = room.side === -1 ? room.center.z - 1.15 : room.center.z + 1.15;
-      // Smoothly lift off the bed toward the open room-facing edge (`+facing`, never into the back wall).
-      const standX = room.couch.x + room.facing * 0.9;
-      this.x = THREE.MathUtils.lerp(room.couch.x, standX, Math.max(0, (t - 0.15) / 0.85));
-      this.z = THREE.MathUtils.lerp(room.couch.z + 0.8, clearZ, t);
-      this.y = THREE.MathUtils.lerp(room.floorY + 0.81, room.floorY, t);
+      const isGynChair = room.code === '103';
+      const clearZ = isGynChair
+        ? GYN_STATION.chair.z
+        : room.side === -1 ? room.center.z - 1.15 : room.center.z + 1.15;
+      // Smoothly lift off the chair/bed toward the open room-facing edge (`+facing`, never into the back wall).
+      const startX = isGynChair ? GYN_STATION.chair.x : room.couch.x;
+      const startZ = isGynChair ? GYN_STATION.patientPelvis.z : room.couch.z + 0.8;
+      const startY = isGynChair ? room.floorY + GYN_STATION.seatTopY : room.floorY + 0.81;
+      const standX = isGynChair ? -12.55 : room.couch.x + room.facing * 0.9;
+      this.x = THREE.MathUtils.lerp(startX, standX, Math.max(0, (t - 0.15) / 0.85));
+      this.z = THREE.MathUtils.lerp(startZ, clearZ, t);
+      this.y = THREE.MathUtils.lerp(startY, room.floorY, t);
       this.floor = room.floor;
 
       const sitUpT = Math.min(1, t / 0.55);
+      this.root.rotation.order = 'XYZ';
       this.root.position.set(this.x, this.y, this.z);
       this.root.rotation.set(
-        THREE.MathUtils.lerp(-Math.PI / 2, 0, sitUpT),
-        THREE.MathUtils.lerp(0, (room.facing * Math.PI) / 2, t),
+        isGynChair ? 0 : THREE.MathUtils.lerp(-Math.PI / 2, 0, sitUpT),
+        isGynChair
+          ? THREE.MathUtils.lerp(Math.PI, (room.facing * Math.PI) / 2, t)
+          : THREE.MathUtils.lerp(0, (room.facing * Math.PI) / 2, t),
         0,
       );
+      this.body.chest.rotation.set(THREE.MathUtils.lerp(isGynChair ? -0.56 : 0, 0, sitUpT), 0, 0);
+      if (isGynChair) {
+        this.body.pelvis.position.y = THREE.MathUtils.lerp(0.12, 0.89, sitUpT);
+      }
       this.shadow.visible = t > 0.65;
       const sitBend = Math.sin(sitUpT * Math.PI) * 1.15;
+      this.leaveGynChair?.();
+      this.leaveGynChair = undefined;
       for (const i of [0, 1] as const) {
-        this.body.thighs[i].rotation.x = -sitBend;
-        this.body.shins[i].rotation.x = sitBend;
-        this.body.feet[i].rotation.x = 0;
+        this.body.thighs[i].rotation.order = 'XYZ';
+        this.body.thighs[i].rotation.set(-sitBend, 0, 0);
+        this.body.shins[i].rotation.set(sitBend, 0, 0);
+        this.body.feet[i].rotation.set(0, 0, 0);
         this.body.arms[i].rotation.set(-0.2 * (1 - t), 0, 0);
         this.body.forearms[i].rotation.set(-0.35 * (1 - t), 0, 0);
       }
@@ -762,8 +896,10 @@ class Visitor implements Vec2 {
         this.x = standX;
         this.z = clearZ;
         this.y = room.floorY;
+        this.root.rotation.order = 'XYZ';
         this.root.rotation.set(0, (room.facing * Math.PI) / 2, 0);
         this.heading = (room.facing * Math.PI) / 2;
+        this.body.plantFeet();
         this.examDone = true;
         this.examRoom = null;
         // Walk cleanly around the desk back to the patient chair to sit & receive the certificate.
@@ -784,7 +920,7 @@ class Visitor implements Vec2 {
         this.mode = 'walking';
         this.examDone = false;
         this.certMesh.visible = false;
-        this.planNext(seats, blockedRooms);
+        this.planNext(seats, blockedRooms, occupiedRooms);
       }
       this.applyPose(dt, moving, facing);
       return;
@@ -818,7 +954,7 @@ class Visitor implements Vec2 {
         this.mode = 'walking';
         this.examDone = false;
         this.certMesh.visible = false;
-        this.planNext(seats, blockedRooms);
+        this.planNext(seats, blockedRooms, occupiedRooms);
       }
       this.applyPose(dt, moving, facing);
       return;
@@ -835,7 +971,7 @@ class Visitor implements Vec2 {
       const look = WAYPOINTS.get(this.node)?.lookAt;
       if (look) facing = Math.atan2(look.x - this.x, look.z - this.z);
     } else if (!target) {
-      this.planNext(seats, blockedRooms);
+      this.planNext(seats, blockedRooms, occupiedRooms);
       this.bestDist = Infinity;
       this.stuckTime = 0;
     } else {
@@ -899,15 +1035,15 @@ class Visitor implements Vec2 {
 
       const arriveDist = climbingStair ? (target.id === 'stair-mid' ? 0.55 : 0.28) : target.role === 'transit' ? 0.95 : 0.55;
       if (rawDist < arriveDist || (!climbingStair && target.role === 'transit' && crowded >= 1 && rawDist < 1.35)) {
-        this.arrive(target, seats, blockedRooms);
+        this.arrive(target, seats, blockedRooms, occupiedRooms);
         this.bestDist = Infinity;
         this.stuckTime = 0;
       } else if (this.stuckTime > 2.2 && !climbingStair) {
         // Never skip or teleport off a stair waypoint while climbing!
         if (target.role === 'transit' && this.route.length > 1) {
-          this.arrive(target, seats, blockedRooms);
+          this.arrive(target, seats, blockedRooms, occupiedRooms);
         } else {
-          this.planNext(seats, blockedRooms);
+          this.planNext(seats, blockedRooms, occupiedRooms);
         }
         this.bestDist = Infinity;
         this.stuckTime = 0;
@@ -961,18 +1097,32 @@ class Visitor implements Vec2 {
     this.applyPose(dt, moving, facing);
   }
 
-  private arrive(target: Waypoint, seats: readonly LoungeSeat[], blockedRooms: ReadonlySet<RoomCode>): void {
+  private arrive(
+    target: Waypoint,
+    seats: readonly LoungeSeat[],
+    blockedRooms: ReadonlySet<RoomCode>,
+    occupiedRooms: ReadonlySet<RoomCode>,
+  ): void {
     this.node = target.id;
     // Never snap Y instantaneously here — physical position drives smooth elevation cleanly!
     this.route.shift();
     if (this.route.length === 0) {
-      if (this.tryClaimSeat(target.id, seats, blockedRooms)) return;
+      if (this.tryClaimSeat(target.id, seats, blockedRooms, occupiedRooms)) return;
       this.pause = target.role === 'outside' ? 1 + Math.random() * 3 : 3 + Math.random() * 6;
     }
   }
 
   private applyPose(dt: number, moving: number, facing: number): void {
-    if (this.mode === 'lying-exam') {
+    if (this.mode === 'lying-exam' || (this.mode === 'getting-up-from-bed' && this.getUpProgress === 0)) {
+      if (!this.isChild && this.examRoom?.code === '103') {
+        this.forearmCast.visible = false;
+        this.leaveGynChair ??= seatGynPatient(this.body, this.gender, this.skinColor, this.examRoom.floorY);
+        this.shadow.visible = false;
+        this.body.head.rotation.set(0.18, Math.sin(this.elapsed * 0.4 + this.phase) * 0.06, 0);
+        return;
+      }
+      this.forearmCast.visible = true;
+      this.root.rotation.order = 'XYZ';
       this.root.position.set(this.x, this.y, this.z);
       // Head rests cleanly ON TOP of the soft north pillow, face looking up at the ceiling.
       this.root.rotation.set(-Math.PI / 2, 0, 0);
@@ -983,14 +1133,17 @@ class Visitor implements Vec2 {
       this.body.head.rotation.set(0.08, Math.sin(this.elapsed * 0.4 + this.phase) * 0.08, 0);
       for (const i of [0, 1] as const) {
         const side = i === 0 ? -1 : 1;
-        this.body.thighs[i].rotation.x = 0;
-        this.body.shins[i].rotation.x = 0;
-        this.body.feet[i].rotation.x = 0.25;
+        this.body.thighs[i].rotation.order = 'XYZ';
+        this.body.thighs[i].rotation.set(0, 0, 0);
+        this.body.shins[i].rotation.set(0, 0, 0);
+        this.body.feet[i].rotation.set(0.25, 0, 0);
         this.body.arms[i].rotation.set(0, 0, side * 0.14);
         this.body.forearms[i].rotation.set(side === 1 ? -0.18 : -0.05, 0, 0);
       }
       return;
     }
+    this.forearmCast.visible = false;
+    this.root.rotation.order = 'XYZ';
     this.root.rotation.x = 0;
     this.root.rotation.z = 0;
     const turn = Math.atan2(Math.sin(facing - this.heading), Math.cos(facing - this.heading));
@@ -1001,6 +1154,64 @@ class Visitor implements Vec2 {
     this.root.rotation.y = this.heading;
     this.shadow.visible = this.sit < 0.35;
     this.poseSkeleton();
+  }
+
+  /** The visitor rig skins the palm and fingers directly to the forearm.
+   * Anchor the lower right corner in that bone's space and mirror the grip. */
+  private holdPrescription(): void {
+    this.certMesh.visible = true;
+    if (this.prescription) return;
+    const map = canvasTexture(368, 476, (ctx, w, h) => {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#0f766e';
+      ctx.fillRect(0, 0, w, 76);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(24, 32, 36, 12);
+      ctx.fillRect(36, 20, 12, 36);
+      ctx.font = 'bold 30px sans-serif';
+      ctx.fillText('PRESCRIPTION', 80, 49);
+      ctx.fillStyle = '#0f766e';
+      ctx.font = 'bold 46px serif';
+      ctx.fillText('Rx', 26, 148);
+      ctx.fillRect(25, 422, w - 50, 4);
+      ctx.fillStyle = '#94a3b8';
+      for (const [i, width] of [270, 208, 295, 180, 240].entries()) {
+        ctx.fillRect(32, 182 + 32 * i, width, 6);
+      }
+      ctx.fillRect(206, 385, 130, 3);
+    });
+    const width = 0.184, height = 0.238;
+    this.prescription = new THREE.Mesh(
+      new THREE.BoxGeometry(width, height, 0.0015),
+      new THREE.MeshStandardMaterial({ map, roughness: 0.94 }),
+    );
+    this.certMesh.add(this.prescription);
+    this.certMesh.scale.setScalar(this.genderScale);
+
+    const tilt = VISITOR_BUILDS[this.gender].armTilt;
+    const hand = BODY_SHAPES[this.gender].handScale;
+    const pinch = new THREE.Vector3(0.015 * hand, -0.262 - 0.108 * hand, 0.028 * hand);
+    const corner = new THREE.Vector3(width / 2 - 0.006, -height / 2 + 0.012, 0);
+    const grip = pinch.applyAxisAngle(new THREE.Vector3(0, 0, 1), -tilt);
+    let elbowX = 0;
+    for (const i of [0, 1] as const) {
+      const side = i === 0 ? -1 : 1;
+      const forearm = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(-Math.PI / 2 - 0.15, -side * 0.245, -side * tilt, 'YXZ'),
+      );
+      if (i === 0) {
+        this.certMesh.quaternion.setFromEuler(new THREE.Euler(0.65, Math.PI, 0))
+          .premultiply(forearm.clone().invert());
+        this.certMesh.position.copy(grip).sub(corner.clone().applyQuaternion(this.certMesh.quaternion))
+          .multiplyScalar(this.genderScale);
+        elbowX = (corner.x + grip.applyQuaternion(forearm).x) * this.genderScale;
+      }
+      const reach = elbowX - Math.abs(this.body.arms[i].position.x);
+      const swing = Math.asin(reach / this.body.forearms[i].position.length()) - tilt;
+      const arm = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.24, 0, side * swing));
+      this.readingPose.push({ arm, forearm: forearm.premultiply(arm.clone().invert()) });
+    }
   }
 
   /** Smoothly blends the Phase 6/7 walking gait with a natural seated sofa posture. */
@@ -1037,10 +1248,13 @@ class Visitor implements Vec2 {
       body.thighs[i].rotation.x = THREE.MathUtils.lerp(walkHip, sitHip, s);
       body.shins[i].rotation.x = THREE.MathUtils.lerp(walkKnee, sitKnee, s);
       body.feet[i].rotation.x = THREE.MathUtils.lerp(walkFoot, sitFoot, s);
-      body.arms[i].rotation.x = THREE.MathUtils.lerp(walkArm, sitArmX, s);
-      body.arms[i].rotation.z = THREE.MathUtils.lerp(0, sitArmZ, s);
-      body.forearms[i].rotation.x = THREE.MathUtils.lerp(walkFore, sitForeX, s);
-      body.forearms[i].rotation.y = THREE.MathUtils.lerp(0, sitForeY, s);
+      if (this.certMesh.visible) {
+        body.arms[i].quaternion.copy(this.readingPose[i].arm);
+        body.forearms[i].quaternion.copy(this.readingPose[i].forearm);
+      } else {
+        body.arms[i].rotation.set(THREE.MathUtils.lerp(walkArm, sitArmX, s), 0, THREE.MathUtils.lerp(0, sitArmZ, s));
+        body.forearms[i].rotation.set(THREE.MathUtils.lerp(walkFore, sitForeX, s), THREE.MathUtils.lerp(0, sitForeY, s), 0);
+      }
     }
 
     const twist = Math.sin(gait) * stride * (1 - s);
@@ -1072,6 +1286,18 @@ class Visitor implements Vec2 {
 
   dispose(): void {
     if (this.seat && this.seat.occupant === this) this.seat.occupant = null;
+    this.leaveGynChair?.();
+    if (this.prescription) {
+      this.prescription.geometry.dispose();
+      this.prescription.material.map?.dispose();
+      this.prescription.material.dispose();
+    }
+    this.forearmCast.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (obj.material instanceof THREE.Material) obj.material.dispose();
+      }
+    });
     this.body.dispose();
   }
 }
@@ -1084,9 +1310,6 @@ export class VisitorCrowd {
   private playerRoom: RoomCode | null = null;
   private readonly shadowGeometry = new THREE.PlaneGeometry(0.85, 0.85).rotateX(-Math.PI / 2);
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
-  private readonly rashMaterial = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.72, transparent: true, opacity: 0.68 });
-  private readonly bandageMaterial = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.88 });
-  private readonly examSpotGroups = new Map<RoomCode, THREE.Group>();
 
   constructor(parent: THREE.Object3D) {
     const shadowMap = canvasTexture(64, 64, (ctx, w, h) => {
@@ -1097,36 +1320,6 @@ export class VisitorCrowd {
       ctx.fillRect(0, 0, w, h);
     });
     this.shadowMaterial = new THREE.MeshBasicMaterial({ map: shadowMap, transparent: true, depthWrite: false });
-
-    // Clean forearm gauze bandage + visible rash/scratch spots facing the doctor (no floating block over knees!).
-    for (const room of ROOMS) {
-      const group = new THREE.Group();
-      const armSideX = room.couch.x + room.facing * 0.23;
-      const bandage = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.044, 0.041, 0.14, 12),
-        this.bandageMaterial,
-      );
-      bandage.rotation.x = Math.PI / 2;
-      bandage.position.set(armSideX, room.floorY + 0.85, room.couch.z - 0.14);
-      group.add(bandage);
-
-      const spotOffsets: readonly [number, number, number][] = [
-        [0, 0.015, -0.02],
-        [0.018, 0.012, -0.055],
-        [-0.012, 0.018, 0.015],
-        [0.014, 0.01, 0.05],
-      ];
-      for (const [dx, dy, dz] of spotOffsets) {
-        const spot = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), this.rashMaterial);
-        spot.scale.set(1.2, 0.45, 1.3);
-        spot.position.set(armSideX + dx, room.floorY + 0.88 + dy, room.couch.z - 0.02 + dz);
-        group.add(spot);
-      }
-
-      group.visible = false;
-      parent.add(group);
-      this.examSpotGroups.set(room.code, group);
-    }
 
     this.visitors = STARTS.map((start, i) => {
       const shadow = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
@@ -1185,19 +1378,23 @@ export class VisitorCrowd {
     }
   }
 
-  /** Whenever the player enters a room, keep new visitors out without interrupting an active bed exam. */
+  /** Whenever the player steps into a room (including via Q), block newcomers while keeping anyone seated or on the bed inside. */
   setPlayerRoom(roomCode: RoomCode | null): void {
     this.playerRoom = roomCode;
-    if (!roomCode) return;
-    for (const visitor of this.visitors) {
-      visitor.vacateIfRoom(roomCode, true);
-    }
   }
 
   update(dt: number, player: Vec2 & { y?: number }): void {
     const blockedRooms = new Set<RoomCode>();
     if (this.reservedRoom) blockedRooms.add(this.reservedRoom);
     if (this.playerRoom) blockedRooms.add(this.playerRoom);
+    // Track rooms occupied by ANY seated, lying, entering, or still-exiting patient/family so
+    // outsiders never barge into an occupied chamber (strictly one patient/family per room),
+    // while allowing the current occupant inside to proceed cleanly to their bed exam!
+    const occupiedRooms = new Set<RoomCode>();
+    for (const v of this.visitors) {
+      const code = v.claimedRoom;
+      if (code) occupiedRooms.add(code);
+    }
 
     const playerY = player.y ?? 0;
     this.visitors.forEach((visitor, i) => {
@@ -1219,21 +1416,32 @@ export class VisitorCrowd {
           others.push(other);
         }
       }
-      visitor.update(dt, others, this.seats, blockedRooms);
+      visitor.update(dt, others, this.seats, blockedRooms, occupiedRooms);
+      // Keep `occupiedRooms` live mid-frame so two walkers reaching doorways on the same tick can't both claim a room.
+      const newlyClaimed = visitor.claimedRoom;
+      if (newlyClaimed) occupiedRooms.add(newlyClaimed);
     });
 
     // 2-pass symmetric hard separation solver (same floor only!) so NO two walkers ever overlap or pass inside each other.
     // Crucially: visitors entering/leaving a doctor chamber (`isPassingThroughDoor`) bypass the corridor ±5.9 X wall clamp
     // so they walk smoothly straight through the open sliding glass door instead of getting pinned outside!
     const MIN_GAP = 0.78;
-    const isWalker = (v: Visitor) => !v.isSeatedOrTransitioning && !v.isOnStairs && !v.isPassingThroughDoor;
+    const isCompanion = (idx: number) => {
+      const s = STARTS[idx];
+      return Boolean(s && s.kind !== 'exam' && s.followIndex !== undefined);
+    };
+    const isWalker = (v: Visitor, idx: number) =>
+      !v.isSeatedOrTransitioning &&
+      !v.isOnStairs &&
+      !v.isPassingThroughDoor &&
+      !(isCompanion(idx) && Math.abs(v.x) > 5.8);
     for (let pass = 0; pass < 2; pass += 1) {
       for (let i = 0; i < this.visitors.length; i += 1) {
         const a = this.visitors[i];
-        if (!isWalker(a)) continue;
+        if (!isWalker(a, i)) continue;
         for (let j = i + 1; j < this.visitors.length; j += 1) {
           const b = this.visitors[j];
-          if (!isWalker(b) || Math.abs(a.y - b.y) > 1.2) continue;
+          if (!isWalker(b, j) || Math.abs(a.y - b.y) > 1.2) continue;
           const dx = b.x - a.x;
           const dz = b.z - a.z;
           const gap = Math.hypot(dx, dz);
@@ -1251,14 +1459,9 @@ export class VisitorCrowd {
           a.x = Math.max(-5.9, Math.min(5.9, a.x));
           keepOutsideStairBox(a);
         }
+        keepOutsideDesks(a, a.floor);
         a.root.position.set(a.x, a.y, a.z);
       }
-    }
-
-    // Sync forearm bandage & rash spots with active bed exams.
-    const activeExams = this.getExamRooms();
-    for (const [code, group] of this.examSpotGroups) {
-      group.visible = activeExams.has(code);
     }
   }
 
@@ -1268,7 +1471,5 @@ export class VisitorCrowd {
     this.shadowGeometry.dispose();
     this.shadowMaterial.map?.dispose();
     this.shadowMaterial.dispose();
-    this.rashMaterial.dispose();
-    this.bandageMaterial.dispose();
   }
 }

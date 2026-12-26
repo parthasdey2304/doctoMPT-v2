@@ -38,8 +38,10 @@ const SEEDS: Seed[] = [
   ['stair-mid', 0, (STAIRCASE.startZ + STAIRCASE.endZ) / 2, 'stair', ['stair-bot', 'stair-top'], undefined, 0],
   ['stair-top', 0, STAIRCASE.endZ - 0.55, 'stair', ['stair-mid', '1f-landing'], undefined, 1],
   ['1f-landing', 0, -10.8, 'transit', ['stair-top', '1f-hall-w', '1f-hall-e'], undefined, 1],
-  ['1f-hall-w', -4.3, -10.8, 'transit', ['1f-landing', '1f-hall-301'], undefined, 1],
-  ['1f-hall-e', 4.3, -10.8, 'transit', ['1f-landing', '1f-hall-302'], undefined, 1],
+  ['1f-hall-w', -4.3, -10.8, 'transit', ['1f-landing', '1f-hall-301', '1f-lounge-w'], undefined, 1],
+  ['1f-hall-e', 4.3, -10.8, 'transit', ['1f-landing', '1f-hall-302', '1f-lounge-e'], undefined, 1],
+  ['1f-lounge-w', -4.85, -11.2, 'lounge', ['1f-hall-w'], { x: 0, z: -11.2 }, 1],
+  ['1f-lounge-e', 4.85, -11.2, 'lounge', ['1f-hall-e'], { x: 0, z: -11.2 }, 1],
 ];
 
 const hallSeeds: Seed[] = GROUND_ROOMS.flatMap((room): Seed[] => {

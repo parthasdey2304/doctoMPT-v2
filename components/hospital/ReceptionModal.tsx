@@ -23,7 +23,7 @@ export function ReceptionModal({ initialIntake, onSubmit, onClose }: ReceptionMo
   const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(initialIntake?.name ?? '');
   const [age, setAge] = useState(initialIntake?.age ?? '');
-  const [gender, setGender] = useState<'male' | 'female'>(initialIntake?.gender ?? 'male');
+  const [gender, setGender] = useState<'male' | 'female'>(initialIntake?.gender ?? 'female');
   const [symptoms, setSymptoms] = useState(initialIntake?.symptoms ?? '');
   const [override, setOverride] = useState<RoomCode | null>(null);
 

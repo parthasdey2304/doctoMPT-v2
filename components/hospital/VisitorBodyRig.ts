@@ -54,9 +54,9 @@ const HAND_Y = -WRIST - 0.016;
 const CLOTH = 0.006;
 const TRUNK_POWER = 2.25;
 /** How far the deltoid cap leans into the trapezius, so the shoulder slopes instead of ending in a ball. */
-const SHOULDER_LEAN = 0.034;
-/** Reach of the fillet between sleeve and torso, for the male arm. */
-const SHOULDER_FILLET = 0.055;
+const SHOULDER_LEAN = 0.044;
+/** Reach of the fillet between sleeve and torso, giving a smooth rounded shoulder even when arms lift onto armrests. */
+const SHOULDER_FILLET = 0.078;
 
 const HIP_BEND = [0.69, 0.945] as const;
 
@@ -195,26 +195,28 @@ class ShoulderJoin {
       }
     }
     const [mine, other] = gaps(at(far));
-    return at(far - 0.0015 * smoothstep(mine - other, 0, 0.1 * reach));
+    // Keep a gentle clean separation along the seam so sleeve and trunk triangles never z-fight or cross in a sawtooth V when raised.
+    const bias = own === 'trunk' ? -0.0022 : 0.0006;
+    return at(far + bias * smoothstep(mine - other, -0.04 * reach, 0.12 * reach));
   }
 
   /** Share of the arm bone. Sleeve and torso agree around the shoulder and part ways below the armpit. */
   armShare(p: THREE.Vector3, own: 'trunk' | 'sleeve'): number {
     const y = this.armY(p);
-    const joint = smoothstep(-y, -0.05, 0.05);
+    const joint = smoothstep(-y, -0.072, 0.048);
     if (joint <= 0) return 0;
-    const free = smoothstep(-y, 0.03, 0.11);
-    const nearer = smoothstep(this.trunkGap(p) - this.sleeveGap(p), -0.03, 0.03);
+    const free = smoothstep(-y, 0.018, 0.125);
+    const nearer = smoothstep(this.trunkGap(p) - this.sleeveGap(p), -0.045, 0.045);
     return joint * (own === 'sleeve' ? lerp(nearer, 1, free) : nearer * (1 - free));
   }
 
   private lean(y: number): number {
-    return SHOULDER_LEAN * smoothstep(y, -0.07, CAP_HEIGHT);
+    return SHOULDER_LEAN * smoothstep(y, -0.075, CAP_HEIGHT);
   }
 
   /** The fillet fades out into a natural fold under the arm, and before it reaches the collar. */
   private reachAt(y: number): number {
-    return this.reach * smoothstep(y, -0.11, -0.02) * (1 - smoothstep(y, 0.055, 0.085));
+    return this.reach * smoothstep(y, -0.125, -0.025) * (1 - smoothstep(y, 0.058, 0.092));
   }
 
   /** Approximate distance from the sleeve, negative inside. */

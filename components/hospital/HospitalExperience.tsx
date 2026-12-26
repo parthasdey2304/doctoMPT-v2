@@ -13,7 +13,7 @@ import { formatErrorMessage } from '@/lib/error-utils';
 import type { PrescriptionData } from '@/types/consultation';
 import type { HospitalDoctor, RoomCode } from './doctors-config';
 import { isTyping, type MoveKey } from './FirstPersonControls';
-import { createHospitalEngine, type HospitalEngine, type HospitalFrame, type HospitalPhase } from './HospitalEngine';
+import { createHospitalEngine, type HospitalEngine, type HospitalFrame, type HospitalPhase, type LockedDoorPrompt } from './HospitalEngine';
 import { HospitalHud } from './HospitalHud';
 import { HospitalLoadingScreen } from './HospitalLoadingScreen';
 import { HospitalMinimap, clampToRadar } from './HospitalMinimap';
@@ -26,7 +26,7 @@ import {
   resolveHospitalDoctorVoice,
 } from './hospital-consultation-helpers';
 import { RECEPTION, ROOMS, STAIRCASE, type SeatSpot, type TriggerZone, type Vec2 } from './hospital-layout';
-import { pickGazeCalloutLine, type GazeTarget, type GazeZone } from './gaze-callout';
+import { pickGazeCalloutLine, pickTouchCalloutLine, type GazeTarget, type GazeZone } from './gaze-callout';
 import { InRoomLiveBar } from './InRoomLiveBar';
 import type { PatientIntake } from './ReceptionModal';
 import type { StaffTarget } from './StaffCast';
@@ -99,6 +99,7 @@ export default function HospitalExperience() {
   const [isLookActive, setIsLookActive] = useState(false);
   const [staffTarget, setStaffTarget] = useState<StaffTarget | null>(null);
   const [seatPrompt, setSeatPrompt] = useState<SeatSpot | null>(null);
+  const [lockedDoorPrompt, setLockedDoorPrompt] = useState<LockedDoorPrompt | null>(null);
   const [playerSeat, setPlayerSeat] = useState<SeatSpot | null>(null);
   const [overlay, setOverlay] = useState<'reception' | 'chatModal' | 'rxModal' | null>(null);
   const [mapExpanded, setMapExpanded] = useState(false);
@@ -120,6 +121,7 @@ export default function HospitalExperience() {
   const [nurseToast, setNurseToast] = useState<{ roomCode: RoomCode; line: string } | null>(null);
   const gazeToastTimerRef = useRef<number | null>(null);
   const nurseToastTimerRef = useRef<number | null>(null);
+  const lockedDoorRef = useRef<LockedDoorPrompt | null>(null);
   const sendLivePromptRef = useRef<(prompt: string) => void>(() => {});
 
   useEffect(() => {
@@ -134,6 +136,9 @@ export default function HospitalExperience() {
   useEffect(() => {
     waypointRef.current = waypoint;
   }, [waypoint]);
+  useEffect(() => {
+    lockedDoorRef.current = lockedDoorPrompt;
+  }, [lockedDoorPrompt]);
 
   const effectiveIntake = patientIntake ?? WALK_IN;
   const activeDoctor =
@@ -188,7 +193,7 @@ export default function HospitalExperience() {
       const name = String(args.patient_name || '').trim() || 'Guest Patient';
       const age = String(args.patient_age || '').trim();
       const gender: 'male' | 'female' =
-        String(args.patient_gender || '').trim().toLowerCase() === 'female' ? 'female' : 'male';
+        String(args.patient_gender || '').trim().toLowerCase() === 'male' ? 'male' : 'female';
       const symptoms = String(args.symptoms || '').trim() || 'General consultation';
       const roomCode = normalizeRoomCode(args.room_code);
       const targetDoc = doctorByRoom(roomCode);
@@ -296,10 +301,8 @@ export default function HospitalExperience() {
     []
   );
 
-  const announceDoctorBusy = useCallback((doctor: HospitalDoctor) => {
-    const line = `The doctor is seeing another patient right now — please wait outside until they're finished.`;
-    setNurseToast({ roomCode: doctor.roomCode, line });
-    engineRef.current?.nurseSpeak(doctor.roomCode, 4.5);
+  const announceNurseLine = useCallback((roomCode: RoomCode, line: string) => {
+    setNurseToast({ roomCode, line });
     if (nurseToastTimerRef.current !== null) {
       window.clearTimeout(nurseToastTimerRef.current);
     }
@@ -324,10 +327,30 @@ export default function HospitalExperience() {
       }
     }
   }, []);
+
+  const announceNurseLineRef = useRef(announceNurseLine);
+  useEffect(() => {
+    announceNurseLineRef.current = announceNurseLine;
+  }, [announceNurseLine]);
+
+  const announceDoctorBusy = useCallback((doctor: HospitalDoctor) => {
+    const line = `The doctor is seeing another patient right now — please wait outside until they're finished.`;
+    engineRef.current?.nurseSpeak(doctor.roomCode, 4.5);
+    announceNurseLine(doctor.roomCode, line);
+  }, [announceNurseLine]);
   const announceDoctorBusyRef = useRef(announceDoctorBusy);
   useEffect(() => {
     announceDoctorBusyRef.current = announceDoctorBusy;
   }, [announceDoctorBusy]);
+
+  const announceCheckInBlocked = useCallback((doctor: HospitalDoctor) => {
+    const line = `Please register your name and gender at Reception first before entering.`;
+    announceNurseLine(doctor.roomCode, line);
+  }, [announceNurseLine]);
+  const announceCheckInBlockedRef = useRef(announceCheckInBlocked);
+  useEffect(() => {
+    announceCheckInBlockedRef.current = announceCheckInBlocked;
+  }, [announceCheckInBlocked]);
 
   // If a speaker woke us before standby finished connecting, deliver the wake prompt immediately once connected
   useEffect(() => {
@@ -755,6 +778,9 @@ export default function HospitalExperience() {
         silenceRef.current(false);
         announceDoctorBusyRef.current(doctor);
       },
+      onCheckInBlocked: (doctor) => {
+        announceCheckInBlockedRef.current(doctor);
+      },
       // Leaving a doctor's room -> return Gemini 4 Live to silent muted standby!
       onLeaveRoom: (roomCode) => {
         if (endedRoomRef.current === roomCode) endedRoomRef.current = null;
@@ -774,8 +800,14 @@ export default function HospitalExperience() {
           silenceRef.current(false);
         }
       },
-      onGazeCallout: (target: GazeTarget, gazeZone: GazeZone) => {
-        const line = pickGazeCalloutLine(gazeZone, target.kind);
+      onGazeCallout: (target: GazeTarget, gazeZone: GazeZone, isTouch?: boolean) => {
+        const line = isTouch
+          ? pickTouchCalloutLine(gazeZone, target.kind)
+          : pickGazeCalloutLine(gazeZone, target.kind);
+        if (target.kind === 'nurse' && target.roomCode) {
+          announceNurseLineRef.current(target.roomCode as RoomCode, line);
+          return;
+        }
         setGazeToast({ doctorName: target.name, line });
         if (gazeToastTimerRef.current !== null) {
           window.clearTimeout(gazeToastTimerRef.current);
@@ -800,6 +832,7 @@ export default function HospitalExperience() {
       },
       onStaffTarget: setStaffTarget,
       onSeatPrompt: setSeatPrompt,
+      onLockedDoorPrompt: setLockedDoorPrompt,
       onPlayerSeatChange: setPlayerSeat,
       // Clicking / right-clicking Receptionist wakes her live 3D voice (no popup!)
       onOpenReception: () => {
@@ -861,15 +894,38 @@ export default function HospitalExperience() {
     engineRef.current?.setWaypoint(waypoint);
   }, [waypoint]);
 
+  const hasCheckedIn = Boolean(
+    patientIntake?.name && patientIntake.name.trim() !== '' && patientIntake.name !== 'Guest Patient'
+  );
+
   useEffect(() => {
+    engineRef.current?.setCheckedIn(hasCheckedIn);
+  }, [hasCheckedIn]);
+
+  useEffect(() => {
+    // Gaze boundary default remains 'male' if unset; lying bed body defaults to 'female' as requested.
     engineRef.current?.setPatientGender(patientIntake?.gender === 'female' ? 'female' : 'male');
+    engineRef.current?.setPlayerBodyGender(patientIntake?.gender === 'male' ? 'male' : 'female');
   }, [patientIntake?.gender]);
+
+  const unlockLockedDoor = useCallback((roomCode: RoomCode) => {
+    setNurseToast((prev) => (prev?.roomCode === roomCode ? null : prev));
+    engineRef.current?.unlockLockedDoor(roomCode);
+  }, []);
 
   useEffect(() => {
     if (modalOpen) return undefined;
     const onKeyDown = (event: KeyboardEvent) => {
       if (isTyping(event.target)) return;
       const lower = event.key.toLowerCase();
+      // Pressing Q/q unlocks any locked doctor door (whether waiting for Reception check-in or privacy curtain closed).
+      if (lower === 'q' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        const prompt = lockedDoorRef.current;
+        if (!prompt) return;
+        event.preventDefault();
+        unlockLockedDoor(prompt.room.code);
+        return;
+      }
       // Stand up seamlessly from any sofa, chair, or exam bed on Space / movement / E.
       if (
         engineRef.current?.isPlayerSeated &&
@@ -897,7 +953,7 @@ export default function HospitalExperience() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [modalOpen]);
+  }, [modalOpen, unlockLockedDoor]);
 
   const closeOverlay = useCallback(() => setOverlay(null), []);
   const toggleMapExpanded = useCallback(() => setMapExpanded((open) => !open), []);
@@ -985,6 +1041,7 @@ export default function HospitalExperience() {
               : staffTarget
           }
           seatPrompt={modalOpen ? null : seatPrompt}
+          lockedDoorPrompt={modalOpen ? null : lockedDoorPrompt}
           playerSeat={modalOpen ? null : playerSeat}
           onSit={(seat) => engineRef.current?.sitOn(seat)}
           onStandUp={() => engineRef.current?.standUp()}
@@ -1017,9 +1074,11 @@ export default function HospitalExperience() {
         <div
           role="status"
           aria-live="polite"
-          className="pointer-events-none fixed inset-x-3 bottom-36 z-50 flex justify-center md:bottom-44"
+          className={`pointer-events-none fixed inset-x-3 z-50 flex justify-center ${
+            activeSpeaker !== 'none' ? 'bottom-44 md:bottom-40' : 'bottom-40 md:bottom-24'
+          }`}
         >
-          <div className="max-w-md rounded-2xl border border-pink-300/60 bg-pink-950/92 px-4 py-2.5 text-center text-sm font-medium text-pink-50 shadow-2xl backdrop-blur-md">
+          <div className="mb-2 max-w-md rounded-2xl border border-pink-300/60 bg-pink-950/92 px-4 py-2.5 text-center text-sm font-medium text-pink-50 shadow-2xl backdrop-blur-md">
             <span className="block text-[11px] font-bold tracking-wide text-pink-300 uppercase">
               Nurse · Room {nurseToast.roomCode}
             </span>
@@ -1031,9 +1090,11 @@ export default function HospitalExperience() {
       {gazeToast && overlay === null && (
         <div
           role="alert"
-          className="pointer-events-none fixed inset-x-3 bottom-36 z-50 flex justify-center md:bottom-44"
+          className={`pointer-events-none fixed inset-x-3 z-50 flex justify-center ${
+            activeSpeaker !== 'none' ? 'bottom-44 md:bottom-40' : 'bottom-40 md:bottom-24'
+          }`}
         >
-          <div className="max-w-md rounded-2xl border border-rose-400/50 bg-rose-950/92 px-4 py-2.5 text-center text-sm font-medium text-rose-50 shadow-2xl backdrop-blur-md">
+          <div className="mb-2 max-w-md rounded-2xl border border-rose-400/50 bg-rose-950/92 px-4 py-2.5 text-center text-sm font-medium text-rose-50 shadow-2xl backdrop-blur-md">
             <span className="block text-[11px] font-bold tracking-wide text-rose-300 uppercase">
               {gazeToast.doctorName}
             </span>

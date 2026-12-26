@@ -13,10 +13,12 @@ import type { HospitalDoctor, RoomCode } from './doctors-config';
 import { FirstPersonControls, type MoveKey } from './FirstPersonControls';
 import { FloorGuidePath } from './FloorGuidePath';
 import { GazeCalloutTracker, RECEPTIONIST_GAZE_TARGET, type GazeTarget, type GazeZone } from './gaze-callout';
+import { seatGynPatient } from './gynecology-chair';
 import type { RoomCurtain } from './RoomCurtain';
 import { NurseCast } from './NurseCast';
 import { SlidingGlassDoor } from './SlidingGlassDoor';
 import { StaffCast, type StaffTarget } from './StaffCast';
+import { VisitorBody } from './VisitorBodyRig';
 import { VisitorCrowd } from './VisitorCrowd';
 import { buildClinicWings, type FloorPerson, type RoomDoor } from './build-clinic-wings';
 import { buildExterior } from './build-exterior';
@@ -37,6 +39,11 @@ export interface HospitalFrame {
   doorAnchor: { x: number; y: number } | null;
 }
 
+export interface LockedDoorPrompt {
+  room: HospitalRoom;
+  reason: 'privacy' | 'checkin';
+}
+
 export interface HospitalCallbacks {
   onReady: () => void;
   onError: () => void;
@@ -55,12 +62,16 @@ export interface HospitalCallbacks {
   onOpenReception: () => void;
   /** The camera has settled into the patient's seat. */
   onOpenConsultation: (doctor: HospitalDoctor) => void;
-  /** Player stared at a female doctor's or receptionist's chest or lower torso/back (male patients only). */
-  onGazeCallout?: (target: GazeTarget, zone: GazeZone) => void;
+  /** Player stared at or right-clicked a female doctor's, receptionist's, or nurse's chest or lower torso/back. */
+  onGazeCallout?: (target: GazeTarget, zone: GazeZone, isTouch?: boolean) => void;
   /** Unoccupied sofa, chair, or exam bed within reach of the player. */
   onSeatPrompt?: (seat: SeatSpot | null) => void;
   /** Fires when the player enters or clicks a busy doctor's chamber so the nurse asks them to wait outside. */
   onDoctorBusy?: (doctor: HospitalDoctor) => void;
+  /** Fires when the player approaches a locked doctor door before checking in at Reception. */
+  onCheckInBlocked?: (doctor: HospitalDoctor) => void;
+  /** Fires when the player stands outside a locked room door (can unlock with Q). */
+  onLockedDoorPrompt?: (prompt: LockedDoorPrompt | null) => void;
   /** Fires whenever the player sits down on a seat/bed or stands back up. */
   onPlayerSeatChange?: (seat: SeatSpot | null) => void;
   onFrame: (frame: HospitalFrame) => void;
@@ -108,10 +119,19 @@ export class HospitalEngine {
   private consultingRoom: HospitalRoom | null = null;
   private nearbySeat: SeatSpot | null = null;
   private activeSeat: SeatSpot | null = null;
+  private lockedDoorPrompt: LockedDoorPrompt | null = null;
+  private readonly forcedEntryRooms = new Set<RoomCode>();
+  private checkedIn = false;
+  private checkInBlockCooldown = 0;
   private staffTarget: StaffTarget | null = null;
   private hovering = false;
   private inputLocked = false;
   private patientGender: 'male' | 'female' = 'male';
+  /** Gender for the visible clothed first-person body when lying on an exam bed (defaults to 'female'). */
+  private playerBodyGender: 'male' | 'female' = 'female';
+  private playerBody: VisitorBody | null = null;
+  private playerBodyBuiltKey: string | null = null;
+  private playerBodyExtraCleanup: (() => void) | null = null;
   private disposed = false;
   private lastTime = 0;
 
@@ -209,6 +229,79 @@ export class HospitalEngine {
     this.patientGender = gender;
   }
 
+  /** Unlocks doctor chamber entry automatically once the patient gives their name at Reception. */
+  setCheckedIn(checkedIn: boolean): void {
+    this.checkedIn = checkedIn;
+    if (checkedIn && this.lockedDoorPrompt?.reason === 'checkin') {
+      this.lockedDoorPrompt = null;
+      this.callbacks.onLockedDoorPrompt?.(null);
+    }
+  }
+
+  /** Sets the clothed first-person body gender shown when lying on an exam bed (defaults to 'female'). */
+  setPlayerBodyGender(gender: 'male' | 'female'): void {
+    if (this.playerBodyGender === gender) return;
+    this.playerBodyGender = gender;
+    if (this.activeSeat?.kind === 'bed') {
+      this.showPlayerBodyOnBed(this.activeSeat);
+    }
+  }
+
+  private ensurePlayerBody(isGyn: boolean, floorY: number): VisitorBody {
+    const key = `${this.playerBodyGender}-${isGyn ? 'gyn' : 'std'}`;
+    if (this.playerBody && this.playerBodyBuiltKey === key) {
+      return this.playerBody;
+    }
+    if (this.playerBody) {
+      this.playerBodyExtraCleanup?.();
+      this.playerBodyExtraCleanup = null;
+      this.playerBody.dispose();
+      this.playerBody = null;
+    }
+    const colors = this.playerBodyGender === 'female'
+      ? { skin: 0xc8926b, hair: 0x1c1412, top: 0x0f766e, bottom: 0x1e293b, shoe: 0xf1f5f9 }
+      : { skin: 0xb9825c, hair: 0x1c1512, top: 0x2563eb, bottom: 0x334155, shoe: 0x1e1b18 };
+    const body = new VisitorBody(this.playerBodyGender, colors, false);
+    if (isGyn) {
+      this.playerBodyExtraCleanup = seatGynPatient(body, this.playerBodyGender, colors.skin, floorY);
+    }
+    // Hide the head mesh so the first-person camera resting on the pillow never clips inside the face.
+    body.head.scale.setScalar(0.0001);
+    body.root.visible = false;
+    this.scene.add(body.root);
+    this.playerBody = body;
+    this.playerBodyBuiltKey = key;
+    return body;
+  }
+
+  private showPlayerBodyOnBed(seat: SeatSpot): void {
+    const room = seat.roomCode ? ROOMS.find((r) => r.code === seat.roomCode) : null;
+    if (!room) return;
+    const isGyn = room.code === '103';
+    const body = this.ensurePlayerBody(isGyn, room.floorY);
+    if (isGyn) {
+      body.root.visible = true;
+      return;
+    }
+    body.root.rotation.order = 'XYZ';
+    body.root.position.set(room.couch.x, room.floorY + 0.81, room.couch.z + 0.8);
+    body.root.rotation.set(-Math.PI / 2, 0, 0);
+    body.pelvis.rotation.set(0, 0, 0);
+    body.chest.rotation.set(0, 0, 0);
+    for (const i of [0, 1] as const) {
+      const side = i === 0 ? -1 : 1;
+      body.thighs[i].rotation.order = 'XYZ';
+      body.thighs[i].rotation.set(0, 0, 0);
+      body.shins[i].rotation.set(0, 0, 0);
+      body.feet[i].rotation.set(0.25, 0, 0);
+      body.arms[i].rotation.set(0, 0, side * 0.14);
+      body.forearms[i].rotation.set(-0.14, 0, 0);
+    }
+    body.plantFeet();
+    body.pelvis.position.x = 0;
+    body.root.visible = true;
+  }
+
   /** Floor route strip is disabled across all devices; reserves the assigned room so it stays empty for the player. */
   setWaypoint(roomCode: RoomCode | null): void {
     this.guide.clear();
@@ -241,6 +334,9 @@ export class HospitalEngine {
       new THREE.Vector3(seat.eye.x, seat.eye.y, seat.eye.z),
       new THREE.Vector3(seat.lookAt.x, seat.lookAt.y, seat.lookAt.z),
     );
+    if (seat.kind === 'bed') {
+      this.showPlayerBodyOnBed(seat);
+    }
     this.callbacks.onSeatPrompt?.(null);
     this.callbacks.onPlayerSeatChange?.(seat);
   }
@@ -250,6 +346,7 @@ export class HospitalEngine {
     if (!this.activeSeat) return;
     const standPos = this.activeSeat.standPos;
     this.activeSeat = null;
+    if (this.playerBody) this.playerBody.root.visible = false;
     this.controls.position.x = standPos.x;
     this.controls.position.z = standPos.z;
     this.callbacks.onPlayerSeatChange?.(null);
@@ -290,6 +387,15 @@ export class HospitalEngine {
 
   nurseStopSpeaking(roomCode: RoomCode): void {
     this.nurses.stopSpeaking(roomCode);
+  }
+
+  /** Lets the player step inside a privacy-curtained or check-in-gated chamber after pressing Q. */
+  unlockLockedDoor(roomCode: RoomCode): void {
+    this.forcedEntryRooms.add(roomCode);
+    if (this.lockedDoorPrompt?.room.code === roomCode) {
+      this.lockedDoorPrompt = null;
+      this.callbacks.onLockedDoorPrompt?.(null);
+    }
   }
 
   /** Seats the camera across the desk from the room's doctor, then opens the consultation. */
@@ -337,6 +443,10 @@ export class HospitalEngine {
     this.guide.clear();
     this.staff.dispose();
     this.nurses.dispose();
+    this.playerBodyExtraCleanup?.();
+    this.playerBodyExtraCleanup = null;
+    this.playerBody?.dispose();
+    this.playerBody = null;
     disposeScene(this.scene);
     this.environment.dispose();
     this.renderer.dispose();
@@ -378,10 +488,36 @@ export class HospitalEngine {
     this.entrance.update(dt, groundPeople);
     const player3D: FloorPerson = { x: player.x, z: player.z, y: this.controls.floorY };
     const doorPeople: FloorPerson[] = [player3D, ...this.crowd.visitors];
-    for (const door of this.roomDoors) {
-      const curtain = this.curtains.find((c) => c.roomCode === door.collider.id.slice(0, 3));
-      door.update(dt, doorPeople, Boolean(curtain && curtain.currentProgress > 0.15));
+    if (this.checkInBlockCooldown > 0) {
+      this.checkInBlockCooldown = Math.max(0, this.checkInBlockCooldown - dt);
     }
+    for (const door of this.roomDoors) {
+      const code = door.collider.id.slice(0, 3) as RoomCode;
+      const curtain = this.curtains.find((c) => c.roomCode === code);
+      const privacyLocked = Boolean(curtain && curtain.currentProgress > 0.15);
+      const checkInLocked = !this.checkedIn;
+      const anyLocked = privacyLocked || checkInLocked;
+      if (this.forcedEntryRooms.has(code)) {
+        const room = ROOMS.find((r) => r.code === code);
+        const inside = room ? (room.side === -1 ? player.x < room.door.x : player.x > room.door.x) : false;
+        const farAway =
+          !room ||
+          Math.abs((player3D.y ?? 0) - room.floorY) > 1.8 ||
+          Math.hypot(player.x - room.door.x, player.z - room.door.z) > 3.6;
+        if (!anyLocked || (!inside && farAway)) {
+          this.forcedEntryRooms.delete(code);
+        }
+      }
+      const unlocked = this.forcedEntryRooms.has(code);
+      door.update(
+        dt,
+        doorPeople,
+        privacyLocked,
+        unlocked ? player3D : null,
+        checkInLocked && !unlocked ? player3D : null,
+      );
+    }
+    this.updateLockedDoorPrompt(player3D);
 
     // Nurses physically walk to the curtain track & pull curtains closed/open; doctors stand at bedside during exams.
     const examRooms = this.crowd.getExamRooms();
@@ -517,10 +653,57 @@ export class HospitalEngine {
   private readonly handleClick = (ndc: THREE.Vector2) => {
     if (!this.isIdle) return;
     this.raycaster.setFromCamera(ndc, this.camera);
+    // Right-clicking a chamber nurse's chest or lower torso/back triggers her firm boundary reaction.
+    const nurseHit = this.nurses.pickTouchZone(this.raycaster);
+    if (nurseHit) {
+      this.nurses.speak(nurseHit.roomCode, 4.5);
+      this.callbacks.onGazeCallout?.(
+        { id: `nurse-${nurseHit.roomCode}`, name: `Nurse · Room ${nurseHit.roomCode}`, gender: 'female', kind: 'nurse', roomCode: nurseHit.roomCode },
+        nurseHit.zone,
+        true,
+      );
+      return;
+    }
     const target = this.staff.pick(this.controls.position, this.controls.floorY, this.raycaster);
-    if (target) this.engage(target);
-    else if (!this.hitsEntrance(ndc)) return;
-    else if (this.phase === 'outside') this.enter();
+    if (target) {
+      // Right-clicking a female doctor's chest or lower torso/back along her spine axis triggers her boundary reaction.
+      if (target.kind === 'doctor' && target.room.doctor.gender === 'female') {
+        const rig = this.staff.doctorRig(target.room.code);
+        const { origin, direction } = this.raycaster.ray;
+        const dirLenSq = direction.x * direction.x + direction.z * direction.z;
+        if (rig && dirLenSq > 1e-4) {
+          const pos = rig.object.position;
+          const t = ((pos.x - origin.x) * direction.x + (pos.z - origin.z) * direction.z) / dirLenSq;
+          const radial = Math.hypot(origin.x + direction.x * t - pos.x, origin.z + direction.z * t - pos.z);
+          if (t >= 0.25 && t <= 8 && radial <= 0.34) {
+            const scale = BODY_SHAPES.female.height / SCULPT_HEIGHT;
+            const sculptY = (origin.y + direction.y * t - pos.y) / scale;
+            const touchZone: GazeZone | null =
+              sculptY >= 1.06 && sculptY <= 1.44
+                ? 'chest'
+                : sculptY >= 0.64 && sculptY < 1.06
+                  ? 'lower'
+                  : null;
+            if (touchZone) {
+              const gazeTarget: GazeTarget = {
+                id: target.room.doctor.id,
+                name: target.room.doctor.name,
+                gender: 'female',
+                kind: 'doctor',
+                roomCode: target.room.doctor.roomCode,
+              };
+              this.staff.facePlayer(gazeTarget, 5.5);
+              this.callbacks.onGazeCallout?.(gazeTarget, touchZone, true);
+              return;
+            }
+          }
+        }
+      }
+      this.engage(target);
+      return;
+    }
+    if (!this.hitsEntrance(ndc)) return;
+    if (this.phase === 'outside') this.enter();
     else this.entrance.trigger(3);
   };
 
@@ -546,9 +729,14 @@ export class HospitalEngine {
   private updateSeatPrompt(player: Vec2): void {
     let closest: SeatSpot | null = null;
     if (this.isIdle && !this.activeSeat && this.phase === 'inside') {
+      const occupiedSeats = this.crowd.getOccupiedSeatIds();
+      const examRooms = this.crowd.getExamRooms();
       let bestDist = Infinity;
       for (const spot of SEAT_SPOTS) {
         if (spot.floor !== this.floor) continue;
+        // Never show "Lie on Exam Bed [E]" when a patient is already occupying that bed/chair!
+        if (spot.kind === 'bed' && spot.roomCode && examRooms.has(spot.roomCode)) continue;
+        if (occupiedSeats.has(spot.id)) continue;
         const maxReach = spot.kind === 'bed' ? 1.85 : 1.55;
         const d = Math.hypot(player.x - spot.anchor.x, player.z - spot.anchor.z);
         if (d > maxReach || d >= bestDist) continue;
@@ -565,6 +753,40 @@ export class HospitalEngine {
     if (closest === this.nearbySeat) return;
     this.nearbySeat = closest;
     this.callbacks.onSeatPrompt?.(closest);
+  }
+
+  private updateLockedDoorPrompt(player: FloorPerson): void {
+    let closest: LockedDoorPrompt | null = null;
+    if (this.isIdle && !this.activeSeat && this.phase === 'inside') {
+      let bestDist = Infinity;
+      for (const room of ROOMS) {
+        if (this.forcedEntryRooms.has(room.code)) continue;
+        const curtain = this.curtains.find((c) => c.roomCode === room.code);
+        const privacyLocked = Boolean(curtain && curtain.currentProgress > 0.15);
+        const checkInLocked = !this.checkedIn;
+        if (!privacyLocked && !checkInLocked) continue;
+        if (Math.abs((player.y ?? 0) - room.floorY) >= 1.8) continue;
+        const inside = room.side === -1 ? player.x < room.door.x : player.x > room.door.x;
+        if (inside) continue;
+        const d = Math.hypot(player.x - room.door.x, player.z - room.door.z);
+        if (d > 2.4 || d >= bestDist) continue;
+        bestDist = d;
+        closest = { room, reason: privacyLocked ? 'privacy' : 'checkin' };
+      }
+    }
+    if (
+      closest?.room.code === this.lockedDoorPrompt?.room.code &&
+      closest?.reason === this.lockedDoorPrompt?.reason
+    ) {
+      return;
+    }
+    this.lockedDoorPrompt = closest;
+    if (closest && closest.reason === 'checkin' && this.checkInBlockCooldown <= 0) {
+      this.checkInBlockCooldown = 6;
+      this.nurses.blockPlayerAtDoor(closest.room.code, 4.6);
+      this.callbacks.onCheckInBlocked?.(closest.room.doctor);
+    }
+    this.callbacks.onLockedDoorPrompt?.(closest);
   }
 
   private updateGazeCallout(dt: number): void {

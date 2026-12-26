@@ -5,6 +5,7 @@ import Link from 'next/link';
 import type { ReactNode, Ref } from 'react';
 import type { HospitalDoctor } from './doctors-config';
 import type { MoveKey } from './FirstPersonControls';
+import type { LockedDoorPrompt } from './HospitalEngine';
 import { EXAM_SCENARIOS, type SeatSpot, type TriggerZone } from './hospital-layout';
 import { MovementPad } from './MovementPad';
 import { MobileJoystick } from './MobileJoystick';
@@ -26,6 +27,8 @@ interface HospitalHudProps {
   isLookActive?: boolean;
   /** Nearest unoccupied sofa, chair, or exam bed within reach. */
   seatPrompt?: SeatSpot | null;
+  /** Locked room door in front of the player. */
+  lockedDoorPrompt?: LockedDoorPrompt | null;
   /** Currently occupied seat or exam bed (shows Stand Up pill & exam status). */
   playerSeat?: SeatSpot | null;
   onSit?: (seat: SeatSpot) => void;
@@ -44,7 +47,8 @@ interface HospitalHudProps {
 }
 
 export function HospitalHud({
-  zone, destination, staffTarget, seatPrompt = null, playerSeat = null,
+  zone, destination, staffTarget, seatPrompt = null, lockedDoorPrompt = null,
+  playerSeat = null,
   onSit, onStandUp, isLookActive = false, hasLiveBar = false,
   arrowSlotRef, arrowRotRef, arrowDistRef,
   minimap, onClearWaypoint, onInteract, onMove, onJoystick,
@@ -140,10 +144,10 @@ export function HospitalHud({
       )}
 
       {playerSeat && onStandUp && (
-        <div className="pointer-events-none absolute inset-x-3 top-24 z-30 flex flex-col items-center gap-2 sm:top-20">
+        <div className="pointer-events-none absolute inset-x-3 top-24 z-30 flex flex-col items-center gap-2 sm:top-20 md:inset-x-auto md:top-20 md:right-5 md:items-end">
           {playerSeat.kind === 'bed' && playerSeat.roomCode && (
-            <div className="max-w-md rounded-2xl border border-teal-400/40 bg-slate-950/90 px-4 py-2 text-center text-xs text-teal-50 shadow-xl backdrop-blur-md">
-              <span className="block font-bold tracking-wide text-teal-300 uppercase">
+            <div className="w-full max-w-[224px] rounded-2xl border border-teal-400/40 bg-slate-950/90 px-3.5 py-4 text-center text-xs leading-relaxed text-teal-50 shadow-xl backdrop-blur-md">
+              <span className="mb-1.5 block font-bold tracking-wide text-teal-300 uppercase">
                 Privacy Curtains Closed · {EXAM_SCENARIOS[playerSeat.roomCode].title}
               </span>
               {EXAM_SCENARIOS[playerSeat.roomCode].detail}
@@ -159,12 +163,30 @@ export function HospitalHud({
         </div>
       )}
 
-      {!playerSeat && seatPrompt && onSit && (
-        <div className="pointer-events-none fixed inset-x-3 bottom-40 z-50 flex justify-center md:bottom-36">
+      {!playerSeat && lockedDoorPrompt && (
+        <div
+          className={`pointer-events-none fixed inset-x-3 z-40 flex justify-center ${
+            hasLiveBar ? 'bottom-28 md:bottom-24' : 'bottom-24 md:bottom-6'
+          }`}
+        >
+          <div className="my-1 flex min-h-10 items-center gap-2 rounded-full bg-slate-950/90 px-4 py-2 text-xs font-semibold text-white shadow-xl ring-1 ring-white/20 backdrop-blur-sm">
+            {lockedDoorPrompt.reason === 'checkin'
+              ? `Please register at Reception before entering Room ${lockedDoorPrompt.room.code}`
+              : `Room ${lockedDoorPrompt.room.code} — Exam in Progress (Please wait outside)`}
+          </div>
+        </div>
+      )}
+
+      {!playerSeat && !lockedDoorPrompt && seatPrompt && onSit && (
+        <div
+          className={`pointer-events-none fixed inset-x-3 z-40 flex justify-center ${
+            hasLiveBar ? 'bottom-28 md:bottom-24' : 'bottom-24 md:bottom-6'
+          }`}
+        >
           <button
             type="button"
             onClick={() => onSit(seatPrompt)}
-            className="pointer-events-auto flex min-h-10 cursor-pointer items-center gap-2 rounded-full bg-teal-700/95 px-4 py-2 text-xs font-semibold text-white shadow-xl ring-1 ring-white/25 backdrop-blur-sm hover:bg-teal-600"
+            className="pointer-events-auto my-1 flex min-h-10 cursor-pointer items-center gap-2 rounded-full bg-teal-700/95 px-4 py-2 text-xs font-semibold text-white shadow-xl ring-1 ring-white/25 backdrop-blur-sm hover:bg-teal-600"
           >
             {seatPrompt.label} [E]
           </button>
