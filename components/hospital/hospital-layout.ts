@@ -251,6 +251,14 @@ function loungeSide(s: -1 | 1): FurnitureItem[] {
 
 export const FURNITURE: readonly FurnitureItem[] = [...loungeSide(-1), ...loungeSide(1)];
 
+/** Waiting-area sofas & plants flanking both sides of the First Floor gallery outside Rooms 301 & 302. */
+export const FIRST_FLOOR_FURNITURE: readonly FurnitureItem[] = [
+  { type: 'sofa', x: -5.92, z: -11.2, rotY: Math.PI / 2, sizeX: 0.85, sizeZ: 2.1 },
+  { type: 'sofa', x: 5.92, z: -11.2, rotY: -Math.PI / 2, sizeX: 0.85, sizeZ: 2.1 },
+  { type: 'plant', x: -5.85, z: -13.15, rotY: 1, sizeX: 0.55, sizeZ: 0.55 },
+  { type: 'plant', x: 5.85, z: -13.15, rotY: 2, sizeX: 0.55, sizeZ: 0.55 },
+];
+
 /* ----------------------------------------------------------- Seat spots */
 
 export interface SeatSpot {
@@ -312,6 +320,20 @@ function buildSeatSpots(): SeatSpot[] {
         anchor: { x: s * 9.7, z: 12.55 },
       },
     );
+    // First-floor waiting sofas flanking both sides of the gallery outside Rooms 301 & 302.
+    for (const [key, dz] of [['n', -0.6], ['m', 0], ['s', 0.6]] as const) {
+      spots.push({
+        id: `1f-sofa-${tag}-${key}`,
+        kind: 'sofa',
+        label: 'Sit on Sofa',
+        floor: 1,
+        floorY: FIRST_FLOOR_Y,
+        eye: { x: s * 5.83, y: FIRST_FLOOR_Y + 1.12, z: -11.2 + dz },
+        lookAt: { x: 0, y: FIRST_FLOOR_Y + 1.2, z: -11.2 + dz },
+        standPos: { x: s * 4.95, z: -11.2 + dz },
+        anchor: { x: s * 5.38, z: -11.2 + dz },
+      });
+    }
   }
   for (const room of ROOMS) {
     room.chairs.forEach((chair, idx) => {
@@ -328,18 +350,36 @@ function buildSeatSpots(): SeatSpot[] {
         anchor: { x: chair.x, z: chair.z },
       });
     });
-    spots.push({
-      id: `room-${room.code}-bed`,
-      kind: 'bed',
-      label: 'Lie on Exam Bed',
-      floor: room.floor,
-      floorY: room.floorY,
-      roomCode: room.code,
-      eye: { x: room.couch.x, y: room.floorY + 1.06, z: room.couch.z - 0.55 },
-      lookAt: { x: room.couch.x + room.facing * 1.15, y: room.floorY + 1.4, z: room.couch.z },
-      standPos: { x: room.couch.x + room.facing * 0.95, z: room.couch.z + (room.side === -1 ? -0.95 : 0.95) },
-      anchor: { x: room.couch.x + room.facing * 0.65, z: room.couch.z },
-    });
+    if (room.code === '103') {
+      // Room 103 Gynecology: player sits reclined in the modern exam chair (headrest on LEFT/+Z side)
+      spots.push({
+        id: 'room-103-bed',
+        kind: 'bed',
+        label: 'Sit in Exam Chair',
+        floor: room.floor,
+        floorY: room.floorY,
+        roomCode: room.code,
+        // Positioned cleanly above & forward of the reclined collar/chest so the camera never clips inside the torso.
+        eye: { x: -13.45, y: room.floorY + 1.52, z: -9.94 },
+        lookAt: { x: -13.45, y: room.floorY + 1.02, z: -10.9 },
+        standPos: { x: -12.55, z: -10.35 },
+        anchor: { x: -12.68, z: -10.35 },
+      });
+    } else {
+      spots.push({
+        id: `room-${room.code}-bed`,
+        kind: 'bed',
+        label: 'Lie on Exam Bed',
+        floor: room.floor,
+        floorY: room.floorY,
+        roomCode: room.code,
+        eye: { x: room.couch.x, y: room.floorY + 1.06, z: room.couch.z - 0.55 },
+        // Tilt slightly downward along the exam bed so the player immediately sees their own clothed body & legs.
+        lookAt: { x: room.couch.x, y: room.floorY + 0.84, z: room.couch.z + 0.65 },
+        standPos: { x: room.couch.x + room.facing * 0.95, z: room.couch.z + (room.side === -1 ? -0.95 : 0.95) },
+        anchor: { x: room.couch.x + room.facing * 0.65, z: room.couch.z },
+      });
+    }
   }
   return spots;
 }
@@ -418,7 +458,8 @@ export const FURNITURE_COLLIDERS: readonly Collider[] = [
     around(`${r.code}-desk`, r.desk, 0.8, 1.9, 0.76),
     around(`${r.code}-doctor`, r.doctorSpot, 0.5, 0.6, 1.7),
     ...(r.doctorSeated ? [] : [around(`${r.code}-office-chair`, r.officeChair, 0.6, 0.6, 1.1)]),
-    around(`${r.code}-couch`, r.couch, 0.75, 1.95, 0.7),
+    around(`${r.code}-couch`, r.code === '103' ? { x: -13.45, z: -10.35 } : r.couch, r.code === '103' ? 0.9 : 0.75, r.code === '103' ? 1.35 : 1.95, 0.7),
+    ...(r.code === '103' ? [around('103-trolley', { x: -12.58, z: -11.34 }, 0.6, 0.44, 0.88)] : []),
     around(`${r.code}-cupboard`, r.cupboard, 1.08, 0.42, 1.95),
     ...r.chairs.map((c, i) => around(`${r.code}-chair-${i}`, c, 0.5, 0.5, 0.85)),
   ]),
@@ -457,14 +498,16 @@ export const FIRST_FLOOR_WALL_COLLIDERS: readonly Collider[] = [
   ...FIRST_FLOOR_ROOMS.flatMap(roomGlass),
 ];
 
-export const FIRST_FLOOR_FURNITURE_COLLIDERS: readonly Collider[] = FIRST_FLOOR_ROOMS.flatMap((r) => [
+export const FIRST_FLOOR_FURNITURE_COLLIDERS: readonly Collider[] = [
+  ...FIRST_FLOOR_FURNITURE.map((f, i) => around(`1f-${f.type}-${i}`, f, f.sizeX, f.sizeZ, 0.85, 1)),
+  ...FIRST_FLOOR_ROOMS.flatMap((r) => [
   around(`${r.code}-desk`, r.desk, 0.8, 1.9, 0.76, 1),
   around(`${r.code}-doctor`, r.doctorSpot, 0.5, 0.6, 1.7, 1),
   ...(r.doctorSeated ? [] : [around(`${r.code}-office-chair`, r.officeChair, 0.6, 0.6, 1.1, 1)]),
   around(`${r.code}-couch`, r.couch, 0.75, 1.95, 0.7, 1),
   around(`${r.code}-cupboard`, r.cupboard, 1.08, 0.42, 1.95, 1),
   ...r.chairs.map((c, i) => around(`${r.code}-chair-${i}`, c, 0.5, 0.5, 0.85, 1)),
-]);
+])];
 
 export const FIRST_FLOOR_COLLIDERS: readonly Collider[] = [
   ...FIRST_FLOOR_WALL_COLLIDERS,

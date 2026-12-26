@@ -11,7 +11,7 @@ export interface GazeTarget {
   id: string;
   name: string;
   gender: 'male' | 'female';
-  kind: 'doctor' | 'reception';
+  kind: 'doctor' | 'reception' | 'nurse';
   roomCode?: string;
 }
 
@@ -50,18 +50,57 @@ const RECEPTION_LOWER_LINES: readonly string[] = [
   "Excuse me, that's really inappropriate. Keep your eyes up and tell me which department you need.",
 ];
 
-export function pickGazeCalloutLine(
+const NURSE_CHEST_LINES: readonly string[] = [
+  "Stop touching me right now — keep your hands to yourself or I will ask security to escort you out!",
+  "Hey! Back off and stop clicking on my chest, that is completely unacceptable.",
+];
+
+const NURSE_LOWER_LINES: readonly string[] = [
+  "Excuse me — stop touching me! Keep your hands off or you will have to leave this clinic.",
+  "Back off right now! Don't touch hospital staff like that.",
+];
+
+const DOCTOR_TOUCH_CHEST_LINES: readonly string[] = [
+  "Stop touching me right now! Keep your hands off my chest or I will not see you today.",
+  "Excuse me — that is completely inappropriate. Stop clicking on me or I will end this consultation.",
+];
+
+const DOCTOR_TOUCH_LOWER_LINES: readonly string[] = [
+  "Stop touching me right now! Back off immediately or I will refuse to see you.",
+  "Hey! Keep your hands off me — behave respectfully or leave my office.",
+];
+
+export function pickTouchCalloutLine(
   zone: GazeZone,
-  kind: 'doctor' | 'reception' = 'doctor',
+  kind: 'doctor' | 'reception' | 'nurse',
 ): string {
   const pool =
-    kind === 'reception'
+    kind === 'nurse'
       ? zone === 'chest'
-        ? RECEPTION_CHEST_LINES
-        : RECEPTION_LOWER_LINES
+        ? NURSE_CHEST_LINES
+        : NURSE_LOWER_LINES
       : zone === 'chest'
-        ? DOCTOR_CHEST_LINES
-        : DOCTOR_LOWER_LINES;
+        ? DOCTOR_TOUCH_CHEST_LINES
+        : DOCTOR_TOUCH_LOWER_LINES;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+export function pickGazeCalloutLine(
+  zone: GazeZone,
+  kind: 'doctor' | 'reception' | 'nurse' = 'doctor',
+): string {
+  const pool =
+    kind === 'nurse'
+      ? zone === 'chest'
+        ? NURSE_CHEST_LINES
+        : NURSE_LOWER_LINES
+      : kind === 'reception'
+        ? zone === 'chest'
+          ? RECEPTION_CHEST_LINES
+          : RECEPTION_LOWER_LINES
+        : zone === 'chest'
+          ? DOCTOR_CHEST_LINES
+          : DOCTOR_LOWER_LINES;
   return pool[Math.floor(Math.random() * pool.length)];
 }
 

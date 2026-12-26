@@ -5,13 +5,14 @@
  * begins, then pulls it open again as soon as the doctor finishes checking the patient.
  */
 import * as THREE from 'three';
-import { makeNurseLook } from './DoctorBodyProfiles';
+import { BODY_SHAPES, SCULPT_HEIGHT, makeNurseLook } from './DoctorBodyProfiles';
 import { DoctorRig3D } from './DoctorRig3D';
 import type { RoomCode } from './doctors-config';
+import type { GazeZone } from './gaze-callout';
 import { ROOMS, type HospitalRoom } from './hospital-layout';
 import type { RoomCurtain } from './RoomCurtain';
 
-type NurseState = 'idle' | 'to-curtain' | 'pulling' | 'returning';
+type NurseState = 'idle' | 'to-curtain' | 'pulling' | 'blocking' | 'returning';
 
 const RUG_TOP = 0.022;
 /** Calm, unhurried clinical walking pace and slow deliberate curtain pull (~5.2s across the full glass wall). */
@@ -29,6 +30,7 @@ interface ChamberNurse {
   state: NurseState;
   pullTarget: 0 | 1;
   speakTimer: number;
+  blockTimer: number;
 }
 
 export class NurseCast {
@@ -60,6 +62,7 @@ export class NurseCast {
         state: 'idle',
         pullTarget: curtain.currentProgress > 0.5 ? 1 : 0,
         speakTimer: 0,
+        blockTimer: 0,
       });
     });
   }
@@ -70,11 +73,52 @@ export class NurseCast {
     if (nurse) nurse.speakTimer = duration;
   }
 
+  /** Walks the room's nurse right inside the glass doorway to politely stop an unregistered player. */
+  blockPlayerAtDoor(roomCode: RoomCode, duration = 4.6): void {
+    const nurse = this.nurses.find((n) => n.room.code === roomCode);
+    if (!nurse) return;
+    nurse.speakTimer = duration;
+    nurse.blockTimer = duration;
+    if (nurse.state === 'idle' || nurse.state === 'returning') {
+      nurse.state = 'blocking';
+    }
+  }
+
   stopSpeaking(roomCode: RoomCode): void {
     const nurse = this.nurses.find((n) => n.room.code === roomCode);
     if (!nurse) return;
     nurse.speakTimer = 0;
+    nurse.blockTimer = 0;
     nurse.rig.setMouthPose({ open: 0, round: 0, energy: 0 });
+  }
+
+  /** Checks if a right-click ray strikes a chamber nurse's chest or lower torso/back along her spine axis. */
+  pickTouchZone(raycaster: THREE.Raycaster, maxDistance = 8): { roomCode: RoomCode; zone: GazeZone } | null {
+    const scale = BODY_SHAPES.female.height / SCULPT_HEIGHT;
+    const { origin, direction } = raycaster.ray;
+    const dirLenSq = direction.x * direction.x + direction.z * direction.z;
+    if (dirLenSq < 1e-4) return null;
+
+    let bestDist = maxDistance;
+    let best: { roomCode: RoomCode; zone: GazeZone } | null = null;
+    for (const nurse of this.nurses) {
+      const pos = nurse.rig.object.position;
+      const t = ((pos.x - origin.x) * direction.x + (pos.z - origin.z) * direction.z) / dirLenSq;
+      if (t < 0.25 || t > bestDist) continue;
+      const hitX = origin.x + direction.x * t;
+      const hitY = origin.y + direction.y * t;
+      const hitZ = origin.z + direction.z * t;
+      const radial = Math.hypot(hitX - pos.x, hitZ - pos.z);
+      if (radial > 0.34) continue;
+      const sculptY = (hitY - pos.y) / scale;
+      let zone: GazeZone | null = null;
+      if (sculptY >= 1.06 && sculptY <= 1.44) zone = 'chest';
+      else if (sculptY >= 0.64 && sculptY < 1.06) zone = 'lower';
+      if (!zone) continue;
+      bestDist = t;
+      best = { roomCode: nurse.room.code, zone };
+    }
+    return best;
   }
 
   update(dt: number, elapsed: number, examRooms: ReadonlySet<RoomCode>, viewer: THREE.Vector3): void {
@@ -92,8 +136,35 @@ export class NurseCast {
         nurse.state = 'to-curtain';
       }
 
+      if (nurse.blockTimer > 0) {
+        nurse.blockTimer = Math.max(0, nurse.blockTimer - dt);
+      }
+
       const pos = nurse.rig.object.position;
-      if (nurse.state === 'to-curtain') {
+      if (nurse.state === 'blocking') {
+        const blockX = nurse.trackX;
+        const blockZ = nurse.room.door.z;
+        const needClearX = Math.abs(pos.x - blockX) > 0.35 && pos.z < nurse.homeZ + 0.2;
+        const reached = this.stepToward(nurse, blockX, needClearX ? nurse.homeZ : blockZ, dt, WALK_SPEED * 1.18);
+        nurse.rig.setWalking(!reached || needClearX, 1.05);
+        nurse.rig.setCurtainPulling(false);
+        if (reached && !needClearX) {
+          this.turnToward(nurse, Math.atan2(viewer.x - pos.x, viewer.z - pos.z), dt, 9);
+        }
+        if (nurse.speakTimer > 0) {
+          nurse.speakTimer = Math.max(0, nurse.speakTimer - dt);
+          const syllable = Math.max(0, Math.sin(elapsed * 13 + nurse.homeX) * 0.55 + Math.sin(elapsed * 7.5) * 0.3);
+          nurse.rig.setMouthPose({
+            open: Math.min(1, syllable * 0.85),
+            round: Math.sin(elapsed * 5.2) * 0.35,
+            energy: Math.min(1, 0.35 + syllable * 0.55),
+          });
+        }
+        if (nurse.blockTimer <= 0) {
+          nurse.rig.setMouthPose({ open: 0, round: 0, energy: 0 });
+          nurse.state = needsPull ? 'to-curtain' : 'returning';
+        }
+      } else if (nurse.state === 'to-curtain') {
         const edgeZ = nurse.curtain.leadingEdgeZ;
         // Walk clear north of the desk to the front rail first, then straight along the glass wall to `edgeZ`.
         const needClearX = Math.abs(pos.x - nurse.trackX) > 0.35 && Math.abs(edgeZ - nurse.homeZ) > 0.45;

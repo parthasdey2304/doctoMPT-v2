@@ -11,7 +11,7 @@ import {
 import { JAW_DROP, LID_OPEN, LID_SHUT, MOUTH_Y, buildHead, type HeadParts } from './rig-head';
 import { addLegs, buildArm, type ArmParts } from './rig-limbs';
 import { createRigMaterials, type RigMaterials } from './rig-materials';
-import { addTorso } from './rig-outfit';
+import { NURSE_HEM_Y, NURSE_WAIST_Y, addTorso } from './rig-outfit';
 import { SculptBatch, smoothstep } from './rig-sculpt';
 import { footwear, stocking, trousers } from './visitor-builds';
 import type { Vec2 } from './hospital-layout';
@@ -37,6 +37,8 @@ const LOOK_RANGE = 10;
 const BLINK_SECONDS = 0.17;
 /** Without a fresh pose for this long the mouth closes, so a dropped audio stream never leaves it hanging open. */
 const POSE_TIMEOUT = 0.4;
+const STOOL_LEAN = 0.2;
+const SEATED_HIP_Y = 0.86;
 /** Face centre, between mouth and eyes, above the head pivot. */
 const FACE_Y = MOUTH_Y + 0.045;
 
@@ -48,10 +50,15 @@ export class DoctorRig3D {
   readonly hitTarget: THREE.Mesh;
 
   private readonly materials: RigMaterials = createRigMaterials();
+  private readonly figure = new THREE.Group();
   private readonly scale: number;
   private readonly upperBody = new THREE.Group();
   private readonly standingLegs = new THREE.Group();
   private readonly seatedLegs = new THREE.Group();
+  private readonly seatedThighs: THREE.Mesh<THREE.CapsuleGeometry>[] = [];
+  private readonly stoolWaist: THREE.Mesh | null;
+  private readonly stoolOutfit: { original: THREE.Mesh; exam: THREE.Mesh }[] = [];
+  private onStool = false;
   private readonly walkLegs: {
     pelvis: THREE.Bone;
     hips: [THREE.Bone, THREE.Bone];
@@ -62,11 +69,12 @@ export class DoctorRig3D {
   private readonly head: HeadParts;
   private readonly arms: ArmParts[];
   private readonly clipboard: THREE.Group | null;
+  private readonly torch: THREE.Group;
   private readonly sitDrop: number;
   private readonly startSeated: boolean;
   private restPos: { x: number; z: number } | null = null;
   private restYaw = 0;
-  private examTarget: { x: number; z: number; standX: number; standZ: number } | null = null;
+  private examTarget: { x: number; z: number; standX: number; standZ: number; seated?: boolean } | null = null;
   private examining = false;
   private walking = false;
   private walkSpeedScale = 1;
@@ -97,7 +105,7 @@ export class DoctorRig3D {
     this.sitBlend = this.startSeated ? 1 : 0;
     this.sitDrop = look.gender === 'female' ? 0.29 : 0.32;
 
-    const figure = new THREE.Group();
+    const figure = this.figure;
     figure.scale.setScalar(this.scale);
 
     // Sculpted trouser/shoe materials for seated doctors and walking nurses.
@@ -109,8 +117,7 @@ export class DoctorRig3D {
     const soleMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 });
 
     if (look.role === 'nurse') {
-      // Exact same one-piece sculpted female trousers, hips, glutes, stockings & shoes as female doctors,
-      // skinned onto a 7-bone leg skeleton so the nurse walks smoothly with zero seams or mini-skirt look!
+      // The covered waistband follows the scrub top, including its breathing scale.
       const PELVIS = 0;
       const THIGH = 1;
       const SHIN = 3;
@@ -118,7 +125,7 @@ export class DoctorRig3D {
       const HIP_Y = 0.9;
       const KNEE_Y = 0.49;
       const ANKLE_Y = 0.08;
-      const HIP_BEND: readonly [number, number] = [0.69, 0.945];
+      const HIP_BEND: readonly [number, number] = [0.69, NURSE_HEM_Y - 0.015];
       const legX = body.legX;
 
       const pelvisBone = new THREE.Bone();
@@ -140,7 +147,10 @@ export class DoctorRig3D {
         knees.push(knee);
         feet.push(foot);
       }
-      const bones = [pelvisBone, hips[0], hips[1], knees[0], knees[1], feet[0], feet[1]];
+      const waistBone = new THREE.Bone();
+      this.chest.add(waistBone);
+      const bones = [pelvisBone, hips[0], hips[1], knees[0], knees[1], feet[0], feet[1], waistBone];
+      const WAIST = bones.length - 1;
       this.standingLegs.add(pelvisBone);
       pelvisBone.updateMatrixWorld(true);
       const skeleton = new THREE.Skeleton(bones);
@@ -155,8 +165,10 @@ export class DoctorRig3D {
         const sw: number[] = [];
         for (let i = 0; i < pos.count; i += 1) {
           const [a, b, share, c = 0, extra = 0] = weigh(pos.getX(i), pos.getY(i), pos.getZ(i));
-          si.push(a, b, c, 0);
-          sw.push(1 - (share + extra), share, extra, 0);
+          const base = 1 - (share + extra);
+          const waist = a === PELVIS ? base * smoothstep(pos.getY(i), 0.85, HIP_BEND[1]) : 0;
+          si.push(a, b, c, WAIST);
+          sw.push(base - waist, share, extra, waist);
         }
         geom.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4));
         geom.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4));
@@ -164,7 +176,7 @@ export class DoctorRig3D {
       };
 
       const pantsMesh = new THREE.SkinnedMesh(
-        skinGeom(trousers(look.gender, 1.02), (x, y, z) => {
+        skinGeom(trousers(look.gender, NURSE_WAIST_Y), (x, y, z) => {
           const idx = x < 0 ? 0 : 1;
           if (y < 0.58) return [SHIN + idx, THIGH + idx, smoothstep(y, KNEE_Y - 0.065, KNEE_Y + 0.065)];
           const front = smoothstep(z, -0.08, 0.09);
@@ -207,7 +219,7 @@ export class DoctorRig3D {
       legs.flush(this.standingLegs);
     }
     figure.add(this.standingLegs);
-    const thighY = 0.86 - this.sitDrop;
+    const thighY = SEATED_HIP_Y - this.sitDrop;
     const shinH = Math.max(0.32, thighY - 0.055);
     const legR = look.gender === 'female' ? 0.068 : 0.074;
     for (const side of [-1, 1]) {
@@ -215,6 +227,7 @@ export class DoctorRig3D {
       const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(legR, 0.32, 4, 12), clothMat);
       thigh.rotation.x = Math.PI / 2;
       thigh.position.set(lx, thighY, 0.21);
+      this.seatedThighs.push(thigh);
       const shin = new THREE.Mesh(new THREE.CylinderGeometry(legR * 0.86, legR * 0.68, shinH, 12), clothMat);
       shin.position.set(lx, 0.055 + shinH / 2, 0.39);
       const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.055, 0.21), shoeMat);
@@ -237,6 +250,59 @@ export class DoctorRig3D {
       buildArm(this.upperBody, m, look, body, 1, pose.left),
       buildArm(this.upperBody, m, look, body, -1, pose.right),
     ];
+    this.stoolWaist = null;
+    if (id === '103' && look.role === 'doctor') {
+      // Close the gap between the seated thighs and the blouse inside the open coat.
+      this.stoolWaist = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), clothMat);
+      this.stoolWaist.scale.set(0.132, 0.14, 0.092);
+      this.stoolWaist.position.set(0, thighY + 0.092, 0.022);
+      this.stoolWaist.visible = false;
+      this.seatedLegs.add(this.stoolWaist);
+      for (const mesh of [...this.chest.children]) {
+        if (!(mesh instanceof THREE.Mesh)) continue;
+        const original = mesh.geometry;
+        original.computeBoundingBox();
+        if (original.boundingBox.min.y >= 0.8) continue;
+        // Gather the coat skirt under the hips. Compensate for the lean so
+        // the folded hem meets the horizontal top of the stool all around.
+        const tucked = original.clone();
+        const p = tucked.getAttribute('position');
+        const hem = original.boundingBox.min.y;
+        for (let i = 0; i < p.count; i++) {
+          const y = p.getY(i);
+          if (y >= 1) continue;
+          const fold = 1 - smoothstep(y, hem, 0.85);
+          const z = p.getZ(i) * (1 - 0.25 * fold) + 0.02 * fold;
+          const rise = 0.816 + Math.tan(STOOL_LEAN) * z - hem;
+          p.setXYZ(i, p.getX(i) * (1 - 0.22 * fold), y + rise * ((1 - y) / (1 - hem)) ** 1.55, z);
+        }
+        tucked.computeVertexNormals();
+        const coat = new THREE.Mesh(tucked, mesh.material);
+        coat.visible = false;
+        this.chest.add(coat);
+        this.stoolOutfit.push({ original: mesh, exam: coat });
+      }
+      // Reuse the finger sculpt without its skin and nail vertex colours.
+      const nitrile = new THREE.MeshStandardMaterial({ color: 0x85c9ef, roughness: 0.54 });
+      for (const { hand, side } of this.arms) {
+        for (const mesh of [...hand.children]) {
+          if (!(mesh instanceof THREE.Mesh)) continue;
+          const glove = new THREE.Mesh(mesh.geometry.clone(), nitrile);
+          const p = glove.geometry.getAttribute('position');
+          for (let i = 0; i < p.count; i++) {
+            const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+            // Tuck the wrist inside the cuff and curl the right fingers under the barrel.
+            const taper = 1 - 0.35 * smoothstep(y, 0, 0.04);
+            const curl = side === -1 ? smoothstep(-y, 0.085, 0.145) * (1 - smoothstep(z, 0.004, 0.024)) : 0;
+            p.setXYZ(i, x * taper + 0.021 * curl, y > 0 ? y * 0.45 : y + 0.009 * curl, z * taper + 0.006 * curl);
+          }
+          glove.geometry.computeVertexNormals();
+          glove.visible = false;
+          hand.add(glove);
+          this.stoolOutfit.push({ original: mesh, exam: glove });
+        }
+      }
+    }
 
     if (options.hasClipboard) {
       this.clipboard = new THREE.Group();
@@ -261,6 +327,36 @@ export class DoctorRig3D {
     } else {
       this.clipboard = null;
     }
+
+    // Sleek handheld clinical exam penlight / torch held in the right hand during seated exams (e.g. Room 103).
+    this.torch = new THREE.Group();
+    const torchBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.013, 0.011, 0.14, 12),
+      new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, metalness: 0.4 }),
+    );
+    torchBody.rotation.x = Math.PI / 2;
+    const torchHead = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.019, 0.014, 0.036, 12),
+      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.25, metalness: 0.85 }),
+    );
+    torchHead.rotation.x = Math.PI / 2;
+    torchHead.position.z = 0.072;
+    const torchLens = new THREE.Mesh(
+      new THREE.CircleGeometry(0.015, 12),
+      new THREE.MeshStandardMaterial({
+        color: '#fefce8',
+        emissive: '#fef08a',
+        emissiveIntensity: 2.2,
+        roughness: 0.2,
+      }),
+    );
+    torchLens.position.z = 0.091;
+    this.torch.add(torchBody, torchHead, torchLens);
+    // The grip runs along hand-local -Y, between the thumb and curled index finger.
+    this.torch.position.set(0.034, -0.102, 0.028);
+    this.torch.rotation.set(1.7, 0.14, 0);
+    this.torch.visible = false;
+    this.arms[1].hand.add(this.torch);
 
     this.head = buildHead(look, m);
     this.head.group.position.set(0, HEAD_PIVOT_Y, 0.004);
@@ -305,16 +401,13 @@ export class DoctorRig3D {
   }
 
   /** Switches between desk mode (sitting or standing with tablet) and examining a patient on the bed. */
-  setExamining(examining: boolean, bedPos?: Vec2, standOffsetX = 0): void {
+  setExamining(examining: boolean, bedPos?: Vec2, standOffsetX = 0, stoolPos?: Vec2): void {
     this.examining = examining;
     if (examining && bedPos) {
       if (!this.restPos) this.captureRestPose();
-      this.examTarget = {
-        x: bedPos.x,
-        z: bedPos.z,
-        standX: bedPos.x + standOffsetX,
-        standZ: bedPos.z,
-      };
+      this.examTarget = stoolPos
+        ? { x: bedPos.x, z: bedPos.z, standX: stoolPos.x, standZ: stoolPos.z, seated: true }
+        : { x: bedPos.x, z: bedPos.z, standX: bedPos.x + standOffsetX, standZ: bedPos.z };
     } else if (!examining) {
       this.examTarget = null;
     }
@@ -350,15 +443,26 @@ export class DoctorRig3D {
     }
 
     const breath = Math.sin(elapsed * 1.45 + this.phase);
-    const walkBob = Math.abs(Math.sin(this.walkPhase)) * 0.022 * this.walkBlend;
-    this.upperBody.position.y = -this.sitDrop * this.sitBlend + walkBob;
+    // Bounce the entire figure together during walking so the upper torso never detaches from the pants waistband.
+    const walkBob = Math.abs(Math.sin(this.walkPhase)) * 0.012 * this.walkBlend;
+    this.figure.position.y = walkBob;
+    this.upperBody.position.y = -this.sitDrop * this.sitBlend;
     this.chest.scale.set(1 + breath * 0.003, 1 + breath * 0.0012, 1 + breath * 0.012);
     this.upperBody.rotation.z =
       Math.sin(this.walkPhase) * 0.02 * this.walkBlend +
       Math.sin(elapsed * 0.42 + this.phase) * 0.004 * (1 - this.walkBlend);
-    this.upperBody.rotation.x = 0.03 * this.walkBlend;
+    this.upperBody.rotation.x = this.onStool ? STOOL_LEAN : 0.03 * this.walkBlend;
+    this.upperBody.position.z = 0;
+    if (this.onStool) {
+      // Lean around the seated hips, keeping the coat over the stool and thighs.
+      this.upperBody.position.set(0, -SEATED_HIP_Y, 0).applyQuaternion(this.upperBody.quaternion);
+      this.upperBody.position.y += SEATED_HIP_Y - this.sitDrop * this.sitBlend;
+    }
 
     if (this.walkLegs) {
+      // Pivot the nurse's lean at the waist so it doesn't push the whole waistband forward.
+      this.upperBody.position.set(0, -NURSE_WAIST_Y, 0).applyQuaternion(this.upperBody.quaternion);
+      this.upperBody.position.y += NURSE_WAIST_Y - this.sitDrop * this.sitBlend;
       this.walkLegs.pelvis.rotation.y = Math.sin(this.walkPhase) * 0.045 * this.walkBlend;
       for (const i of [0, 1] as const) {
         const cycle = this.walkPhase + i * Math.PI;
@@ -377,19 +481,23 @@ export class DoctorRig3D {
   }
 
   private updateActivity(dt: number): void {
-    const targetSit = this.startSeated && !this.examining ? 1 : 0;
+    const targetSit = this.examining && this.examTarget?.seated
+      ? 1
+      : this.startSeated && !this.examining
+        ? 1
+        : 0;
     this.sitBlend += (targetSit - this.sitBlend) * damp(dt, 6);
     const seatedNow = this.sitBlend > 0.45;
     this.upperBody.position.y = -this.sitDrop * this.sitBlend;
     this.seatedLegs.visible = seatedNow;
     this.standingLegs.visible = !seatedNow;
     if (this.clipboard) this.clipboard.visible = !this.examining;
-
     if (this.examining && this.examTarget) {
       const move = damp(dt, 2.4);
       this.object.position.x += (this.examTarget.standX - this.object.position.x) * move;
       this.object.position.z += (this.examTarget.standZ - this.object.position.z) * move;
-      const goalYaw = Math.atan2(
+      // The stool faces the chair's centreline (+Z), independent of the room's bed marker.
+      const goalYaw = this.examTarget.seated ? 0 : Math.atan2(
         this.examTarget.x - this.object.position.x,
         this.examTarget.z - this.object.position.z,
       );
@@ -405,6 +513,24 @@ export class DoctorRig3D {
       const diff = Math.atan2(Math.sin(this.restYaw - this.object.rotation.y), Math.cos(this.restYaw - this.object.rotation.y));
       if (Math.abs(diff) > 0.01 && !this.examining) {
         this.object.rotation.y += diff * damp(dt, 3.2);
+      }
+    }
+
+    const onStool = Boolean(this.stoolWaist && this.examining && this.examTarget?.seated && seatedNow &&
+      Math.hypot(this.examTarget.standX - this.object.position.x, this.examTarget.standZ - this.object.position.z) < 0.025);
+    if (this.onStool !== onStool) {
+      this.onStool = onStool;
+      this.torch.visible = onStool;
+      if (this.stoolWaist) this.stoolWaist.visible = onStool;
+      for (const { original, exam } of this.stoolOutfit) {
+        original.visible = !onStool;
+        exam.visible = onStool;
+      }
+      for (const thigh of this.seatedThighs) {
+        // Shorten from the rear only, leaving the front of the capsule at the knee.
+        const { height, radius } = thigh.geometry.parameters;
+        thigh.position.z = onStool ? 0.24 : 0.21;
+        thigh.scale.y = onStool ? 1 - 0.03 / (height / 2 + radius) : 1;
       }
     }
   }
@@ -519,6 +645,18 @@ export class DoctorRig3D {
         continue;
       }
       if (examining) {
+        if (this.onStool) {
+          if (side === -1) {
+            shoulder.rotation.set(-0.93, 0, -0.08);
+            elbow.rotation.set(-1.12 + Math.sin(elapsed * 1.6 + phase) * 0.025, 0.42, 0);
+            hand.rotation.set(0.22, 0, 0);
+          } else {
+            shoulder.rotation.set(-0.52, 0, 0.12);
+            elbow.rotation.set(-1.33, -0.55, 0);
+            hand.rotation.set(0.07, 0.1, 0.05);
+          }
+          continue;
+        }
         // Gentle clinical bedside examination gesture facing the patient on the bed
         const examWave = Math.sin(elapsed * 2.1 + phase + side) * 0.12;
         shoulder.rotation.set(-0.36 + examWave * 0.6, 0, side * (0.16 + breath * 0.004));

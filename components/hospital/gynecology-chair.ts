@@ -1,0 +1,596 @@
+﻿/**
+ * Realistic modern reclining OB-GYN examination chair station for Room 103 (Gynecology):
+ * - Headrest / pillow sits on the +Z (south / LEFT when viewed from the desk).
+ * - U-curved front seat edge, knee/calf cradles, footrest, clinician stool, and stainless
+ *   rolling Mayo instrument trolley sit on the -Z (north / RIGHT side, facing +Z).
+ * - Modeled cleanly after the user's reference medical examination chairs.
+ */
+import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
+import type { HospitalMaterials } from './scene-kit';
+import { footwear, VISITOR_BUILDS, type VisitorGender } from './visitor-builds';
+import type { VisitorBody } from './VisitorBodyRig';
+
+/** Shared world coordinates for Room 103's examination station (single source of truth). */
+export const GYN_STATION = {
+  chair: { x: -13.45, z: -10.35 },
+  seatTopY: 0.72,
+  backrestTiltRad: 0.62,
+  backPivot: { y: 0.68, z: 0.27 },
+  // Pad centre in backrest space. The pad itself is counter-rotated to stay level.
+  armrest: { x: 0.36, y: 0.296, z: -0.183, width: 0.11, height: 0.052, depth: 0.44 },
+  /** Pelvis centre for the reference adult, with seated clearance scaled to the rig. */
+  patientPelvis: { x: -13.45, y: 0.888, z: -10.13 },
+  /** Clinician hydraulic exam stool tucked close at the foot end (-Z) facing +Z toward the chair. */
+  stool: { x: -13.45, z: -11.3 },
+  /** Rolling stainless Mayo instrument trolley positioned right beside the doctor's stool. */
+  trolley: { x: -12.58, z: -11.34 },
+  /** Symmetric knee/calf cradle support centers relative to `chair` (aligned directly under adult calves). */
+  cradleOffset: { x: 0.298, y: 0.94, z: -0.39 },
+  cradle: { yaw: 0.34, pitch: 0.09, radius: 0.074, bevel: 0.006, length: 0.34 },
+} as const;
+
+export interface GynecologyStationResult {
+  group: THREE.Group;
+  dispose: () => void;
+}
+
+/** Keep the rig's welded trouser seat and skin weights. Separate the fabric and
+ * skin at a complete ring so the two surfaces share every vertex at the hem. */
+function fitExamShorts(body: VisitorBody, skin: number, scale: number): () => void {
+  // VisitorBody batches skin, hair, top, trousers and footwear in that order.
+  const [, , , pants, shoes] = body.root.children.filter((o): o is THREE.SkinnedMesh => o instanceof THREE.SkinnedMesh);
+  const original = pants.geometry;
+  const material = pants.material;
+  const geometry = original.clone();
+  const position = geometry.getAttribute('position');
+  const index = geometry.getIndex()!;
+  const shorts: number[] = [];
+  const legs: number[] = [];
+  const socks: number[] = [];
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
+    const height = Math.min(position.getY(a), position.getY(b), position.getY(c)) / scale;
+    const panel = height >= 0.67 ? shorts : height >= 0.16 ? legs : socks;
+    panel.push(a, b, c);
+  }
+  geometry.setIndex([...shorts, ...legs, ...socks]);
+  geometry.addGroup(0, shorts.length, 0);
+  geometry.addGroup(shorts.length, legs.length, 1);
+  geometry.addGroup(shorts.length + legs.length, socks.length, 2);
+
+  const { legX } = BODY_SHAPES.female;
+  const { smoothstep } = THREE.MathUtils;
+  const { crotchY } = VISITOR_BUILDS.female.pelvis;
+  const indices = geometry.getAttribute('skinIndex');
+  const weights = geometry.getAttribute('skinWeight');
+  const thighs = body.thighs.map(thigh => pants.skeleton.bones.indexOf(thigh));
+  for (let i = 0; i < position.count; i++) {
+    const x = position.getX(i) / scale;
+    const y = position.getY(i) / scale;
+    const z = position.getZ(i) / scale;
+    if (y < 0.24) {
+      // Taper the trouser break into a soft ankle cuff.
+      const centre = Math.sign(x) * legX;
+      const taper = smoothstep(y, 0.09, 0.24);
+      position.setX(i, (centre + (x - centre) * (0.76 + 0.24 * taper)) * scale);
+      position.setZ(i, z * (0.66 + 0.34 * taper) * scale);
+    }
+    if (y > 0.57 && y < crotchY) {
+      // The walking rig blends both legs at the inseam. Keep each exposed
+      // thigh on its own bone and let the weights meet again inside the shorts.
+      const side = x < 0 ? 0 : 1;
+      for (let c = 0; c < 4; c++) {
+        if (indices.getComponent(i, c) !== thighs[1 - side]) continue;
+        const transfer = weights.getComponent(i, c) * (1 - smoothstep(y, 0.67, crotchY));
+        for (let k = 0; k < 4; k++) {
+          if (indices.getComponent(i, k) !== thighs[side]) continue;
+          weights.setComponent(i, k, weights.getComponent(i, k) + transfer);
+          weights.setComponent(i, c, weights.getComponent(i, c) - transfer);
+          break;
+        }
+      }
+    }
+    if (y < 0.62) continue;
+    // Compress the front fold for deep hip flexion. Ease the waistband into
+    // the inner curve of the rolled shirt hem, leaving the seat sculpt intact.
+    const fold = smoothstep(z, -0.025, 0.07) * smoothstep(y, 0.62, 0.804) * (1 - smoothstep(y, 0.805, 0.9));
+    const band = smoothstep(y, 0.88, 0.94) * (1 - smoothstep(y, 0.94, 0.998));
+    const radius = ((Math.abs(x) / 0.182) ** 2.3 + (Math.abs(z + 0.0155) / 0.118) ** 2.3) ** (1 / 2.3);
+    const fit = band > 0 ? band * (1 / radius - 1) : 0;
+    position.setXYZ(i, x * (1 + fit) * scale, (y - 0.038 * fold) * scale,
+      (z + (z + 0.0155) * fit - 0.049 * fold) * scale);
+  }
+  geometry.computeVertexNormals();
+  const cloth = new THREE.MeshStandardMaterial({ color: 0x194455, roughness: 0.88 });
+  const bare = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.78 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95 });
+  pants.geometry = geometry;
+  pants.material = [cloth, bare, white];
+  shoes.visible = false;
+  const slippers = body.feet.map((foot, i) => {
+    const side = i === 0 ? -1 : 1;
+    const sole = footwear('female', side, false).translate(-side * legX, -0.08, 0);
+    // Round the heel into the soft ankle cuff, leaving the toes full length.
+    const p = sole.getAttribute('position');
+    for (let j = 0; j < p.count; j++) {
+      if (p.getZ(j) < 0) p.setZ(j, p.getZ(j) * 0.71);
+    }
+    sole.computeVertexNormals();
+    const slipper = new THREE.Mesh(sole.scale(scale, scale, scale), white);
+    foot.add(slipper);
+    return slipper;
+  });
+  return () => {
+    pants.geometry = original;
+    pants.material = material;
+    shoes.visible = true;
+    for (const slipper of slippers) {
+      slipper.removeFromParent();
+      slipper.geometry.dispose();
+    }
+    geometry.dispose();
+    cloth.dispose();
+    bare.dispose();
+    white.dispose();
+  };
+}
+
+/** Solve in metres relative to the chair, with +Z pointing towards the feet
+ * (the patient's root turns 180 degrees in the room). Only run on entry. */
+export function seatGynPatient(body: VisitorBody, gender: VisitorGender, skin: number, floorY: number): () => void {
+  const { chair, patientPelvis, seatTopY, armrest, backPivot, backrestTiltRad: tilt, cradle, cradleOffset } = GYN_STATION;
+  const { root, pelvis, chest } = body;
+  const build = VISITOR_BUILDS[gender];
+  const scale = build.height / SCULPT_HEIGHT;
+  const size = root.scale.x * scale;
+  root.position.set(patientPelvis.x, floorY + seatTopY, patientPelvis.z);
+  root.rotation.set(0, Math.PI, 0, 'YXZ');
+  // Taller rigs meet the cradles with less hip flexion and need a little more seat clearance.
+  pelvis.position.set(0, patientPelvis.y - seatTopY + 0.027 * (root.scale.y - 1), 0);
+  pelvis.rotation.set(-tilt, 0, 0);
+  chest.rotation.set(0, 0, 0);
+
+  const padTop = backPivot.y + armrest.y * Math.cos(tilt) - armrest.z * Math.sin(tilt) + armrest.height / 2;
+  const padZ = backPivot.z + armrest.y * Math.sin(tilt) + armrest.z * Math.cos(tilt);
+  const origin = new THREE.Vector3(0, seatTopY + pelvis.position.y * root.scale.y, chair.z - patientPelvis.z);
+  const joint = (p: THREE.Vector3) => p.clone().applyQuaternion(pelvis.quaternion).multiplyScalar(root.scale.y).add(origin);
+  for (const i of [0, 1] as const) {
+    const side = i === 0 ? -1 : 1;
+    const arm = body.arms[i], forearm = body.forearms[i];
+    const shoulder = joint(arm.position.clone().add(chest.position));
+    // Leave the fingertips just inside the rounded front edge. Solve the
+    // lateral reach from the actual upper arm length, including its bind tilt.
+    const dy = padTop + 0.0363 * size - shoulder.y;
+    const dz = -padZ + armrest.depth / 2 - 0.025 - 0.414 * size - shoulder.z;
+    const reach = forearm.position.length() * root.scale.x;
+    const dx = side * Math.sqrt(Math.max(0, reach ** 2 - dy ** 2 - dz ** 2));
+    const upper = new THREE.Vector3(dx, dy, dz).applyQuaternion(pelvis.quaternion.clone().invert());
+    arm.quaternion.setFromUnitVectors(forearm.position.clone().normalize(), upper.normalize());
+    const yaw = Math.atan2(side * armrest.x - shoulder.x - dx, 0.33 * size);
+    // Undo the sculpt's outward arm tilt and lay the little-finger edge flat.
+    forearm.quaternion.setFromEuler(new THREE.Euler(-Math.PI / 2 + 0.0062, yaw, -side * build.armTilt, 'YXZ'))
+      .premultiply(pelvis.quaternion.clone().multiply(arm.quaternion).invert());
+
+    // Intersect the calf support line with a sphere of radius hip-to-knee.
+    // The shin then follows the channel regardless of the patient's height.
+    const thigh = body.thighs[i], shin = body.shins[i];
+    const hip = joint(thigh.position);
+    const channel = new THREE.Quaternion().setFromEuler(new THREE.Euler(cradle.pitch, side * cradle.yaw, 0, 'YXZ'));
+    const centre = new THREE.Vector3(side * cradleOffset.x, cradleOffset.y, -cradleOffset.z);
+    const knee = hip.clone().sub(centre).applyQuaternion(channel.clone().invert());
+    // Common tangent to the back of the calf and the narrower slipper heel.
+    const height = 0.08145 * size - (cradle.radius - cradle.bevel);
+    const length = shin.position.length() * root.scale.y;
+    const advance = Math.sqrt(Math.max(0, length ** 2 - knee.x ** 2 - (knee.y - height) ** 2));
+    knee.set(0, height, knee.z + advance).applyQuaternion(channel).add(centre).sub(hip);
+    const thighRotation = new THREE.Quaternion().setFromEuler(new THREE.Euler(
+      -Math.PI / 2 - Math.asin(knee.y / length), Math.atan2(knee.x, knee.z), 0, 'YXZ',
+    ));
+    thigh.quaternion.copy(pelvis.quaternion).invert().multiply(thighRotation);
+    shin.rotation.set(0.064 - Math.PI / 2, 0, 0);
+    shin.quaternion.premultiply(channel).premultiply(thighRotation.invert());
+    body.feet[i].rotation.set(-0.06, 0, 0);
+  }
+  const restore = gender === 'female' ? fitExamShorts(body, skin, scale) : undefined;
+  return () => {
+    restore?.();
+    pelvis.rotation.set(0, 0, 0);
+  };
+}
+
+/** Builds a curved matte-white padded U-channel leg cradle aligned along the calf axis. */
+function createLegCradleGeometry(): THREE.ExtrudeGeometry {
+  const outer = new THREE.Shape();
+  const { radius: rIn, bevel, length } = GYN_STATION.cradle;
+  const rOut = rIn + 0.016;
+  const segs = 14;
+  for (let i = 0; i <= segs; i += 1) {
+    const a = -Math.PI * 0.86 + (i / segs) * Math.PI * 0.72;
+    const x = Math.cos(a) * rOut;
+    const y = Math.sin(a) * rOut;
+    if (i === 0) outer.moveTo(x, y);
+    else outer.lineTo(x, y);
+  }
+  for (let i = segs; i >= 0; i -= 1) {
+    const a = -Math.PI * 0.86 + (i / segs) * Math.PI * 0.72;
+    outer.lineTo(Math.cos(a) * rIn, Math.sin(a) * rIn);
+  }
+  outer.closePath();
+  const geom = new THREE.ExtrudeGeometry(outer, {
+    depth: length,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: bevel,
+    bevelSegments: 2,
+  });
+  geom.translate(0, 0, -length / 2);
+  return geom;
+}
+
+/** Builds a softly notched medical seat cushion with U-curve cutout on the -Z front edge. */
+function createSeatCushionGeometry(): THREE.ExtrudeGeometry {
+  const s = new THREE.Shape();
+  const hw = 0.31;
+  const hd = 0.28;
+  // Local XY will rotateX(-PI/2) so +Y in 2D shape becomes -Z (front edge facing doctor stool).
+  s.moveTo(-hw + 0.06, -hd);
+  s.lineTo(hw - 0.06, -hd);
+  s.quadraticCurveTo(hw, -hd, hw, -hd + 0.06);
+  s.lineTo(hw, hd - 0.05);
+  s.quadraticCurveTo(hw, hd, hw - 0.05, hd);
+  s.lineTo(0.14, hd);
+  s.quadraticCurveTo(0.11, hd - 0.13, 0, hd - 0.13);
+  s.quadraticCurveTo(-0.11, hd - 0.13, -0.14, hd);
+  s.lineTo(-hw + 0.05, hd);
+  s.quadraticCurveTo(-hw, hd, -hw, hd - 0.05);
+  s.lineTo(-hw, -hd + 0.06);
+  s.quadraticCurveTo(-hw, -hd, -hw + 0.06, -hd);
+
+  const geom = new THREE.ExtrudeGeometry(s, {
+    depth: 0.1,
+    bevelEnabled: true,
+    bevelThickness: 0.022,
+    bevelSize: 0.02,
+    bevelSegments: 3,
+  });
+  geom.rotateX(-Math.PI / 2);
+  return geom;
+}
+
+export function buildGynecologyStation(
+  m: HospitalMaterials,
+  floorY = 0,
+): GynecologyStationResult {
+  const group = new THREE.Group();
+  const ownedGeoms: THREE.BufferGeometry[] = [];
+  const ownedMats: THREE.Material[] = [];
+
+  const track = <T extends THREE.BufferGeometry>(g: T): T => {
+    ownedGeoms.push(g);
+    return g;
+  };
+  const mat = <T extends THREE.Material>(material: T): T => {
+    ownedMats.push(material);
+    return material;
+  };
+
+  // Reference upholstery & hardware materials
+  const upholstery = mat(new THREE.MeshStandardMaterial({ color: '#9cb6ea', roughness: 0.4, metalness: 0.04 }));
+  const chassisWhite = mat(new THREE.MeshStandardMaterial({ color: '#e5e7eb', roughness: 0.48, metalness: 0.08 }));
+  const cradleWhite = mat(new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.42, metalness: 0.05 }));
+  const darkTrim = mat(new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.65, metalness: 0.1 }));
+  const lampGlow = mat(new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    emissive: '#fffbeb',
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+  }));
+  const sterileMat = mat(new THREE.MeshStandardMaterial({ color: '#bae6fd', roughness: 0.9 }));
+  const gauzeMat = mat(new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.92 }));
+  const amberMat = mat(new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.28, metalness: 0.05 }));
+  const chrome = m.steel;
+
+  const chair = new THREE.Group();
+  chair.position.set(GYN_STATION.chair.x, floorY, GYN_STATION.chair.z);
+
+  // 1. Pedestal base plate with 4 rounded leveling feet resting cleanly on Y = 0
+  const basePlate = new THREE.Mesh(track(new RoundedBoxGeometry(0.72, 0.055, 0.92, 2, 0.02)), chassisWhite);
+  basePlate.position.set(0, 0.052, 0.04);
+  basePlate.castShadow = true;
+  basePlate.receiveShadow = true;
+  chair.add(basePlate);
+
+  for (const sx of [-0.31, 0.31]) {
+    for (const sz of [-0.36, 0.44]) {
+      const foot = new THREE.Mesh(track(new THREE.CylinderGeometry(0.055, 0.06, 0.04, 16)), chassisWhite);
+      foot.position.set(sx, 0.02, sz);
+      chair.add(foot);
+      const pad = new THREE.Mesh(track(new THREE.CylinderGeometry(0.05, 0.052, 0.012, 16)), darkTrim);
+      pad.position.set(sx, 0.006, sz);
+      chair.add(pad);
+    }
+  }
+
+  // Central hydraulic column + bellows collar + hinged under-seat steel frame
+  const column = new THREE.Mesh(track(new RoundedBoxGeometry(0.28, 0.48, 0.36, 2, 0.03)), chassisWhite);
+  column.position.set(0, 0.31, 0.08);
+  column.castShadow = true;
+  chair.add(column);
+
+  const subFrame = new THREE.Mesh(track(new RoundedBoxGeometry(0.56, 0.14, 0.48, 2, 0.02)), chassisWhite);
+  subFrame.position.set(0, 0.56, 0.02);
+  chair.add(subFrame);
+
+  // Stainless steel under-pan tray recessed beneath the seat notch
+  const underPan = new THREE.Mesh(track(new THREE.BoxGeometry(0.26, 0.04, 0.24)), chrome);
+  underPan.position.set(0, 0.61, -0.2);
+  chair.add(underPan);
+
+  // 2. Contoured U-notched periwinkle seat cushion (top surface sits right at Y = 0.72)
+  const seatMesh = new THREE.Mesh(track(createSeatCushionGeometry()), upholstery);
+  seatMesh.position.set(0, 0.6, 0.0);
+  seatMesh.castShadow = true;
+  seatMesh.receiveShadow = true;
+  chair.add(seatMesh);
+
+  // Fold-down lower footrest cushion below the front edge (-Z side)
+  const footRest = new THREE.Mesh(track(new RoundedBoxGeometry(0.56, 0.26, 0.085, 3, 0.035)), upholstery);
+  footRest.position.set(0, 0.42, -0.34);
+  footRest.rotation.x = 0.18;
+  footRest.castShadow = true;
+  chair.add(footRest);
+
+  const footArmL = new THREE.Mesh(track(new THREE.BoxGeometry(0.032, 0.22, 0.04)), chrome);
+  footArmL.position.set(-0.2, 0.52, -0.27);
+  const footArmR = footArmL.clone();
+  footArmR.position.x = 0.2;
+  chair.add(footArmL, footArmR);
+
+  // 3. Reclined backrest + rounded headrest / pillow on the +Z (LEFT from desk!) side
+  const backPivot = new THREE.Group();
+  backPivot.position.set(0, GYN_STATION.backPivot.y, GYN_STATION.backPivot.z);
+  backPivot.rotation.x = GYN_STATION.backrestTiltRad;
+
+  const backrest = new THREE.Mesh(track(new RoundedBoxGeometry(0.6, 0.76, 0.105, 3, 0.045)), upholstery);
+  backrest.position.set(0, 0.39, 0.04);
+  backrest.castShadow = true;
+  backrest.receiveShadow = true;
+  backPivot.add(backrest);
+
+  const backShell = new THREE.Mesh(track(new RoundedBoxGeometry(0.56, 0.7, 0.04, 2, 0.02)), chassisWhite);
+  backShell.position.set(0, 0.38, 0.1);
+  backPivot.add(backShell);
+
+  const headrest = new THREE.Mesh(track(new RoundedBoxGeometry(0.36, 0.2, 0.11, 3, 0.048)), upholstery);
+  headrest.position.set(0, 0.87, 0.025);
+  headrest.castShadow = true;
+  backPivot.add(headrest);
+
+  // Padded side armrests mounted cleanly beside the reclined backrest
+  const pad = GYN_STATION.armrest;
+  for (const side of [-1, 1] as const) {
+    const armPad = new THREE.Mesh(track(new RoundedBoxGeometry(pad.width, pad.height, pad.depth, 3, 0.022)), upholstery);
+    armPad.position.set(side * pad.x, pad.y, pad.z);
+    armPad.rotation.x = -GYN_STATION.backrestTiltRad;
+    armPad.castShadow = true;
+    // Keep the post attached to the underside of the level pad and bolt it
+    // laterally into the reclining backrest.
+    const post = new THREE.Mesh(track(new THREE.CylinderGeometry(0.018, 0.02, 0.22, 12)), chrome);
+    post.position.set(0, -pad.height / 2 - 0.109, pad.depth / 2 - 0.09);
+    const bolt = new THREE.Mesh(track(new THREE.CylinderGeometry(0.018, 0.018, 0.1, 12)), chrome);
+    bolt.rotation.z = Math.PI / 2;
+    bolt.position.set(-side * 0.05, post.position.y - 0.09, post.position.z);
+    armPad.add(post, bolt);
+    backPivot.add(armPad);
+  }
+  chair.add(backPivot);
+
+  // 4. Curved chrome arms + white padded knee/calf leg cradles (-Z front side)
+  const cradleGeom = track(createLegCradleGeometry());
+  for (const side of [-1, 1] as const) {
+    const railClamp = new THREE.Mesh(track(new THREE.BoxGeometry(0.045, 0.08, 0.12)), chrome);
+    railClamp.position.set(side * 0.34, 0.62, -0.2);
+    chair.add(railClamp);
+
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.34, 0.62, -0.2),
+      new THREE.Vector3(side * 0.38, 0.72, -0.32),
+      new THREE.Vector3(side * 0.32, 0.82, -0.45),
+      new THREE.Vector3(side * GYN_STATION.cradleOffset.x, GYN_STATION.cradleOffset.y - 0.104, GYN_STATION.cradleOffset.z),
+    ]);
+    const armTube = new THREE.Mesh(track(new THREE.TubeGeometry(curve, 18, 0.016, 10, false)), chrome);
+    armTube.castShadow = true;
+    chair.add(armTube);
+
+    const collar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.026, 0.026, 0.036, 12)), darkTrim);
+    collar.position.set(side * GYN_STATION.cradleOffset.x, GYN_STATION.cradleOffset.y - 0.104, GYN_STATION.cradleOffset.z);
+    chair.add(collar);
+
+    const cradle = new THREE.Mesh(cradleGeom, cradleWhite);
+    cradle.position.set(side * GYN_STATION.cradleOffset.x, GYN_STATION.cradleOffset.y, GYN_STATION.cradleOffset.z);
+    cradle.rotation.set(-GYN_STATION.cradle.pitch, -side * GYN_STATION.cradle.yaw, 0, 'YXZ');
+    cradle.castShadow = true;
+    chair.add(cradle);
+  }
+
+  // Side coiled hand-pendant controller + wired dual-pedal foot switch on floor
+  const pendant = new THREE.Mesh(track(new RoundedBoxGeometry(0.055, 0.14, 0.028, 2, 0.008)), cradleWhite);
+  pendant.position.set(0.36, 0.56, -0.05);
+  chair.add(pendant);
+
+  const footSwitch = new THREE.Mesh(track(new RoundedBoxGeometry(0.26, 0.048, 0.16, 2, 0.014)), chassisWhite);
+  footSwitch.position.set(0.45, 0.024, -0.58);
+  footSwitch.rotation.y = -0.35;
+  chair.add(footSwitch);
+  for (const px of [-0.065, 0.065]) {
+    const pedal = new THREE.Mesh(track(new RoundedBoxGeometry(0.09, 0.022, 0.1, 2, 0.008)), darkTrim);
+    pedal.position.set(0.45 + Math.cos(-0.35) * px, 0.05, -0.58 - Math.sin(-0.35) * px);
+    pedal.rotation.set(0.14, -0.35, 0);
+    chair.add(pedal);
+  }
+
+  const cableCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.28, 0.04, -0.22),
+    new THREE.Vector3(0.38, 0.012, -0.38),
+    new THREE.Vector3(0.43, 0.016, -0.51),
+  ]);
+  chair.add(new THREE.Mesh(track(new THREE.TubeGeometry(cableCurve, 12, 0.006, 6, false)), darkTrim));
+
+  // 5. Articulated overhead ring examination lamp arching beside the chair
+  const lampPost = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.48, 0.0, 0.24),
+    new THREE.Vector3(-0.48, 1.55, 0.24),
+    new THREE.Vector3(-0.44, 1.98, 0.04),
+    new THREE.Vector3(-0.18, 2.04, -0.32),
+    new THREE.Vector3(0, 1.84, -0.54),
+  ]);
+  chair.add(new THREE.Mesh(track(new THREE.TubeGeometry(lampPost, 28, 0.02, 10, false)), chassisWhite));
+  const lampBase = new THREE.Mesh(track(new THREE.CylinderGeometry(0.16, 0.18, 0.04, 18)), chassisWhite);
+  lampBase.position.set(-0.48, 0.02, 0.24);
+  chair.add(lampBase);
+  const lampHead = new THREE.Mesh(track(new THREE.TorusGeometry(0.13, 0.022, 10, 24)), chassisWhite);
+  lampHead.position.set(0, 1.8, -0.56);
+  lampHead.rotation.set(Math.PI / 2 - 0.38, 0, 0);
+  chair.add(lampHead);
+  const lampRing = new THREE.Mesh(track(new THREE.TorusGeometry(0.118, 0.012, 8, 24)), lampGlow);
+  lampRing.position.set(0, 1.785, -0.566);
+  lampRing.rotation.set(Math.PI / 2 - 0.38, 0, 0);
+  chair.add(lampRing);
+
+  group.add(chair);
+
+  // 6. Separate padded hydraulic clinician exam stool at the foot end (-Z) facing +Z
+  const stool = new THREE.Group();
+  stool.position.set(GYN_STATION.stool.x, floorY, GYN_STATION.stool.z);
+  const stem = new THREE.Mesh(track(new THREE.CylinderGeometry(0.026, 0.03, 0.36, 14)), chrome);
+  stem.position.y = 0.25;
+  stool.add(stem);
+  const cushion = new THREE.Mesh(track(new THREE.CylinderGeometry(0.2, 0.19, 0.075, 24)), upholstery);
+  cushion.position.y = 0.455;
+  cushion.castShadow = true;
+  stool.add(cushion);
+  const backBar = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.014, 0.28, 4, 8)), chrome);
+  backBar.position.set(0, 0.62, -0.2);
+  stool.add(backBar);
+  const lumbar = new THREE.Mesh(track(new RoundedBoxGeometry(0.28, 0.14, 0.045, 2, 0.018)), upholstery);
+  lumbar.position.set(0, 0.77, -0.19);
+  stool.add(lumbar);
+  for (let i = 0; i < 5; i += 1) {
+    const a = (i * Math.PI * 2) / 5;
+    const spoke = new THREE.Mesh(track(new THREE.CapsuleGeometry(0.014, 0.21, 4, 8).rotateX(Math.PI / 2)), chrome);
+    spoke.position.set(Math.sin(a) * 0.12, 0.07, Math.cos(a) * 0.12);
+    spoke.rotation.y = a;
+    const wheel = new THREE.Mesh(track(new THREE.SphereGeometry(0.024, 10, 6)), darkTrim);
+    wheel.position.set(Math.sin(a) * 0.22, 0.024, Math.cos(a) * 0.22);
+    stool.add(spoke, wheel);
+  }
+  group.add(stool);
+
+  // 7. Rolling stainless steel Mayo instrument trolley beside the doctor's stool
+  const trolley = new THREE.Group();
+  trolley.position.set(GYN_STATION.trolley.x, floorY, GYN_STATION.trolley.z);
+  const tw = 0.56;
+  const td = 0.4;
+  const th = 0.84;
+
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const leg = new THREE.Mesh(track(new THREE.CylinderGeometry(0.013, 0.013, th - 0.04, 10)), chrome);
+      leg.position.set(sx * (tw / 2 - 0.02), th / 2 + 0.02, sz * (td / 2 - 0.02));
+      const caster = new THREE.Mesh(track(new THREE.SphereGeometry(0.025, 10, 6)), darkTrim);
+      caster.position.set(sx * (tw / 2 - 0.02), 0.025, sz * (td / 2 - 0.02));
+      trolley.add(leg, caster);
+    }
+  }
+  const lowerShelf = new THREE.Mesh(track(new THREE.BoxGeometry(tw, 0.022, td)), chrome);
+  lowerShelf.position.y = 0.26;
+  const topTray = new THREE.Mesh(track(new THREE.BoxGeometry(tw, 0.028, td)), chrome);
+  topTray.position.y = th;
+  topTray.castShadow = true;
+  topTray.receiveShadow = true;
+  trolley.add(lowerShelf, topTray);
+
+  // Raised rim rails around the top stainless tray
+  for (const sz of [-1, 1]) {
+    const rim = new THREE.Mesh(track(new THREE.BoxGeometry(tw + 0.01, 0.032, 0.012)), chrome);
+    rim.position.set(0, th + 0.026, sz * (td / 2));
+    trolley.add(rim);
+  }
+  for (const sx of [-1, 1]) {
+    const rim = new THREE.Mesh(track(new THREE.BoxGeometry(0.012, 0.032, td)), chrome);
+    rim.position.set(sx * (tw / 2), th + 0.026, 0);
+    trolley.add(rim);
+  }
+
+  // Sterile blue mat & stocked clinical examination instruments on top tray
+  const drapeSheet = new THREE.Mesh(track(new THREE.BoxGeometry(0.36, 0.004, 0.28)), sterileMat);
+  drapeSheet.position.set(-0.07, th + 0.016, 0);
+  trolley.add(drapeSheet);
+
+  // Sterile folded gauze stack + steel cotton jar + amber antiseptic bottle
+  const gauzeStack = new THREE.Mesh(track(new RoundedBoxGeometry(0.11, 0.036, 0.09, 1, 0.006)), gauzeMat);
+  gauzeStack.position.set(0.18, th + 0.032, 0.09);
+  const cottonJar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.042, 0.042, 0.095, 14)), chrome);
+  cottonJar.position.set(0.18, th + 0.062, -0.06);
+  const jarKnob = new THREE.Mesh(track(new THREE.SphereGeometry(0.012, 8, 6)), chrome);
+  jarKnob.position.set(0.18, th + 0.118, -0.06);
+  const bottle = new THREE.Mesh(track(new THREE.CylinderGeometry(0.028, 0.03, 0.11, 12)), amberMat);
+  bottle.position.set(0.08, th + 0.07, -0.11);
+  const bottleCap = new THREE.Mesh(track(new THREE.CylinderGeometry(0.014, 0.014, 0.026, 10)), gauzeMat);
+  bottleCap.position.set(0.08, th + 0.135, -0.11);
+  trolley.add(gauzeStack, cottonJar, jarKnob, bottle, bottleCap);
+
+  // Clean clinical stainless instruments on the sterile mat (scalpel, scissors, forceps, speculum/retractor)
+  const scalpelHandle = new THREE.Mesh(track(new THREE.BoxGeometry(0.012, 0.004, 0.11)), chrome);
+  scalpelHandle.position.set(-0.2, th + 0.022, 0.02);
+  const scalpelBlade = new THREE.Mesh(track(new THREE.BoxGeometry(0.006, 0.002, 0.036)), chrome);
+  scalpelBlade.position.set(-0.2, th + 0.022, 0.09);
+
+  const scissorA = new THREE.Mesh(track(new THREE.BoxGeometry(0.008, 0.004, 0.15)), chrome);
+  scissorA.position.set(-0.135, th + 0.022, 0.01);
+  scissorA.rotation.y = 0.09;
+  const scissorB = new THREE.Mesh(track(new THREE.BoxGeometry(0.008, 0.004, 0.15)), chrome);
+  scissorB.position.set(-0.135, th + 0.022, 0.01);
+  scissorB.rotation.y = -0.09;
+  for (const sx of [-0.016, 0.016]) {
+    const ring = new THREE.Mesh(track(new THREE.TorusGeometry(0.014, 0.003, 6, 12).rotateX(Math.PI / 2)), chrome);
+    ring.position.set(-0.135 + sx, th + 0.022, -0.068);
+    trolley.add(ring);
+  }
+
+  const forcepsL = new THREE.Mesh(track(new THREE.BoxGeometry(0.006, 0.004, 0.16)), chrome);
+  forcepsL.position.set(-0.075, th + 0.022, 0.01);
+  forcepsL.rotation.y = -0.05;
+  const forcepsR = new THREE.Mesh(track(new THREE.BoxGeometry(0.006, 0.004, 0.16)), chrome);
+  forcepsR.position.set(-0.06, th + 0.022, 0.01);
+  forcepsR.rotation.y = 0.05;
+
+  // Metal speculum / retractor silhouette
+  const specLower = new THREE.Mesh(track(new THREE.BoxGeometry(0.028, 0.008, 0.1)), chrome);
+  specLower.position.set(0.01, th + 0.024, 0.02);
+  const specUpper = new THREE.Mesh(track(new THREE.BoxGeometry(0.028, 0.008, 0.1)), chrome);
+  specUpper.position.set(0.01, th + 0.042, 0.02);
+  specUpper.rotation.x = 0.18;
+  const specHandle = new THREE.Mesh(track(new THREE.BoxGeometry(0.024, 0.065, 0.012)), chrome);
+  specHandle.position.set(0.01, th + 0.05, -0.03);
+  trolley.add(scalpelHandle, scalpelBlade, scissorA, scissorB, forcepsL, forcepsR, specLower, specUpper, specHandle);
+
+  // Lower shelf spare sterile box + gauze rolls
+  const spareBox = new THREE.Mesh(track(new RoundedBoxGeometry(0.24, 0.14, 0.18, 1, 0.01)), sterileMat);
+  spareBox.position.set(-0.1, 0.34, 0);
+  const spareRoll = new THREE.Mesh(track(new THREE.CylinderGeometry(0.05, 0.05, 0.14, 14)), gauzeMat);
+  spareRoll.position.set(0.14, 0.34, 0.04);
+  trolley.add(spareBox, spareRoll);
+
+  group.add(trolley);
+
+  return {
+    group,
+    dispose: () => {
+      for (const g of ownedGeoms) g.dispose();
+      for (const material of ownedMats) material.dispose();
+    },
+  };
+}

@@ -28,7 +28,7 @@ export const ROUTE_PATIENT_TO_DOCTOR_TOOL = {
       },
       patient_gender: {
         type: Type.STRING,
-        description: 'Patient gender if stated: male or female. Defaults to male.',
+        description: 'Patient gender if stated: male or female. Defaults to female for exam body.',
       },
       symptoms: {
         type: Type.STRING,
@@ -49,9 +49,10 @@ export function buildReceptionistInstruction(): string {
 
 STRICT RECEPTION WORKFLOW:
 1. Keep every reply short, warm, and natural (1–2 concise sentences).
-2. Collect THREE things conversationally (one step at a time or naturally together):
+2. Collect these details conversationally (one step at a time or naturally together):
    - Patient's Name
-   - Patient's Age (and gender if they mention it; pass \`patient_gender\` as \`female\` only if they identify as female, otherwise default \`male\`)
+   - Patient's Age
+   - Patient's Gender (ask politely for male or female; pass \`patient_gender\` as \`male\` if they say male, otherwise default \`female\`)
    - What health issue or symptoms they are facing today
 3. As soon as you have their name, age (or approximate), and main symptom, immediately call the \`route_patient_to_doctor\` tool with the matching room code:
    - \`101\` (Ground Floor): General Medicine (Dr. Rohan Kulkarni) — fever, cold, cough, throat, stomach, skin, weakness, routine checkup
@@ -72,7 +73,7 @@ export function buildReceptionistGreetingPrompt(existingIntake?: PatientIntake |
   if (existingIntake?.name && existingIntake.name !== 'Guest Patient') {
     return `The patient ${existingIntake.name} has returned to the Reception desk. Greet them warmly by name in 1 short sentence and ask if they need to see another department or update their symptoms today.`;
   }
-  return `The patient has just walked up to the Reception desk. Greet them warmly in 1–2 short natural sentences: welcome them to our medical center, and ask for their name, age, and what health issue they are facing today.`;
+  return `The patient has just walked up to the Reception desk. Greet them warmly in 1–2 short natural sentences: welcome them to our medical center, and ask for their name, age, gender, and what health issue they are facing today.`;
 }
 
 export function buildHospitalDoctorInstruction(

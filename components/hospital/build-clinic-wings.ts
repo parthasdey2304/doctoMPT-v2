@@ -6,6 +6,7 @@ import {
 } from './hospital-layout';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { addMedicalCupboard, addMonitor, addOfficeChair, addVisitorChair } from './furniture';
+import { buildGynecologyStation } from './gynecology-chair';
 import { RoomCurtain } from './RoomCurtain';
 import { StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
 
@@ -47,17 +48,25 @@ export class RoomDoor {
     return this.progress > 0.6;
   }
 
-  update(dt: number, people: readonly FloorPerson[], privacyLocked = false): void {
+  update(
+    dt: number,
+    people: readonly FloorPerson[],
+    privacyLocked = false,
+    overridePerson: FloorPerson | null = null,
+    playerCheckInBlocked: FloorPerson | null = null,
+  ): void {
     const { x, z, floorY } = { x: this.room.door.x, z: this.room.door.z, floorY: this.room.floorY };
     const { side } = this.room;
     const near = people.some((p) => {
       if (Math.abs((p.y ?? 0) - floorY) >= 1.8) return false;
       if (Math.hypot(p.x - x, p.z - z) >= DOOR_RANGE) return false;
-      // While the privacy curtain is drawn, keep the sliding door closed to outsiders (only allow exiting from inside).
-      if (privacyLocked) {
-        const inside = side === -1 ? p.x < x : p.x > x;
-        return inside;
-      }
+      // Player who pressed Q can always enter regardless of privacy curtain or Reception check-in.
+      if (overridePerson && p === overridePerson) return true;
+      const inside = side === -1 ? p.x < x : p.x > x;
+      // While privacy curtain is closed, keep all outsiders out (allow exiting from inside).
+      if (privacyLocked) return inside;
+      // Before Reception check-in, block only the player from entering (NPC visitors keep moving normally).
+      if (playerCheckInBlocked && p === playerCheckInBlocked) return inside;
       return true;
     });
     const next = THREE.MathUtils.clamp(this.progress + (near ? dt / 0.8 : -dt / 1.3), 0, 1);
@@ -164,11 +173,18 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
     parent.add(furnGroup);
   }
 
-  // Exam couch along the far wall with a flush soft pillow (never covers the lying patient's face!) and paper sheet.
-  batch.box(m.white, 0.62, 0.5, 1.8, couch.x, y0 + 0.05, couch.z);
-  batch.box(m.vinyl, 0.7, 0.1, 1.95, couch.x, y0 + 0.55, couch.z);
-  batch.add(m.white, new RoundedBoxGeometry(0.48, 0.075, 0.34, 2, 0.025), couch.x, y0 + 0.688, couch.z - 0.74);
-  batch.box(m.white, 0.48, 0.006, 1.32, couch.x, y0 + 0.651, couch.z + 0.2, flat);
+  // Room 103 (Gynecology): full modern reclining examination chair (headrest on LEFT/+Z side),
+  // padded clinician exam stool, and rolling stainless Mayo instrument trolley on RIGHT/-Z side.
+  if (room.code === '103') {
+    const station = buildGynecologyStation(m, y0);
+    parent.add(station.group);
+  } else {
+    // Exam couch along the far wall with a flush soft pillow (never covers the lying patient's face!) and paper sheet.
+    batch.box(m.white, 0.62, 0.5, 1.8, couch.x, y0 + 0.05, couch.z);
+    batch.box(m.vinyl, 0.7, 0.1, 1.95, couch.x, y0 + 0.55, couch.z);
+    batch.add(m.white, new RoundedBoxGeometry(0.48, 0.075, 0.34, 2, 0.025), couch.x, y0 + 0.688, couch.z - 0.74);
+    batch.box(m.white, 0.48, 0.006, 1.32, couch.x, y0 + 0.651, couch.z + 0.2, flat);
+  }
 
   // Stocked medical supply cupboard on the left side of the bed, front facing the bed directly.
   addMedicalCupboard(batch, m, room.cupboard.x, y0, room.cupboard.z, room.cupboard.rotY);

@@ -1,7 +1,7 @@
 /** Torso, neck and layered clothing: shirt or scrubs, tie, lab coat or blazer, stethoscope and lanyard. */
 import * as THREE from 'three';
 import type { BodyShape, CharacterLook } from './DoctorBodyProfiles';
-import { chestRelief } from './visitor-builds';
+import { VISITOR_BUILDS, chestRelief } from './visitor-builds';
 import type { RigMaterials } from './rig-materials';
 import {
   Profile, bump, curveAt, ellipsoid, lerp, loft, loftProfile, mix, rounded, smoothstep, taperedTube, type Ring,
@@ -13,6 +13,8 @@ const BLACK = new THREE.Color('#0b0d10');
 const COAT_WHITE = new THREE.Color('#eceff2');
 const BLAZER_TEAL = new THREE.Color('#0f6f70');
 const STEEL = new THREE.Color('#c9ced4');
+export const NURSE_HEM_Y = 0.945;
+export const NURSE_WAIST_Y = NURSE_HEM_Y + 0.03;
 
 interface Jacket {
   surface: Profile;
@@ -150,10 +152,55 @@ function addPocketsAndButtons(batch: SculptBatch, m: RigMaterials, jacket: Jacke
   label(-1.18, -0.96, 1.264, 0.002, 0.008, '#6a7989');
 }
 
+function nurseScrubs(shirt: Profile, gender: CharacterLook['gender']): THREE.BufferGeometry {
+  const { hips, crotchY, glute } = VISITOR_BUILDS[gender].pelvis;
+  const seat = new Profile(hips, 2.3);
+  const hipTop = hips[hips.length - 1][0];
+  // Roll the edge back inside the trousers. Each pair is [height above hem, radial offset].
+  const fold = [
+    [0.001, -0.003], [0, 0.0008], [0.001, 0.0024], [0.003, 0.004],
+    [0.006, 0.0058], [0.01, 0.0073], [0.015, 0.008],
+  ] as const;
+  const torsoRows = 40;
+  const rows = fold.length + torsoRows;
+  return loft((u, v) => {
+    const row = Math.round(v * rows);
+    const angle = u * TAU;
+    const y = row < fold.length ? NURSE_HEM_Y + fold[row][0]
+      : lerp(NURSE_WAIST_Y, 1.522, (row - fold.length) / torsoRows);
+    const p = shirt.point(angle, y);
+    if (y >= 1.095) return p;
+
+    if (y < hipTop) {
+      // Above peakY the trouser panels are fully blended to the hips. Express their
+      // arch and rear relief in terms of fractional hip width instead of panel angle.
+      const hip = seat.point(angle, y);
+      const inner = Math.min(1, Math.abs(hip.x) / seat.point(Math.PI / 2, y).x);
+      const rise = y - crotchY;
+      const lift = (rise + Math.hypot(rise, 0.115 * Math.sqrt(inner))) / 2;
+      const arch = 1 - Math.exp(-lift / 0.038);
+      const depth = Math.sqrt(lerp(4 * inner * (1 - inner), 1 - inner ** 2.3, arch));
+      const back = seat.point(Math.PI, y).z;
+      const front = seat.point(0, y).z;
+      const rear = glute.depth * bump(Math.abs(hip.x) - glute.out, glute.breadth) * bump(y - glute.y, glute.rise);
+      const half = (front - back) / 2;
+      hip.z = (front + back) / 2 + depth * (Math.cos(angle) < 0 ? -half - rear : half);
+      p.lerp(hip, 1 - smoothstep(y, NURSE_WAIST_Y, hipTop));
+    }
+    const offset = row < fold.length ? fold[row][1] : 0.008 * (1 - smoothstep(y, NURSE_WAIST_Y, 1.095));
+    const scale = 1 + offset / Math.hypot(p.x, p.z);
+    return p.set(p.x * scale, y, p.z * scale);
+  }, 72, rows);
+}
+
 function addTop(batch: SculptBatch, m: RigMaterials, look: CharacterLook, shirt: Profile, neckRadius: number): void {
   const color = new THREE.Color(look.topColor);
   const trim = mix(color, BLACK, 0.22);
-  batch.add(m.cloth, loftProfile(shirt, 1.008, 1.522, 48, 36), color);
+  if (look.role === 'nurse') {
+    batch.add(m.cloth, nurseScrubs(shirt, look.gender), color);
+  } else {
+    batch.add(m.cloth, loftProfile(shirt, 1.008, 1.522, 48, 36), color);
+  }
 
   const openNeck = look.top === 'scrubs' || look.top === 'blouse';
   if (openNeck) {
