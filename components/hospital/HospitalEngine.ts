@@ -14,6 +14,7 @@ import { FirstPersonControls, type MoveKey } from './FirstPersonControls';
 import { FloorGuidePath } from './FloorGuidePath';
 import { GazeCalloutTracker, RECEPTIONIST_GAZE_TARGET, type GazeTarget, type GazeZone } from './gaze-callout';
 import type { RoomCurtain } from './RoomCurtain';
+import { NurseCast } from './NurseCast';
 import { SlidingGlassDoor } from './SlidingGlassDoor';
 import { StaffCast, type StaffTarget } from './StaffCast';
 import { VisitorCrowd } from './VisitorCrowd';
@@ -84,6 +85,7 @@ export class HospitalEngine {
   private readonly entrance: SlidingGlassDoor;
   private readonly roomDoors: RoomDoor[];
   private readonly curtains: RoomCurtain[];
+  private readonly nurses: NurseCast;
   private readonly crowd: VisitorCrowd;
   private readonly staff: StaffCast;
   private readonly guide = new FloorGuidePath(this.scene);
@@ -139,6 +141,7 @@ export class HospitalEngine {
     const firstFloor = buildFirstFloor(this.scene, materials);
     this.roomDoors = [...groundWing.doors, ...firstFloor.doors];
     this.curtains = [...groundWing.curtains, ...firstFloor.curtains];
+    this.nurses = new NurseCast(this.scene, this.curtains);
     this.staff = new StaffCast(this.scene, receptionist, [...groundWing.doctors, ...firstFloor.doctors]);
     this.entrance = new SlidingGlassDoor(materials);
     this.scene.add(this.entrance.group);
@@ -312,6 +315,7 @@ export class HospitalEngine {
     this.controls.dispose();
     this.guide.clear();
     this.staff.dispose();
+    this.nurses.dispose();
     disposeScene(this.scene);
     this.environment.dispose();
     this.renderer.dispose();
@@ -355,12 +359,12 @@ export class HospitalEngine {
     const doorPeople: FloorPerson[] = [player3D, ...this.crowd.visitors];
     for (const door of this.roomDoors) door.update(dt, doorPeople);
 
-    // Pull room privacy curtains shut & send doctors to the bedside whenever a patient lies on the exam bed.
+    // Nurses physically walk to the curtain track & pull curtains closed/open; doctors stand at bedside during exams.
     const examRooms = this.crowd.getExamRooms();
     if (this.activeSeat?.kind === 'bed' && this.activeSeat.roomCode) {
       examRooms.add(this.activeSeat.roomCode);
     }
-    for (const curtain of this.curtains) curtain.update(dt, examRooms.has(curtain.roomCode));
+    this.nurses.update(dt, time / 1000, examRooms, this.camera.position);
     for (const room of ROOMS) {
       this.staff.setRoomExamining(room.code, examRooms.has(room.code), room.couch, room.facing);
     }

@@ -103,7 +103,7 @@ export interface FaceShape {
 
 export interface CharacterLook {
   gender: DoctorGender;
-  role: 'doctor' | 'receptionist';
+  role: 'doctor' | 'receptionist' | 'nurse';
   skin: string;
   lips: string;
   eyes: string;
@@ -196,3 +196,34 @@ export const REST_POSES: Record<RestPose, { left: ArmPose; right: ArmPose }> = {
   relaxed: { left: [0.02, 0.17, 0.32, 0.2], right: [-0.1, 0.18, 1.15, 0.45] },
   open: { left: [-0.08, 0.18, 1.1, 0.3], right: [0.02, 0.17, 0.38, 0.2] },
 };
+
+const NURSE_SKINS = ['#c99570', '#b57d52', '#c08a64', '#ae7d57', '#c8946d', '#be8a63', '#b9825c', '#d09b74'] as const;
+const NURSE_HAIRS: readonly HairStyle[] = ['lowBun', 'ponytail', 'highBun', 'layered'];
+
+/** Female nurse using the exact sculpted female doctor body, dressed in a pink T-shirt and pink pants. */
+export function makeNurseLook(index: number): CharacterLook {
+  return {
+    gender: 'female',
+    role: 'nurse',
+    skin: NURSE_SKINS[index % NURSE_SKINS.length],
+    lips: '#a85a5e',
+    eyes: index % 2 === 0 ? '#3b2416' : '#5e3d21',
+    hair: index % 3 === 0 ? '#1b1411' : '#120e0d',
+    hairStyle: NURSE_HAIRS[index % NURSE_HAIRS.length],
+    top: 'scrubs',
+    topColor: '#ec6fa3',
+    trousers: '#e25c93',
+    pose: 'relaxed',
+    face: {
+      width: 0.96,
+      jaw: 0.9,
+      chin: 0.9,
+      cheek: 1.08,
+      nose: 0.85,
+      brow: 0.4,
+      eyeSpacing: 1.01,
+      eyeTilt: 0.0018,
+      lipFullness: 1.06,
+    },
+  };
+}

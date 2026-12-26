@@ -5,7 +5,8 @@
 import * as THREE from 'three';
 import type { MouthPose } from '@/lib/lip-sync';
 import {
-  BODY_SHAPES, CHARACTER_LOOKS, HEAD_PIVOT_Y, REST_POSES, SCULPT_HEIGHT, type StaffId,
+  BODY_SHAPES, CHARACTER_LOOKS, HEAD_PIVOT_Y, REST_POSES, SCULPT_HEIGHT,
+  type CharacterLook, type StaffId,
 } from './DoctorBodyProfiles';
 import { JAW_DROP, LID_OPEN, LID_SHUT, MOUTH_Y, buildHead, type HeadParts } from './rig-head';
 import { addLegs, buildArm, type ArmParts } from './rig-limbs';
@@ -19,6 +20,8 @@ export interface DoctorRigOptions {
   startSeated?: boolean;
   /** Carry a slim medical clipboard/tablet when standing at the desk. */
   hasClipboard?: boolean;
+  /** Custom look override (e.g. female nurse in pink T-shirt and pants sharing the doctor body). */
+  lookOverride?: CharacterLook;
 }
 
 const { clamp, degToRad } = THREE.MathUtils;
@@ -58,6 +61,8 @@ export class DoctorRig3D {
   private restYaw = 0;
   private examTarget: { x: number; z: number; standX: number; standZ: number } | null = null;
   private examining = false;
+  private walking = false;
+  private curtainPulling = false;
   private sitBlend = 0;
   /** Offsets breathing, blinking and gestures so the staff never move in unison. */
   private readonly phase: number;
@@ -72,7 +77,7 @@ export class DoctorRig3D {
   private blinkTime = BLINK_SECONDS;
 
   constructor(id: StaffId, index: number, options: DoctorRigOptions = {}) {
-    const look = CHARACTER_LOOKS[id];
+    const look = options.lookOverride ?? CHARACTER_LOOKS[id];
     const body = BODY_SHAPES[look.gender];
     const m = this.materials;
     this.scale = body.height / SCULPT_HEIGHT;
@@ -213,17 +218,32 @@ export class DoctorRig3D {
     return this.examining;
   }
 
+  /** Used by room nurses while walking across the chamber. */
+  setWalking(walking: boolean): void {
+    this.walking = walking;
+  }
+
+  /** Raises the arm toward the curtain track while physically pulling the privacy curtain. */
+  setCurtainPulling(pulling: boolean): void {
+    this.curtainPulling = pulling;
+  }
+
   /** `elapsed` is the running clock in seconds; the character looks at `lookAt` when it is in view. */
   update(dt: number, elapsed: number, lookAt?: Readonly<THREE.Vector3>): void {
     this.updateActivity(dt);
     this.updateMouth(dt);
-    // While examining a patient on the bed, glance down toward the bed instead of staring at passersby.
-    this.updateHead(dt, elapsed, this.examining ? undefined : lookAt);
+    // While examining a patient on the bed or pulling the curtain, keep head focused on the task.
+    this.updateHead(dt, elapsed, this.examining || this.curtainPulling ? undefined : lookAt);
     this.updateBlink(dt);
 
     const breath = Math.sin(elapsed * 1.45 + this.phase);
+    const walkBob = this.walking ? Math.abs(Math.sin(elapsed * 7.2 + this.phase)) * 0.025 : 0;
+    this.upperBody.position.y = -this.sitDrop * this.sitBlend + walkBob;
     this.chest.scale.set(1 + breath * 0.003, 1 + breath * 0.0012, 1 + breath * 0.012);
-    this.upperBody.rotation.z = Math.sin(elapsed * 0.42 + this.phase) * 0.004;
+    this.upperBody.rotation.z = this.walking
+      ? Math.sin(elapsed * 7.2 + this.phase) * 0.022
+      : Math.sin(elapsed * 0.42 + this.phase) * 0.004;
+    this.upperBody.rotation.x = this.walking ? 0.04 : 0;
     this.applyArms(elapsed, breath);
   }
 
@@ -351,9 +371,24 @@ export class DoctorRig3D {
   }
 
   private applyArms(elapsed: number, breath: number): void {
-    const { emphasis, phase, sitBlend, examining, clipboard } = this;
+    const { emphasis, phase, sitBlend, examining, clipboard, walking, curtainPulling } = this;
     for (const { side, shoulder, elbow, hand, rest } of this.arms) {
       const [pitch, tilt, bend, inward] = rest;
+      if (curtainPulling && side === -1) {
+        // Right arm reaches up and forward to physically grip and slide the privacy curtain along its rail.
+        const tug = Math.sin(elapsed * 5.2 + phase) * 0.08;
+        shoulder.rotation.set(-1.38 + tug, 0, side * 0.14);
+        elbow.rotation.set(-0.34, -side * 0.12, 0);
+        hand.rotation.set(-0.2, 0, 0);
+        continue;
+      }
+      if (walking && !curtainPulling) {
+        const swing = Math.sin(elapsed * 7.2 + phase) * side * 0.28;
+        shoulder.rotation.set(swing, 0, side * (0.14 + breath * 0.004));
+        elbow.rotation.set(-(0.28 + Math.max(0, -swing) * 0.3), -side * 0.12, 0);
+        hand.rotation.set(0, 0, 0);
+        continue;
+      }
       if (examining) {
         // Gentle clinical bedside examination gesture facing the patient on the bed
         const examWave = Math.sin(elapsed * 2.1 + phase + side) * 0.12;

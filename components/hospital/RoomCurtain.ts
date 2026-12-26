@@ -102,9 +102,19 @@ export class RoomCurtain {
     return this.progress > 0.72;
   }
 
-  update(dt: number, shouldClose: boolean): void {
-    const target = shouldClose ? 1 : 0;
-    const speed = shouldClose ? 1.15 : 0.9;
+  get currentProgress(): number {
+    return this.progress;
+  }
+
+  /** World Z coordinate of the curtain's leading edge where the nurse grabs and slides it. */
+  get leadingEdgeZ(): number {
+    const eased = THREE.MathUtils.smootherstep(this.progress, 0, 1);
+    const len = this.fullLen * (OPEN_SHARE + (1 - OPEN_SHARE) * eased);
+    return this.anchorZ + this.pullDir * len;
+  }
+
+  /** Smoothly advances the curtain toward `target` (0 = open, 1 = closed) while the nurse pulls it. */
+  stepToward(dt: number, target: 0 | 1, speed = 0.52): void {
     const next = THREE.MathUtils.clamp(
       this.progress + Math.sign(target - this.progress) * Math.min(Math.abs(target - this.progress), dt * speed),
       0,
@@ -113,6 +123,10 @@ export class RoomCurtain {
     if (next === this.progress) return;
     this.progress = next;
     this.applyPose();
+  }
+
+  update(dt: number, shouldClose: boolean): void {
+    this.stepToward(dt, shouldClose ? 1 : 0, shouldClose ? 1.15 : 0.9);
   }
 
   private applyPose(): void {
