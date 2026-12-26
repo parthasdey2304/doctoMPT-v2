@@ -63,6 +63,48 @@ function placeMarker(marker: SVGGElement | null, { x, z }: Vec2, yaw: number): v
   );
 }
 
+function extractRoutedRoomFromText(text: string): RoomCode | null {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+  const lower = cleaned.toLowerCase();
+  // Require a routing/room cue so casual mentions never trigger false navigation.
+  const hasRoutingCue =
+    /\b(room|head|go to|visit|proceed|see dr|meet dr|follow|yellow arrow|stairs|first floor|ground floor|directed|guiding|refer|department|chamber|suite)\b/.test(lower);
+  if (!hasRoutingCue) return null;
+
+  const roomMatch = cleaned.match(/\b(?:room|suite|chamber|no\.?)\s*(101|102|103|201|202|203|301|302)\b/i);
+  if (roomMatch) return roomMatch[1] as RoomCode;
+
+  const doctorMap: readonly [RegExp, RoomCode][] = [
+    [/\bdr\.?\s*rohan\b|\brohan kulkarni\b/i, '101'],
+    [/\bdr\.?\s*ananya\b|\bananya nair\b/i, '102'],
+    [/\bdr\.?\s*kavita\b|\bkavita iyer\b/i, '103'],
+    [/\bdr\.?\s*arjun\b|\barjun mehta\b/i, '201'],
+    [/\bdr\.?\s*vikram\b|\bvikram rao\b/i, '202'],
+    [/\bdr\.?\s*meera\b|\bmeera deshmukh\b/i, '203'],
+    [/\bdr\.?\s*siddharth\b|\bsiddharth verma\b/i, '301'],
+    [/\bdr\.?\s*nandini\b|\bnandini kulkarni\b/i, '302'],
+  ];
+  for (const [re, code] of doctorMap) {
+    if (re.test(cleaned)) return code;
+  }
+
+  const deptMap: readonly [RegExp, RoomCode][] = [
+    [/\bgeneral medicine\b/i, '101'],
+    [/\bpediatrics?\b|\bpaediatrics?\b/i, '102'],
+    [/\bgynecolog(?:y|ist)\b|\bgynaecolog(?:y|ist)\b|\bob-?gyn\b/i, '103'],
+    [/\bcardiolog(?:y|ist)\b/i, '201'],
+    [/\borthop(?:a)?edics?\b/i, '202'],
+    [/\bneurolog(?:y|ist)\b/i, '203'],
+    [/\bnutrition(?:ist)?\b/i, '301'],
+    [/\burolog(?:y|ist)\b/i, '302'],
+  ];
+  for (const [re, code] of deptMap) {
+    if (re.test(cleaned)) return code;
+  }
+  return null;
+}
+
 function normalizeRoomCode(raw: unknown): RoomCode {
   const s = String(raw || '').trim();
   return (VALID_ROOMS as readonly string[]).includes(s) ? (s as RoomCode) : '101';
@@ -116,6 +158,7 @@ export default function HospitalExperience() {
   const [sessionPersona, setSessionPersona] = useState<'reception' | HospitalDoctor>('reception');
   const [waypoint, setWaypoint] = useState<RoomCode | null>(null);
   const [patientIntake, setPatientIntake] = useState<PatientIntake | null>(null);
+  const [receptionCheckedIn, setReceptionCheckedIn] = useState(false);
   const [selectedLanguage, setSelectedLanguage] = useState<ConsultationLanguage>(
     DEFAULT_CONSULTATION_LANGUAGE
   );
@@ -214,6 +257,9 @@ export default function HospitalExperience() {
       const nextIntake: PatientIntake = { name, age, gender, symptoms };
       patientIntakeRef.current = nextIntake;
       setPatientIntake(nextIntake);
+      setReceptionCheckedIn(true);
+      engineRef.current?.setCheckedIn(true);
+      setNurseToast(null);
       setWaypoint(roomCode);
 
       // Quietly schedule switching the muted standby connection to the recommended doctor
@@ -968,9 +1014,26 @@ export default function HospitalExperience() {
     engineRef.current?.setWaypoint(waypoint);
   }, [waypoint]);
 
-  const hasCheckedIn = Boolean(
-    patientIntake?.name && patientIntake.name.trim() !== '' && patientIntake.name !== 'Guest Patient'
-  );
+  // Transcript fallback: if the Receptionist verbally routes the patient to a room/doctor
+  // without Gemini emitting the tool call, still unlock doctor entry and show the yellow arrow + map route.
+  useEffect(() => {
+    if (sessionPersona !== 'reception') return;
+    if (messages.length === 0) return;
+    const latestReceptionMsg = [...messages].reverse().find((m) => m.role === 'doctor' && m.text.trim());
+    if (!latestReceptionMsg) return;
+    const matchedRoom = extractRoutedRoomFromText(latestReceptionMsg.text);
+    if (!matchedRoom) return;
+    setReceptionCheckedIn(true);
+    engineRef.current?.setCheckedIn(true);
+    setNurseToast(null);
+    setWaypoint((curr) => (curr === matchedRoom ? curr : matchedRoom));
+  }, [messages, sessionPersona]);
+
+  const hasCheckedIn =
+    receptionCheckedIn ||
+    Boolean(
+      patientIntake?.name && patientIntake.name.trim() !== '' && patientIntake.name !== 'Guest Patient'
+    );
 
   useEffect(() => {
     engineRef.current?.setCheckedIn(hasCheckedIn);
@@ -1072,6 +1135,9 @@ export default function HospitalExperience() {
     (intake: PatientIntake, room: RoomCode) => {
       patientIntakeRef.current = intake;
       setPatientIntake(intake);
+      setReceptionCheckedIn(true);
+      engineRef.current?.setCheckedIn(true);
+      setNurseToast(null);
       setWaypoint(room);
       setOverlay(null);
       silenceToStandby(false);

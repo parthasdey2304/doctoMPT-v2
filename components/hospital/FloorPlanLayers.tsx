@@ -112,14 +112,34 @@ export function PlanBase({ theme, activeRoom, floor = 0 }: { theme: PlanTheme; a
   );
 }
 
-/** Waypoint beacon on the active floor (or highlighting the staircase when the target is on another floor). */
+/** Waypoint route polyline & beacon on the active floor (routes to the stairs when target is on another floor). */
 export function PlanRoute({ waypoint, theme, width, floor = 0 }: { waypoint: RoomCode | null; theme: PlanTheme; width: number; floor?: 0 | 1 }) {
   const room = ROOMS.find(({ code }) => code === waypoint);
   if (!room) return null;
   if (room.floor !== floor) {
     const stairTarget = floor === 0 ? { x: 0, z: STAIRCASE.startZ } : { x: 0, z: STAIRCASE.endZ };
+    const stairPath =
+      floor === 0
+        ? [
+            { x: RECEPTION.center.x, z: RECEPTION.center.z + 1.8 },
+            { x: 3.8, z: RECEPTION.center.z + 1.8 },
+            { x: 3.8, z: 2.2 },
+            { x: 0, z: 2.2 },
+            stairTarget,
+          ]
+        : [{ x: 0, z: STAIRCASE.endZ }, stairTarget];
+    const stairLine = {
+      points: stairPath.map((p) => `${p.x.toFixed(2)},${p.z.toFixed(2)}`).join(' '),
+      fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round',
+    } as const;
     return (
       <g>
+        {stairPath.length > 1 && (
+          <>
+            <polyline {...stairLine} stroke="#713f12" strokeWidth={width * 2.0} />
+            <polyline {...stairLine} stroke="#facc15" strokeWidth={width * 1.15} />
+          </>
+        )}
         <circle
           cx={stairTarget.x} cy={stairTarget.z} r={width * 3.4} fill="none" stroke="#facc15" strokeWidth={width * 0.75}
           className="origin-center animate-ping [transform-box:fill-box] motion-reduce:animate-none"
@@ -141,14 +161,14 @@ export function PlanRoute({ waypoint, theme, width, floor = 0 }: { waypoint: Roo
   } as const;
   return (
     <g>
-      <polyline {...line} stroke={theme.casing} strokeWidth={width * 1.8} />
-      <polyline {...line} stroke={room.doctor.accent} strokeWidth={width} />
+      <polyline {...line} stroke="#713f12" strokeWidth={width * 2.0} />
+      <polyline {...line} stroke="#facc15" strokeWidth={width * 1.15} />
       <circle
-        cx={end.x} cy={end.z} r={width * 3.2} fill="none" stroke={room.doctor.accent} strokeWidth={width * 0.7}
+        cx={end.x} cy={end.z} r={width * 3.2} fill="none" stroke="#facc15" strokeWidth={width * 0.75}
         className="origin-center animate-ping [transform-box:fill-box] motion-reduce:animate-none"
       />
       <circle
-        cx={end.x} cy={end.z} r={width * 1.5} fill={room.doctor.accent}
+        cx={end.x} cy={end.z} r={width * 1.5} fill="#facc15"
         stroke={theme.casing} strokeWidth={width * 0.5}
       />
     </g>
