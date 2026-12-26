@@ -12,7 +12,7 @@ import { JAW_DROP, LID_OPEN, LID_SHUT, MOUTH_Y, buildHead, type HeadParts } from
 import { addLegs, buildArm, type ArmParts } from './rig-limbs';
 import { createRigMaterials, type RigMaterials } from './rig-materials';
 import { addTorso } from './rig-outfit';
-import { SculptBatch } from './rig-sculpt';
+import { Profile, SculptBatch, loftProfile } from './rig-sculpt';
 import type { Vec2 } from './hospital-layout';
 
 export interface DoctorRigOptions {
@@ -107,23 +107,28 @@ export class DoctorRig3D {
     const soleMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 });
 
     if (look.role === 'nurse') {
+      // Sculpted matching pink pelvis/abdomen bridging the pink top (y=1.008) seamlessly over both thighs (y=0.90).
+      const pelvisGeo = loftProfile(new Profile(body.hips, 2.35), 0.74, 1.035, 40, 12);
+      const pelvis = new THREE.Mesh(pelvisGeo, clothMat);
+      this.standingLegs.add(pelvis);
+
       // Articulated hip/knee/ankle walking legs in matching pink trousers so the nurse walks step-by-step (no sliding!).
       const hips: THREE.Group[] = [];
       const knees: THREE.Group[] = [];
       const feet: THREE.Group[] = [];
-      const hipY = 0.9;
-      const thighLen = 0.42;
+      const hipY = 0.88;
+      const thighLen = 0.4;
       const shinLen = 0.4;
       for (const side of [-1, 1]) {
         const hip = new THREE.Group();
         hip.position.set(side * body.legX, hipY, 0);
-        const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, thighLen - 0.12, 4, 12), clothMat);
+        const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.078, thighLen - 0.1, 4, 12), clothMat);
         thigh.position.y = -thighLen / 2;
         hip.add(thigh);
 
         const knee = new THREE.Group();
         knee.position.y = -thighLen;
-        const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.048, shinLen, 12), clothMat);
+        const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.064, 0.049, shinLen, 12), clothMat);
         shin.position.y = -shinLen / 2;
         knee.add(shin);
 
