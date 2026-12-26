@@ -115,9 +115,17 @@ export class DoctorRig3D {
   private readonly upperBody = new THREE.Group();
   private readonly standingLegs = new THREE.Group();
   private readonly seatedLegs = new THREE.Group();
+  private readonly seatedLegGroups: { side: -1 | 1; group: THREE.Group }[] = [];
   private readonly seatedThighs: THREE.Mesh<THREE.CapsuleGeometry>[] = [];
   private readonly stoolWaist: THREE.Mesh | null;
   private readonly stoolOutfit: { original: THREE.Mesh; exam: THREE.Mesh }[] = [];
+  private leftGloveFlex: {
+    geom: THREE.BufferGeometry;
+    base: Float32Array;
+    indices: number[];
+    weights: number[];
+    phases: number[];
+  } | null = null;
   private onStool = false;
   private readonly walkLegs: {
     pelvis: THREE.Bone;
@@ -247,19 +255,26 @@ export class DoctorRig3D {
     const thighY = SEATED_HIP_Y - this.sitDrop;
     const shinH = Math.max(0.32, thighY - 0.055);
     const legR = look.gender === 'female' ? 0.068 : 0.074;
-    for (const side of [-1, 1]) {
+    const legPivotZ = 0.03;
+    for (const side of [-1, 1] as const) {
       const lx = side * body.legX;
+      // Pivot each seated leg at the hip socket so the Room 103 clinician can spread her knees
+      // cleanly around the chair's narrow hydraulic column when seated on the exam stool.
+      const legGroup = new THREE.Group();
+      legGroup.position.set(lx, 0, legPivotZ);
       const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(legR, 0.32, 4, 12), clothMat);
       thigh.rotation.x = Math.PI / 2;
-      thigh.position.set(lx, thighY, 0.21);
+      thigh.position.set(0, thighY, 0.21 - legPivotZ);
       this.seatedThighs.push(thigh);
       const shin = new THREE.Mesh(new THREE.CylinderGeometry(legR * 0.86, legR * 0.68, shinH, 12), clothMat);
-      shin.position.set(lx, 0.055 + shinH / 2, 0.39);
+      shin.position.set(0, 0.055 + shinH / 2, 0.39 - legPivotZ);
       const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.055, 0.21), shoeMat);
-      shoe.position.set(lx, 0.032, 0.45);
+      shoe.position.set(0, 0.032, 0.45 - legPivotZ);
       const sole = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.22), soleMat);
-      sole.position.set(lx, 0.008, 0.45);
-      this.seatedLegs.add(thigh, shin, shoe, sole);
+      sole.position.set(0, 0.008, 0.45 - legPivotZ);
+      legGroup.add(thigh, shin, shoe, sole);
+      this.seatedLegGroups.push({ side, group: legGroup });
+      this.seatedLegs.add(legGroup);
     }
     this.seatedLegs.visible = this.startSeated;
     figure.add(this.seatedLegs);
@@ -325,6 +340,23 @@ export class DoctorRig3D {
           glove.visible = false;
           hand.add(glove);
           this.stoolOutfit.push({ original: mesh, exam: glove });
+          if (side === 1 && !this.leftGloveFlex) {
+            const base = new Float32Array(p.array as Float32Array);
+            const indices: number[] = [];
+            const weights: number[] = [];
+            const phases: number[] = [];
+            for (let i = 0; i < p.count; i++) {
+              const y = base[i * 3 + 1];
+              const z = base[i * 3 + 2];
+              const w = smoothstep(-y, 0.08, 0.15);
+              if (w > 0.005) {
+                indices.push(i);
+                weights.push(w);
+                phases.push(z * 28);
+              }
+            }
+            this.leftGloveFlex = { geom: glove.geometry, base, indices, weights, phases };
+          }
         }
       }
     }
@@ -353,7 +385,7 @@ export class DoctorRig3D {
       this.clipboard = null;
     }
 
-    // Sleek handheld clinical exam penlight / torch held in the right hand during seated exams (e.g. Room 103).
+    // Sleek handheld clinical exam penlight / torch held in the right hand during seated exams (Room 103).
     this.torch = new THREE.Group();
     const torchBody = new THREE.Mesh(
       new THREE.CylinderGeometry(0.013, 0.011, 0.14, 12),
@@ -377,7 +409,7 @@ export class DoctorRig3D {
     );
     torchLens.position.z = 0.091;
     this.torch.add(torchBody, torchHead, torchLens);
-    // The grip runs along hand-local -Y, between the thumb and curled index finger.
+    // The grip runs along hand-local -Y, between the right thumb and curled index finger.
     this.torch.position.set(0.034, -0.102, 0.028);
     this.torch.rotation.set(1.7, 0.14, 0);
     this.torch.visible = false;
@@ -554,8 +586,12 @@ export class DoctorRig3D {
       for (const thigh of this.seatedThighs) {
         // Shorten from the rear only, leaving the front of the capsule at the knee.
         const { height, radius } = thigh.geometry.parameters;
-        thigh.position.z = onStool ? 0.24 : 0.21;
+        thigh.position.z = (onStool ? 0.24 : 0.21) - 0.03;
         thigh.scale.y = onStool ? 1 - 0.03 / (height / 2 + radius) : 1;
+      }
+      for (const { side, group } of this.seatedLegGroups) {
+        // Splay legs outward (~32 deg) on the exam stool to clear both sides of the chair column.
+        group.rotation.y = onStool ? side * 0.56 : 0;
       }
     }
   }
@@ -671,14 +707,35 @@ export class DoctorRig3D {
       }
       if (examining) {
         if (this.onStool) {
-          if (side === -1) {
-            shoulder.rotation.set(-0.93, 0, -0.08);
-            elbow.rotation.set(-1.12 + Math.sin(elapsed * 1.6 + phase) * 0.025, 0.42, 0);
-            hand.rotation.set(0.22, 0, 0);
+          if (side === 1) {
+            // Keep arm position still; gently move the left wrist left/right and flex fingers slightly.
+            shoulder.rotation.set(-0.76, 0, 0.08);
+            elbow.rotation.set(-1.22, -0.42, 0);
+            const sway = Math.sin(elapsed * 2.1 + phase);
+            hand.rotation.set(
+              0.22 + Math.sin(elapsed * 3.4 + phase) * 0.04,
+              sway * 0.22,
+              sway * 0.14,
+            );
+            const flex = this.leftGloveFlex;
+            if (flex) {
+              const pos = flex.geom.getAttribute('position') as THREE.BufferAttribute;
+              const { base, indices, weights, phases } = flex;
+              for (let k = 0; k < indices.length; k++) {
+                const i3 = indices[k] * 3;
+                const w = weights[k];
+                const wave = Math.sin(elapsed * 3.1 + phase + phases[k]);
+                pos.array[i3] = base[i3] - 0.009 * w * wave;
+                pos.array[i3 + 1] = base[i3 + 1] + 0.004 * w * Math.max(0, wave);
+                pos.array[i3 + 2] = base[i3 + 2] + 0.003 * w * Math.cos(elapsed * 2.3 + phases[k]);
+              }
+              pos.needsUpdate = true;
+            }
           } else {
-            shoulder.rotation.set(-0.52, 0, 0.12);
-            elbow.rotation.set(-1.33, -0.55, 0);
-            hand.rotation.set(0.07, 0.1, 0.05);
+            // Keep exact hand position, completely still, holding the exam torch.
+            shoulder.rotation.set(-0.52, 0, -0.12);
+            elbow.rotation.set(-1.33, 0.55, 0);
+            hand.rotation.set(0.07, -0.1, -0.05);
           }
           continue;
         }

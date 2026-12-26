@@ -12,7 +12,7 @@ import {
 import { formatErrorMessage } from '@/lib/error-utils';
 import type { PrescriptionData } from '@/types/consultation';
 import type { HospitalDoctor, RoomCode } from './doctors-config';
-import { isTyping, type MoveKey } from './FirstPersonControls';
+import { isTyping, type AutoWalkMode, type MoveKey } from './FirstPersonControls';
 import { createHospitalEngine, type HospitalEngine, type HospitalFrame, type HospitalPhase, type LockedDoorPrompt } from './HospitalEngine';
 import { HospitalHud } from './HospitalHud';
 import { HospitalLoadingScreen } from './HospitalLoadingScreen';
@@ -28,6 +28,7 @@ import {
 import { RECEPTION, ROOMS, STAIRCASE, type SeatSpot, type TriggerZone, type Vec2 } from './hospital-layout';
 import { pickGazeCalloutLine, pickTouchCalloutLine, type GazeTarget, type GazeZone } from './gaze-callout';
 import { InRoomLiveBar } from './InRoomLiveBar';
+import { MobileTutorial, MOBILE_TUTORIAL_STORAGE_KEY } from './MobileTutorial';
 import type { PatientIntake } from './ReceptionModal';
 import type { StaffTarget } from './StaffCast';
 import { doctorByRoom } from './triage';
@@ -105,6 +106,8 @@ export default function HospitalExperience() {
   const [lockedDoorPrompt, setLockedDoorPrompt] = useState<LockedDoorPrompt | null>(null);
   const [playerSeat, setPlayerSeat] = useState<SeatSpot | null>(null);
   const [overlay, setOverlay] = useState<'reception' | 'chatModal' | 'rxModal' | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const tutorialCheckedRef = useRef(false);
   const [mapExpanded, setMapExpanded] = useState(false);
   // Active speaker whose 3D voice/mouth is currently engaged (hidden when 'none' / in silent standby)
   const [activeSpeaker, setActiveSpeaker] = useState<ActiveSpeaker>('none');
@@ -939,7 +942,7 @@ export default function HospitalExperience() {
     }
   }, [zone, activeSpeaker, overlay, waypoint, silenceToStandby, prewarmDoctorStandby]);
 
-  const modalOpen = overlay !== null;
+  const modalOpen = overlay !== null || tutorialOpen;
 
   useEffect(() => {
     engineRef.current?.setInputLocked(modalOpen);
@@ -1019,6 +1022,10 @@ export default function HospitalExperience() {
     (strafe: number, forward: number) => engineRef.current?.setJoystick(strafe, forward),
     []
   );
+  const walkModeChange = useCallback(
+    (mode: AutoWalkMode) => engineRef.current?.setAutoWalk(mode),
+    []
+  );
 
   const checkIn = useCallback(
     (intake: PatientIntake, room: RoomCode) => {
@@ -1058,6 +1065,21 @@ export default function HospitalExperience() {
   }, [messages]);
 
   const ready = status === 'ready';
+
+  useEffect(() => {
+    if (!ready || tutorialCheckedRef.current) return undefined;
+    tutorialCheckedRef.current = true;
+    if (typeof window === 'undefined' || window.innerWidth >= 768) return undefined;
+    let shouldOpen = false;
+    try {
+      shouldOpen = window.localStorage.getItem(MOBILE_TUTORIAL_STORAGE_KEY) !== '1';
+    } catch {
+      return undefined;
+    }
+    if (!shouldOpen) return undefined;
+    const timer = window.setTimeout(() => setTutorialOpen(true), 0);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
 
   return (
     <div className="fixed inset-0 z-50 overflow-hidden bg-slate-200 font-sans select-none">
@@ -1102,10 +1124,12 @@ export default function HospitalExperience() {
           onStandUp={() => engineRef.current?.standUp()}
           isLookActive={isLookActive}
           hasLiveBar={activeSpeaker !== 'none' && overlay !== 'chatModal' && overlay !== 'reception'}
+          onOpenTutorial={() => setTutorialOpen(true)}
           onClearWaypoint={clearWaypoint}
           onInteract={interactWith}
           onMove={move}
           onJoystick={modalOpen ? undefined : joystickMove}
+          onWalkMode={modalOpen ? undefined : walkModeChange}
           arrowSlotRef={arrowSlotRef}
           arrowRotRef={arrowRotRef}
           arrowDistRef={arrowDistRef}
@@ -1258,6 +1282,7 @@ export default function HospitalExperience() {
       )}
 
       {status === 'loading' && <HospitalLoadingScreen />}
+      {ready && <MobileTutorial open={tutorialOpen} onClose={() => setTutorialOpen(false)} />}
       {status === 'error' && (
         <div className="absolute inset-0 grid place-items-center bg-slate-100 p-6 text-center text-slate-900">
           <div className="max-w-sm">

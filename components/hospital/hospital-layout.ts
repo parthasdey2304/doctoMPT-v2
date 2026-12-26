@@ -583,8 +583,8 @@ export const TRIGGER_ZONES: readonly TriggerZone[] = [
     accent: '#0d9488', minX: -15, maxX: 15, minZ: 2.8, maxZ: 15,
   },
   {
-    id: 'plaza', kind: 'plaza', floor: 0, label: 'Entry Plaza', detail: 'Main entrance',
-    accent: '#64748b', minX: -16, maxX: 16, minZ: 15, maxZ: 28,
+    id: 'plaza', kind: 'plaza', floor: 0, label: 'DoctoMPT Medical Center', detail: 'Reception · Main Entrance',
+    accent: '#0d9488', minX: -16, maxX: 16, minZ: 15, maxZ: 28,
   },
 ];
 

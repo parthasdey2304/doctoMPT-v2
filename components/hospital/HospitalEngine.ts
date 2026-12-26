@@ -10,7 +10,7 @@ import {
 import { CameraGlide, SEAT_SECONDS, STAND_SECONDS, seatPath, standPath } from './ConsultationCamera';
 import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import type { HospitalDoctor, RoomCode } from './doctors-config';
-import { FirstPersonControls, type MoveKey } from './FirstPersonControls';
+import { FirstPersonControls, type AutoWalkMode, type MoveKey } from './FirstPersonControls';
 import { FloorGuidePath } from './FloorGuidePath';
 import { GazeCalloutTracker, RECEPTIONIST_GAZE_TARGET, type GazeTarget, type GazeZone } from './gaze-callout';
 import { seatGynPatient } from './gynecology-chair';
@@ -454,6 +454,10 @@ export class HospitalEngine {
 
   setJoystick(strafe: number, forward: number): void {
     this.controls.setJoystick(strafe, forward);
+  }
+
+  setAutoWalk(mode: AutoWalkMode): void {
+    this.controls.setAutoWalk(mode);
   }
 
   dispose(): void {
@@ -907,7 +911,8 @@ export class HospitalEngine {
   }
 
   private projectDoor(): { x: number; y: number } | null {
-    this.anchor.set(0, 1.95, ENTRANCE.z).project(this.camera);
+    // Anchor at the lower doorway mat so the prompt never covers the exterior sign or Reception behind it.
+    this.anchor.set(0, 0.55, ENTRANCE.z).project(this.camera);
     if (this.anchor.z > 1) return null;
     return {
       x: ((this.anchor.x + 1) / 2) * this.canvas.clientWidth,

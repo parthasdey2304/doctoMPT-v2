@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EYE_HEIGHT, PLAYER_RADIUS, type Collider, type Vec2 } from './hospital-layout';
 
 export type MoveKey = 'forward' | 'back' | 'left' | 'right';
+export type AutoWalkMode = 'off' | 'walk' | 'fast';
 
 const KEY_BINDINGS: Record<string, MoveKey> = {
   KeyW: 'forward', ArrowUp: 'forward',
@@ -83,6 +84,7 @@ export class FirstPersonControls {
   private lastClient: { x: number; y: number } | null = null;
   private touchLook: { id: number; x: number; y: number; travelled: number } | null = null;
   private joystick = { strafe: 0, forward: 0 };
+  private autoWalk: AutoWalkMode = 'off';
   private readonly pressed = new Set<MoveKey>();
   private running = false;
   private readonly velocity = { x: 0, z: 0 };
@@ -119,6 +121,18 @@ export class FirstPersonControls {
     }
     this.joystick.strafe = THREE.MathUtils.clamp(strafe, -1, 1);
     this.joystick.forward = THREE.MathUtils.clamp(forward, -1, 1);
+    if (Math.abs(this.joystick.strafe) > 0.04 || Math.abs(this.joystick.forward) > 0.04) {
+      this.autoWalk = 'off';
+    }
+  }
+
+  /** Phone-only walk button: 'walk' moves forward at normal speed; 'fast' boosts speed to sprint. */
+  setAutoWalk(mode: AutoWalkMode): void {
+    if (!this.canMove) {
+      this.autoWalk = 'off';
+      return;
+    }
+    this.autoWalk = mode;
   }
 
   get isLookActive(): boolean {
@@ -214,11 +228,13 @@ export class FirstPersonControls {
     const keyForward = axis('forward', 'back');
     const keyStrafe = axis('right', 'left');
     const hasJoystick = Math.abs(this.joystick.strafe) > 0.04 || Math.abs(this.joystick.forward) > 0.04;
-    const forward = hasJoystick ? this.joystick.forward : keyForward;
+    const hasKeys = keyForward !== 0 || keyStrafe !== 0;
+    const autoForward = !hasJoystick && !hasKeys && this.autoWalk !== 'off' ? 1 : 0;
+    const forward = hasJoystick ? this.joystick.forward : hasKeys ? keyForward : autoForward;
     const strafe = hasJoystick ? this.joystick.strafe : keyStrafe;
     const mag = Math.hypot(forward, strafe);
     const norm = mag > 1 ? mag : 1;
-    const speed = this.running ? RUN_SPEED : WALK_SPEED;
+    const speed = this.running || this.autoWalk === 'fast' ? RUN_SPEED : WALK_SPEED;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     const targetX = ((-sin * forward + cos * strafe) / norm) * speed;
@@ -267,6 +283,7 @@ export class FirstPersonControls {
     this.running = false;
     this.joystick.strafe = 0;
     this.joystick.forward = 0;
+    this.autoWalk = 'off';
     this.touchLook = null;
     this.velocity.x = 0;
     this.velocity.z = 0;
@@ -371,9 +388,13 @@ export class FirstPersonControls {
 
   private readonly onTouchStart = (event: TouchEvent) => {
     if (!this.enabled || this.touchLook) return;
-    const t = event.changedTouches[0];
-    if (!t) return;
-    this.touchLook = { id: t.identifier, x: t.clientX, y: t.clientY, travelled: 0 };
+    // Allow true multi-touch alongside the bottom-right movement pad: pick the first touch on the canvas look area.
+    for (let i = 0; i < event.changedTouches.length; i += 1) {
+      const t = event.changedTouches[i];
+      if (t.target !== this.element) continue;
+      this.touchLook = { id: t.identifier, x: t.clientX, y: t.clientY, travelled: 0 };
+      break;
+    }
   };
 
   private readonly onTouchMove = (event: TouchEvent) => {

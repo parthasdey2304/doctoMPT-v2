@@ -13,24 +13,95 @@ const flat = { cast: false };
 const glassOpt = { cast: false, receive: false };
 const RUG_TOP = 0.022;
 
-/** Grand terrazzo-and-oak straight staircase rising North (-Z) from Y=0 to Y=FIRST_FLOOR_Y. */
+/** Open-riser suspended staircase: brushed-steel tension rods hanging from overhead steel beams
+ * cradle thick floating oak tread plates — completely open underneath with no solid white base. */
 function addStaircase(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMaterials): void {
   const { minX, maxX, startZ, endZ, width, steps, railHalf } = STAIRCASE;
   const run = startZ - endZ;
   const stepRise = FIRST_FLOOR_Y / steps;
   const stepDepth = run / steps;
+  const treadThickness = 0.068;
+  const treadDepth = stepDepth + 0.05;
+  const rodX = width / 2 - 0.1; // 1.90 m — outer edges of the 4.0 m wooden plates
+  const beamY = FIRST_FLOOR_CEILING - 0.14; // 6.91 m — overhead steel header beam height
 
-  // Solid steps with oak risers, terrazzo treads, and crisp steel anti-slip nosing strips.
+  // Metallic brushed-steel finish for the hanging rods, collars, overhead beams, and tread brackets.
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#c2cdd6',
+    metalness: 0.88,
+    roughness: 0.24,
+  });
+
+  // Overhead horizontal steel header beams + cross-ties anchoring every hanging tension rod.
+  const beamLen = run + 0.36;
+  const beamMidZ = (startZ + endZ) / 2;
+  for (const side of [-1, 1] as const) {
+    batch.box(steelMat, 0.11, 0.14, beamLen, side * rodX, beamY - 0.07, beamMidZ, flat);
+  }
+  for (const zTie of [startZ + 0.05, beamMidZ, endZ - 0.05]) {
+    batch.box(steelMat, rodX * 2 + 0.11, 0.1, 0.1, 0, beamY - 0.05, zTie, flat);
+  }
+  // Vertical tie-back hangers from the steel header beams straight up into the ceiling slab.
+  for (const side of [-1, 1] as const) {
+    for (const zHanger of [startZ + 0.05, (startZ + beamMidZ) / 2, beamMidZ, (beamMidZ + endZ) / 2, endZ - 0.05]) {
+      batch.box(steelMat, 0.055, FIRST_FLOOR_CEILING - beamY, 0.055, side * rodX, beamY, zHanger, flat);
+    }
+  }
+
+  // Instanced round metallic steel suspension rods + upper ceiling clevis collars + lower lock collars.
+  const rodCount = steps * 2;
+  const unitRodGeo = new THREE.CylinderGeometry(0.016, 0.016, 1, 12);
+  const collarGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.034, 14);
+  const rodMesh = new THREE.InstancedMesh(unitRodGeo, steelMat, rodCount);
+  const topCollarMesh = new THREE.InstancedMesh(collarGeo, steelMat, rodCount);
+  const botCollarMesh = new THREE.InstancedMesh(collarGeo, steelMat, rodCount);
+  const dummy = new THREE.Object3D();
+
+  let rodIdx = 0;
   for (let i = 0; i < steps; i += 1) {
     const zCenter = startZ - (i + 0.5) * stepDepth;
     const topY = (i + 1) * stepRise;
-    // Solid backing underneath so the staircase looks architectural from every ground-floor angle
-    batch.box(m.white, width - 0.08, topY - 0.05, stepDepth + 0.02, 0, 0, zCenter);
-    batch.box(m.oakPlain, width, 0.05, stepDepth + 0.04, 0, topY - 0.05, zCenter);
-    batch.box(m.steel, width - 0.04, 0.008, 0.045, 0, topY, zCenter + stepDepth / 2 - 0.02, flat);
-  }
+    const treadBottomY = topY - treadThickness;
+    const rodBottomY = treadBottomY - 0.04;
+    const rodLen = beamY - 0.07 - rodBottomY;
 
-  // Smooth sloped side stringers & tempered glass handrails
+    // Floating solid oak wooden tread plate (no white riser, no white base underneath!).
+    batch.box(m.oakPlain, width, treadThickness, treadDepth, 0, treadBottomY, zCenter);
+    // Subtle metallic steel anti-slip nosing strip on the leading edge of each wooden plate.
+    batch.box(steelMat, width - 0.04, 0.008, 0.04, 0, topY, zCenter + treadDepth / 2 - 0.02, flat);
+    // Brushed-steel under-plate clamping saddles at both ends carrying the wooden plate weight.
+    for (const side of [-1, 1] as const) {
+      batch.box(steelMat, 0.14, 0.022, treadDepth * 0.72, side * rodX, treadBottomY - 0.022, zCenter, flat);
+
+      // Vertical brushed-steel suspension rod hanging from overhead beam down to under-plate saddle.
+      dummy.position.set(side * rodX, rodBottomY + rodLen / 2, zCenter);
+      dummy.scale.set(1, rodLen, 1);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      rodMesh.setMatrixAt(rodIdx, dummy.matrix);
+
+      // Top steel flange collar against the overhead header beam.
+      dummy.position.set(side * rodX, beamY - 0.085, zCenter);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      topCollarMesh.setMatrixAt(rodIdx, dummy.matrix);
+
+      // Bottom steel nut/washer collar locking cleanly under the steel saddle plate.
+      dummy.position.set(side * rodX, treadBottomY - 0.036, zCenter);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      botCollarMesh.setMatrixAt(rodIdx, dummy.matrix);
+      rodIdx += 1;
+    }
+  }
+  rodMesh.instanceMatrix.needsUpdate = true;
+  topCollarMesh.instanceMatrix.needsUpdate = true;
+  botCollarMesh.instanceMatrix.needsUpdate = true;
+  rodMesh.castShadow = true;
+  rodMesh.receiveShadow = true;
+  parent.add(rodMesh, topCollarMesh, botCollarMesh);
+
+  // Sleek oak handrails clamped directly onto the hanging steel rods (no white cheek walls!).
   const railHeight = 1.02;
   const slopeAngle = Math.atan2(FIRST_FLOOR_Y, run);
   const railLen = Math.hypot(run, FIRST_FLOOR_Y);
@@ -39,27 +110,36 @@ function addStaircase(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMat
 
   for (const side of [-1, 1] as const) {
     const x = side * railHalf;
-    // Vertical steel posts at bottom, middle, and top of each rail
+    // Bracket standoffs bolted right onto vertical tension rods #1, #9, and #18.
     for (const [z, baseY] of [
-      [startZ, 0],
-      [midZ, midY],
-      [endZ, FIRST_FLOOR_Y],
+      [startZ - 0.5 * stepDepth, stepRise],
+      [startZ - 8.5 * stepDepth, 9 * stepRise],
+      [startZ - 17.5 * stepDepth, FIRST_FLOOR_Y],
     ] as const) {
-      batch.box(m.steel, 0.06, railHeight, 0.06, x, baseY, z, flat);
+      const tRail = (startZ - z) / run;
+      const railYAtZ = tRail * FIRST_FLOOR_Y + railHeight;
+      batch.box(
+        steelMat,
+        Math.abs(railHalf - rodX) + 0.06,
+        0.036,
+        0.036,
+        side * ((rodX + railHalf) / 2),
+        Math.max(baseY + 0.4, railYAtZ - 0.03),
+        z,
+        flat,
+      );
     }
-    // Sloped tempered glass panel along the flight
-    batch.box(m.glass, 0.02, 0.78, railLen, x, midY + 0.14, midZ, { ...glassOpt, rotX: slopeAngle });
-    // Warm oak top handrail
-    batch.box(m.oakPlain, 0.08, 0.055, railLen + 0.15, x, midY + railHeight, midZ, { ...flat, rotX: slopeAngle });
-    // Ground-side trim cheek wall capping the step sides
-    batch.box(m.white, 0.14, FIRST_FLOOR_Y * 0.45, run, x, 0, midZ, flat);
+    // Warm oak top handrail floating along the steel suspension plane.
+    batch.box(m.oakPlain, 0.08, 0.055, railLen + 0.16, x, midY + railHeight, midZ, { ...flat, rotX: slopeAngle });
+    // Minimal brushed-steel lower guard bar running parallel below the oak handrail.
+    batch.box(steelMat, 0.025, 0.025, railLen + 0.08, x, midY + railHeight - 0.42, midZ, { ...flat, rotX: slopeAngle });
   }
 
   // Overhead directional sign at the bottom of the stairs
   const signX = 0;
   const signZ = startZ + 0.4;
   batch.box(m.black, 3.6, 0.52, 0.06, signX, 2.66, signZ, flat);
-  for (const dx of [-1.4, 1.4]) batch.box(m.steel, 0.015, WING_CEILING - 3.16, 0.015, signX + dx, 3.16, signZ, flat);
+  for (const dx of [-1.4, 1.4]) batch.box(steelMat, 0.018, WING_CEILING - 3.16, 0.018, signX + dx, 3.16, signZ, flat);
   for (const face of [-1, 1]) {
     const sign = signMesh(3.52, 0.46, (ctx, w, h) => {
       ctx.fillStyle = '#0f766e';
