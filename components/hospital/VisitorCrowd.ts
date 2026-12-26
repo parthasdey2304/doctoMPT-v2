@@ -183,7 +183,7 @@ const STARTS: readonly StartSpec[] = [
   { kind: 'sit', seatId: 'lounge-e-sofa-m', sitFor: 22 },
   { kind: 'sit', seatId: 'lounge-e-arm-n', sitFor: 30 },
   { kind: 'sit', seatId: 'room-201-chair', sitFor: 18 },
-  { kind: 'exam', roomCode: '202', examFor: 26 },
+  { kind: 'exam', roomCode: '202', examFor: 45 },
   { kind: 'sit', seatId: 'room-301-chair', sitFor: 22 },
 ];
 
@@ -334,12 +334,18 @@ class Visitor implements Vec2 {
     );
   }
 
-  /** Immediately vacate a consultation chamber when Reception assigns it to the player OR when the player enters it. */
-  vacateIfRoom(roomCode: RoomCode): void {
+  /** Immediately vacate a consultation chamber when Reception reserves it, while never yanking an active exam patient off the bed when the player walks in. */
+  vacateIfRoom(roomCode: RoomCode, preserveActiveExam = false): void {
     if (this.examRoom?.code === roomCode || this.seat?.roomCode === roomCode) {
+      // If the player just walked in during an ongoing exam, let the patient finish on the bed
+      // so the doctor stays at the bedside examining instead of abruptly abandoning them.
+      if (preserveActiveExam && (this.mode === 'lying-exam' || this.mode === 'to-bed' || this.wantsExam)) {
+        return;
+      }
       this.wantsExam = false;
       if (this.mode === 'lying-exam' && this.examRoom) {
-        this.sitTimer = 0;
+        // Gracefully wrap up instead of popping straight off the bed in the player's face
+        this.sitTimer = Math.min(this.sitTimer, 3);
         return;
       }
       if (this.mode === 'to-bed' && this.examRoom && this.seat) {
@@ -561,7 +567,7 @@ class Visitor implements Vec2 {
         this.y = this.examRoom.floorY + 0.73;
         this.sit = 0;
         this.mode = 'lying-exam';
-        this.sitTimer = 15 + Math.random() * 12;
+        this.sitTimer = 20 + Math.random() * 14;
       }
       this.applyPose(dt, moving, facing);
       return;
@@ -579,13 +585,14 @@ class Visitor implements Vec2 {
         const bypass = this.seat.bypass;
         const exitNode = this.seat.exitNode;
         const loungePoint = WAYPOINTS.get(loungeNode) as Waypoint;
-        this.x = room.couch.x - room.facing * 0.75;
-        this.z = room.couch.z;
+        const clearZ = room.side === -1 ? room.center.z - 1.15 : room.center.z + 1.15;
+        this.x = room.couch.x - room.facing * 0.95;
+        this.z = clearZ;
         this.y = room.floorY;
         this.root.rotation.set(0, 0, 0);
         this.seatPath = exitNode
-          ? [...roomBedPath(room).reverse(), bypass, exitNode, { x: loungePoint.x, z: loungePoint.z }]
-          : [...roomBedPath(room).reverse(), bypass, { x: loungePoint.x, z: loungePoint.z }];
+          ? [...roomBedPath(room).reverse().slice(1), bypass, exitNode, { x: loungePoint.x, z: loungePoint.z }]
+          : [...roomBedPath(room).reverse().slice(1), bypass, { x: loungePoint.x, z: loungePoint.z }];
         this.seat.occupant = null;
         this.seat = null;
         this.examRoom = null;
@@ -963,12 +970,12 @@ export class VisitorCrowd {
     }
   }
 
-  /** Whenever the player is inside ANY doctor chamber, no other visitor can enter or remain inside it. */
+  /** Whenever the player enters a room, keep new visitors out without interrupting an active bed exam. */
   setPlayerRoom(roomCode: RoomCode | null): void {
     this.playerRoom = roomCode;
     if (!roomCode) return;
     for (const visitor of this.visitors) {
-      visitor.vacateIfRoom(roomCode);
+      visitor.vacateIfRoom(roomCode, true);
     }
   }
 
