@@ -56,7 +56,7 @@ export class NurseCast {
         homeX,
         homeZ,
         homeYaw,
-        trackX: room.door.x - room.facing * 0.42,
+        trackX: room.door.x - room.facing * 0.52,
         state: 'idle',
         pullTarget: curtain.currentProgress > 0.5 ? 1 : 0,
         speakTimer: 0,

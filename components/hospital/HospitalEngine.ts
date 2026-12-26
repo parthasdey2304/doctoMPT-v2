@@ -378,7 +378,10 @@ export class HospitalEngine {
     this.entrance.update(dt, groundPeople);
     const player3D: FloorPerson = { x: player.x, z: player.z, y: this.controls.floorY };
     const doorPeople: FloorPerson[] = [player3D, ...this.crowd.visitors];
-    for (const door of this.roomDoors) door.update(dt, doorPeople);
+    for (const door of this.roomDoors) {
+      const curtain = this.curtains.find((c) => c.roomCode === door.collider.id.slice(0, 3));
+      door.update(dt, doorPeople, Boolean(curtain && curtain.currentProgress > 0.15));
+    }
 
     // Nurses physically walk to the curtain track & pull curtains closed/open; doctors stand at bedside during exams.
     const examRooms = this.crowd.getExamRooms();
