@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import type { RoomCode } from './doctors-config';
 import {
-  FIRST_FLOOR_Y, ROOMS, STAIRCASE, onStairFootprint, type Vec2,
+  FIRST_FLOOR_Y, ROOMS, STAIRCASE, onStairFootprint, type HospitalRoom, type Vec2,
 } from './hospital-layout';
 import { canvasTexture } from './scene-kit';
 import { VISITOR_BUILDS } from './visitor-builds';
@@ -150,13 +150,25 @@ function keepOutsideStairBox(p: Vec2): void {
 
 type StartSpec =
   | { kind: 'walk'; node: string; goal: string }
-  | { kind: 'sit'; seatId: string; sitFor: number };
+  | { kind: 'sit'; seatId: string; sitFor: number }
+  | { kind: 'exam'; roomCode: RoomCode; examFor: number };
+
+/** Clear path walking around the non-cupboard end of the room desk to/from the examination bed. */
+function roomBedPath(room: HospitalRoom): Vec2[] {
+  const clearZ = room.side === -1 ? room.center.z - 1.45 : room.center.z + 1.45;
+  return [
+    { x: room.desk.x + room.facing * 1.0, z: clearZ },
+    { x: room.couch.x - room.facing * 1.15, z: clearZ },
+    { x: room.couch.x - room.facing * 0.68, z: room.couch.z },
+  ];
+}
 
 /**
  * 13 sculpted visitors:
  * - 6 walking (2 actively using the central staircase / First Floor so both floors feel alive!)
  * - 4 seated on lobby sofas/armchairs flanking Reception
- * - 3 seated inside OTHER doctors' consultation chambers (Rooms 201, 202, and 1F Room 301).
+ * - 2 seated chatting inside consultation chambers (Rooms 201 Cardiology & 301 Nutrition)
+ * - 1 undergoing a draped exam on the bed in Room 202 Orthopedics (privacy curtains closed!)
  *   If Reception assigns ANY of those rooms to the player, that patient immediately stands up & leaves!
  */
 const STARTS: readonly StartSpec[] = [
@@ -170,9 +182,9 @@ const STARTS: readonly StartSpec[] = [
   { kind: 'sit', seatId: 'lounge-w-sofa-s', sitFor: 26 },
   { kind: 'sit', seatId: 'lounge-e-sofa-m', sitFor: 22 },
   { kind: 'sit', seatId: 'lounge-e-arm-n', sitFor: 30 },
-  { kind: 'sit', seatId: 'room-201-chair', sitFor: 38 },
-  { kind: 'sit', seatId: 'room-202-chair', sitFor: 44 },
-  { kind: 'sit', seatId: 'room-301-chair', sitFor: 34 },
+  { kind: 'sit', seatId: 'room-201-chair', sitFor: 18 },
+  { kind: 'exam', roomCode: '202', examFor: 26 },
+  { kind: 'sit', seatId: 'room-301-chair', sitFor: 22 },
 ];
 
 export const VISITOR_COUNT = STARTS.length;
@@ -183,7 +195,10 @@ type VisitorMode =
   | 'sitting-down'
   | 'seated'
   | 'standing-up'
-  | 'leaving-seat';
+  | 'leaving-seat'
+  | 'to-bed'
+  | 'lying-exam'
+  | 'leaving-bed';
 
 class Visitor implements Vec2 {
   x: number;
@@ -208,6 +223,8 @@ class Visitor implements Vec2 {
   private seat: LoungeSeat | null = null;
   private seatPath: Vec2[] = [];
   private sitTimer = 0;
+  private examRoom: HospitalRoom | null = null;
+  private wantsExam = false;
   private sideX = 0;
   private sideZ = 0;
   private bestDist = Infinity;
@@ -234,6 +251,26 @@ class Visitor implements Vec2 {
     this.root = this.body.root;
     this.root.add(shadow);
     this.root.scale.setScalar(look.scale);
+
+    if (start.kind === 'exam') {
+      const seat = seats.find((s) => s.roomCode === start.roomCode);
+      const room = ROOMS.find((r) => r.code === start.roomCode);
+      if (seat && room && !seat.occupant) {
+        seat.occupant = this;
+        this.seat = seat;
+        this.examRoom = room;
+        this.node = seat.loungeNode;
+        this.x = room.couch.x;
+        this.z = room.couch.z + 0.82;
+        this.y = room.floorY + 0.73;
+        this.floor = room.floor;
+        this.sit = 0;
+        this.mode = 'lying-exam';
+        this.sitTimer = start.examFor;
+        this.applyPose(0, 0, 0);
+        return;
+      }
+    }
 
     if (start.kind === 'sit') {
       const seat = seats.find((s) => s.id === start.seatId);
@@ -267,7 +304,20 @@ class Visitor implements Vec2 {
   }
 
   get isSeatedOrTransitioning(): boolean {
-    return this.mode === 'sitting-down' || this.mode === 'seated' || this.mode === 'standing-up';
+    return (
+      this.mode === 'sitting-down' ||
+      this.mode === 'seated' ||
+      this.mode === 'standing-up' ||
+      this.mode === 'lying-exam'
+    );
+  }
+
+  get activeExamRoom(): RoomCode | null {
+    return this.mode === 'lying-exam' && this.examRoom ? this.examRoom.code : null;
+  }
+
+  get occupiedSeatId(): string | null {
+    return this.seat ? this.seat.id : null;
   }
 
   get isOnStairs(): boolean {
@@ -276,22 +326,48 @@ class Visitor implements Vec2 {
 
   /** True when entering/exiting a doctor chamber or lounge seat so the corridor wall clamp never traps them outside the open door. */
   get isPassingThroughDoor(): boolean {
-    return this.mode === 'to-seat' || this.mode === 'leaving-seat';
+    return (
+      this.mode === 'to-seat' ||
+      this.mode === 'leaving-seat' ||
+      this.mode === 'to-bed' ||
+      this.mode === 'leaving-bed'
+    );
   }
 
   /** Immediately vacate a consultation chamber when Reception assigns it to the player OR when the player enters it. */
   vacateIfRoom(roomCode: RoomCode): void {
-    if (this.seat?.roomCode === roomCode) {
+    if (this.examRoom?.code === roomCode || this.seat?.roomCode === roomCode) {
+      this.wantsExam = false;
+      if (this.mode === 'lying-exam' && this.examRoom) {
+        this.sitTimer = 0;
+        return;
+      }
+      if (this.mode === 'to-bed' && this.examRoom && this.seat) {
+        const exitNode = this.seat.exitNode;
+        const bypass = this.seat.bypass;
+        const loungeNode = this.seat.loungeNode;
+        const loungePoint = WAYPOINTS.get(loungeNode) as Waypoint;
+        this.seatPath = exitNode
+          ? [...roomBedPath(this.examRoom).reverse().slice(1), bypass, exitNode, { x: loungePoint.x, z: loungePoint.z }]
+          : [bypass, { x: loungePoint.x, z: loungePoint.z }];
+        this.seat.occupant = null;
+        this.seat = null;
+        this.examRoom = null;
+        this.node = loungeNode;
+        this.mode = 'leaving-bed';
+        return;
+      }
       if (this.mode === 'seated' || this.mode === 'sitting-down') {
         this.mode = 'standing-up';
         this.sitTimer = 0;
       } else if (this.mode === 'to-seat') {
-        const loungeNode = this.seat.loungeNode;
-        const bypass = this.seat.bypass;
-        const exitNode = this.seat.exitNode;
+        const loungeNode = this.seat!.loungeNode;
+        const bypass = this.seat!.bypass;
+        const exitNode = this.seat!.exitNode;
         const alreadyInside = Math.abs(this.x) > 6.4;
-        this.seat.occupant = null;
+        this.seat!.occupant = null;
         this.seat = null;
+        this.examRoom = null;
         if (alreadyInside) {
           this.node = loungeNode;
           this.seatPath = exitNode ? [bypass, exitNode] : [bypass];
@@ -409,6 +485,10 @@ class Visitor implements Vec2 {
       this.sit = 1;
       this.sitTimer -= dt;
       if (this.sitTimer <= 0) {
+        // After chatting in a doctor's chamber, most patients move to the exam bed behind the doctor.
+        if (this.seat.kind === 'doctor' && this.seat.roomCode && !blockedRooms.has(this.seat.roomCode) && Math.random() < 0.72) {
+          this.wantsExam = true;
+        }
         this.mode = 'standing-up';
       }
       this.applyPose(dt, 0, facing);
@@ -442,17 +522,92 @@ class Visitor implements Vec2 {
       if (this.sit <= 0) {
         this.x = this.seat.approach.x;
         this.z = this.seat.approach.z;
+        const room = this.seat.roomCode ? ROOMS.find((r) => r.code === this.seat!.roomCode) ?? null : null;
+        if (this.wantsExam && room && !blockedRooms.has(room.code)) {
+          this.wantsExam = false;
+          this.examRoom = room;
+          this.seatPath = roomBedPath(room);
+          this.mode = 'to-bed';
+        } else {
+          this.wantsExam = false;
+          const loungeNode = this.seat.loungeNode;
+          const bypass = this.seat.bypass;
+          const exitNode = this.seat.exitNode;
+          this.seat.occupant = null;
+          this.seat = null;
+          this.examRoom = null;
+          this.node = loungeNode;
+          const loungePoint = WAYPOINTS.get(loungeNode) as Waypoint;
+          this.seatPath = exitNode ? [bypass, exitNode, { x: loungePoint.x, z: loungePoint.z }] : [bypass, { x: loungePoint.x, z: loungePoint.z }];
+          this.mode = 'leaving-seat';
+        }
+      }
+      this.applyPose(dt, 0, facing);
+      return;
+    }
+
+    if (this.mode === 'to-bed' && this.examRoom && this.seat) {
+      this.y = this.examRoom.floorY;
+      this.floor = this.examRoom.floor;
+      const next = this.seatPath[0];
+      if (next) {
+        const res = this.stepTowardsPoint(dt, next, this.seatPath.length === 1 ? 0.12 : 0.16, 0.8);
+        moving = res.moving;
+        facing = res.facing;
+        if (res.arrived) this.seatPath.shift();
+      } else {
+        this.x = this.examRoom.couch.x;
+        this.z = this.examRoom.couch.z + 0.82;
+        this.y = this.examRoom.floorY + 0.73;
+        this.sit = 0;
+        this.mode = 'lying-exam';
+        this.sitTimer = 15 + Math.random() * 12;
+      }
+      this.applyPose(dt, moving, facing);
+      return;
+    }
+
+    if (this.mode === 'lying-exam' && this.examRoom && this.seat) {
+      this.x = this.examRoom.couch.x;
+      this.z = this.examRoom.couch.z + 0.82;
+      this.y = this.examRoom.floorY + 0.73;
+      this.floor = this.examRoom.floor;
+      this.sitTimer -= dt;
+      if (this.sitTimer <= 0) {
+        const room = this.examRoom;
         const loungeNode = this.seat.loungeNode;
         const bypass = this.seat.bypass;
         const exitNode = this.seat.exitNode;
+        const loungePoint = WAYPOINTS.get(loungeNode) as Waypoint;
+        this.x = room.couch.x - room.facing * 0.75;
+        this.z = room.couch.z;
+        this.y = room.floorY;
+        this.root.rotation.set(0, 0, 0);
+        this.seatPath = exitNode
+          ? [...roomBedPath(room).reverse(), bypass, exitNode, { x: loungePoint.x, z: loungePoint.z }]
+          : [...roomBedPath(room).reverse(), bypass, { x: loungePoint.x, z: loungePoint.z }];
         this.seat.occupant = null;
         this.seat = null;
+        this.examRoom = null;
         this.node = loungeNode;
-        const loungePoint = WAYPOINTS.get(loungeNode) as Waypoint;
-        this.seatPath = exitNode ? [bypass, exitNode, { x: loungePoint.x, z: loungePoint.z }] : [bypass, { x: loungePoint.x, z: loungePoint.z }];
-        this.mode = 'leaving-seat';
+        this.mode = 'leaving-bed';
       }
-      this.applyPose(dt, 0, facing);
+      this.applyPose(dt, 0, 0);
+      return;
+    }
+
+    if (this.mode === 'leaving-bed') {
+      const next = this.seatPath[0];
+      if (next) {
+        const res = this.stepTowardsPoint(dt, next, 0.18, 0.9);
+        moving = res.moving;
+        facing = res.facing;
+        if (res.arrived) this.seatPath.shift();
+      } else {
+        this.mode = 'walking';
+        this.planNext(seats, blockedRooms);
+      }
+      this.applyPose(dt, moving, facing);
       return;
     }
 
@@ -636,6 +791,26 @@ class Visitor implements Vec2 {
   }
 
   private applyPose(dt: number, moving: number, facing: number): void {
+    if (this.mode === 'lying-exam') {
+      this.root.position.set(this.x, this.y, this.z);
+      // Head rests on the north headrest (-Z) with face looking straight up to the ceiling.
+      this.root.rotation.set(-Math.PI / 2, 0, 0);
+      this.shadow.visible = false;
+      this.body.pelvis.rotation.set(0, 0, 0);
+      this.body.pelvis.position.x = 0;
+      this.body.chest.rotation.set(0, 0, 0);
+      this.body.head.rotation.set(0, Math.sin(this.elapsed * 0.4 + this.phase) * 0.08, 0);
+      for (const i of [0, 1] as const) {
+        this.body.thighs[i].rotation.x = 0;
+        this.body.shins[i].rotation.x = 0;
+        this.body.feet[i].rotation.x = 0;
+        this.body.arms[i].rotation.set(0, 0, 0);
+        this.body.forearms[i].rotation.set(0, 0, 0);
+      }
+      return;
+    }
+    this.root.rotation.x = 0;
+    this.root.rotation.z = 0;
     const turn = Math.atan2(Math.sin(facing - this.heading), Math.cos(facing - this.heading));
     this.heading += turn * Math.min(1, dt * 6);
     this.stride += (moving - this.stride) * Math.min(1, dt * 7);
@@ -727,6 +902,9 @@ export class VisitorCrowd {
   private playerRoom: RoomCode | null = null;
   private readonly shadowGeometry = new THREE.PlaneGeometry(0.85, 0.85).rotateX(-Math.PI / 2);
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
+  private readonly drapeGeometry = new THREE.BoxGeometry(0.68, 0.24, 1.24);
+  private readonly drapeMaterial = new THREE.MeshStandardMaterial({ color: '#bae6fd', roughness: 0.92 });
+  private readonly drapes = new Map<RoomCode, THREE.Mesh>();
 
   constructor(parent: THREE.Object3D) {
     const shadowMap = canvasTexture(64, 64, (ctx, w, h) => {
@@ -738,6 +916,15 @@ export class VisitorCrowd {
     });
     this.shadowMaterial = new THREE.MeshBasicMaterial({ map: shadowMap, transparent: true, depthWrite: false });
 
+    // Modest clinical examination drape sheet per room (only shown while a patient lies on that bed).
+    for (const room of ROOMS) {
+      const drape = new THREE.Mesh(this.drapeGeometry, this.drapeMaterial);
+      drape.position.set(room.couch.x, room.floorY + 0.82, room.couch.z + 0.16);
+      drape.visible = false;
+      parent.add(drape);
+      this.drapes.set(room.code, drape);
+    }
+
     this.visitors = STARTS.map((start, i) => {
       const shadow = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
       shadow.position.y = 0.045;
@@ -745,6 +932,26 @@ export class VisitorCrowd {
       parent.add(visitor.root);
       return visitor;
     });
+  }
+
+  /** Rooms where a visitor is currently lying on the exam bed (closes privacy curtains & turns doctor). */
+  getExamRooms(): Set<RoomCode> {
+    const rooms = new Set<RoomCode>();
+    for (const v of this.visitors) {
+      const code = v.activeExamRoom;
+      if (code) rooms.add(code);
+    }
+    return rooms;
+  }
+
+  /** Seat IDs currently occupied by visitors so the player never sits inside a visitor. */
+  getOccupiedSeatIds(): Set<string> {
+    const ids = new Set<string>();
+    for (const v of this.visitors) {
+      const id = v.occupiedSeatId;
+      if (id) ids.add(id);
+    }
+    return ids;
   }
 
   /** Keeps the Reception-assigned doctor chamber empty and ready for the player. */
@@ -817,6 +1024,12 @@ export class VisitorCrowd {
         a.root.position.set(a.x, a.y, a.z);
       }
     }
+
+    // Sync modest examination drape sheets with rooms currently having a patient lying on the bed.
+    const activeExams = this.getExamRooms();
+    for (const [code, drape] of this.drapes) {
+      drape.visible = activeExams.has(code);
+    }
   }
 
   dispose(): void {
@@ -825,5 +1038,7 @@ export class VisitorCrowd {
     this.shadowGeometry.dispose();
     this.shadowMaterial.map?.dispose();
     this.shadowMaterial.dispose();
+    this.drapeGeometry.dispose();
+    this.drapeMaterial.dispose();
   }
 }

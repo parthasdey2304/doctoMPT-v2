@@ -5,7 +5,7 @@ import Link from 'next/link';
 import type { ReactNode, Ref } from 'react';
 import type { HospitalDoctor } from './doctors-config';
 import type { MoveKey } from './FirstPersonControls';
-import type { TriggerZone } from './hospital-layout';
+import { EXAM_SCENARIOS, type SeatSpot, type TriggerZone } from './hospital-layout';
 import { MovementPad } from './MovementPad';
 import { MobileJoystick } from './MobileJoystick';
 import type { StaffTarget } from './StaffCast';
@@ -24,6 +24,12 @@ interface HospitalHudProps {
   destination: HospitalDoctor | null;
   staffTarget: StaffTarget | null;
   isLookActive?: boolean;
+  /** Nearest unoccupied sofa, chair, or exam bed within reach. */
+  seatPrompt?: SeatSpot | null;
+  /** Currently occupied seat or exam bed (shows Stand Up pill & exam status). */
+  playerSeat?: SeatSpot | null;
+  onSit?: (seat: SeatSpot) => void;
+  onStandUp?: () => void;
   /** When true, lifts the phone joystick cleanly above the bottom voice bar. */
   hasLiveBar?: boolean;
   /** Refs updated directly every frame by HospitalExperience for 60 FPS yellow directional arrow. */
@@ -38,7 +44,8 @@ interface HospitalHudProps {
 }
 
 export function HospitalHud({
-  zone, destination, staffTarget, isLookActive = false, hasLiveBar = false,
+  zone, destination, staffTarget, seatPrompt = null, playerSeat = null,
+  onSit, onStandUp, isLookActive = false, hasLiveBar = false,
   arrowSlotRef, arrowRotRef, arrowDistRef,
   minimap, onClearWaypoint, onInteract, onMove, onJoystick,
 }: HospitalHudProps) {
@@ -129,6 +136,38 @@ export function HospitalHud({
               <X className="size-3.5" aria-hidden />
             </button>
           </p>
+        </div>
+      )}
+
+      {playerSeat && onStandUp && (
+        <div className="pointer-events-none absolute inset-x-3 top-24 z-30 flex flex-col items-center gap-2 sm:top-20">
+          {playerSeat.kind === 'bed' && playerSeat.roomCode && (
+            <div className="max-w-md rounded-2xl border border-teal-400/40 bg-slate-950/90 px-4 py-2 text-center text-xs text-teal-50 shadow-xl backdrop-blur-md">
+              <span className="block font-bold tracking-wide text-teal-300 uppercase">
+                Privacy Curtains Closed · {EXAM_SCENARIOS[playerSeat.roomCode].title}
+              </span>
+              {EXAM_SCENARIOS[playerSeat.roomCode].detail}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={onStandUp}
+            className="pointer-events-auto cursor-pointer rounded-full bg-slate-950/90 px-4 py-2 text-xs font-semibold text-white shadow-lg ring-1 ring-white/20 hover:bg-slate-900"
+          >
+            Stand Up [E / Space]
+          </button>
+        </div>
+      )}
+
+      {!playerSeat && seatPrompt && onSit && (
+        <div className="pointer-events-none absolute inset-x-3 bottom-32 z-30 flex justify-center md:bottom-24">
+          <button
+            type="button"
+            onClick={() => onSit(seatPrompt)}
+            className="pointer-events-auto flex min-h-10 cursor-pointer items-center gap-2 rounded-full bg-teal-700/95 px-4 py-2 text-xs font-semibold text-white shadow-lg ring-1 ring-white/20 backdrop-blur-sm hover:bg-teal-700"
+          >
+            {seatPrompt.label} [E]
+          </button>
         </div>
       )}
 

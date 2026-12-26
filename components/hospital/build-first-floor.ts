@@ -5,6 +5,7 @@ import {
   ROOM_GLASS_X, STAIRCASE, STAIRWELL, WING_CEILING,
 } from './hospital-layout';
 import { RoomDoor, addGlassFront, addHangingSign, addRoomInterior } from './build-clinic-wings';
+import { RoomCurtain } from './RoomCurtain';
 import { SIGN_FONT, StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
 
 const flat = { cast: false };
@@ -188,7 +189,7 @@ function addFirstFloorShell(parent: THREE.Object3D, batch: StaticBatch, m: Hospi
 export function buildFirstFloor(
   parent: THREE.Object3D,
   m: HospitalMaterials,
-): { doors: RoomDoor[]; doctors: DoctorRig3D[] } {
+): { doors: RoomDoor[]; curtains: RoomCurtain[]; doctors: DoctorRig3D[] } {
   const batch = new StaticBatch();
   addStaircase(parent, batch, m);
   addFirstFloorSlab(batch, m);
@@ -200,20 +201,26 @@ export function buildFirstFloor(
   });
 
   const doors: RoomDoor[] = [];
+  const curtains: RoomCurtain[] = [];
   const doctors: DoctorRig3D[] = [];
   FIRST_FLOOR_ROOMS.forEach((room, i) => {
     addGlassFront(batch, m, safetyBand, room);
     addRoomInterior(parent, batch, m, room);
     addHangingSign(parent, batch, m, room);
     doors.push(new RoomDoor(parent, m, room));
+    curtains.push(new RoomCurtain(parent, m, room));
 
-    const doctor = new DoctorRig3D(room.code, 10 + i);
+    const doctor = new DoctorRig3D(room.code, 10 + i, {
+      startSeated: room.doctorSeated,
+      hasClipboard: !room.doctorSeated,
+    });
     doctor.object.position.set(room.doctorSpot.x, FIRST_FLOOR_Y + RUG_TOP, room.doctorSpot.z);
     doctor.object.rotation.y = (room.facing * Math.PI) / 2;
+    doctor.captureRestPose();
     doctors.push(doctor);
     parent.add(doctor.object);
   });
 
   batch.flush(parent);
-  return { doors, doctors };
+  return { doors, curtains, doctors };
 }

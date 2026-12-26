@@ -91,12 +91,19 @@ export class StaffCast {
     if (member) member.faceTimer = duration;
   }
 
+  /** Switches a doctor between their desk posture and examining a patient on the room's exam bed. */
+  setRoomExamining(roomCode: RoomCode, examining: boolean, bedPos: Vec2, facing: -1 | 1): void {
+    this.doctorRig(roomCode)?.setExamining(examining, bedPos, -facing * 0.72);
+  }
+
   /** `viewer` is the camera position, so eye contact holds when the player sits down. */
   update(dt: number, seconds: number, viewer: THREE.Vector3): void {
     const fade = 1 - Math.exp(-dt * 10);
     for (const member of this.members) {
       const { target, rig, ring } = member;
-      if (member.faceTimer > 0) {
+      if (rig.isExamining) {
+        // Keep the doctor focused on the patient on the bed instead of twisting back to restYaw.
+      } else if (member.faceTimer > 0) {
         member.faceTimer = Math.max(0, member.faceTimer - dt);
         const goalYaw = Math.atan2(viewer.x - rig.object.position.x, viewer.z - rig.object.position.z);
         const diff = Math.atan2(Math.sin(goalYaw - rig.object.rotation.y), Math.cos(goalYaw - rig.object.rotation.y));
