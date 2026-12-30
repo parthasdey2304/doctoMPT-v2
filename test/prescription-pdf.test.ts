@@ -1,14 +1,14 @@
 import { test, expect, describe } from 'bun:test';
-import { generatePrescriptionPdf } from '../lib/prescription-pdf';
+import { DRAFT_BANNER_TEXT, generatePrescriptionPdf } from '../lib/prescription-pdf';
 import { PrescriptionData } from '../types/consultation';
 
-describe('Prescription PDF Generator', () => {
-  const samplePrescription: PrescriptionData = {
+describe('Prescription PDF Generator (Draft-Only & Physician Sign-Off)', () => {
+  const sampleDraft: PrescriptionData = {
     patientName: 'Jane Doe',
     patientAge: '34 years',
     date: '2026-11-17',
     chiefComplaint: 'Severe sore throat, dry cough, and mild fever for 2 days.',
-    assessmentNotes: 'Acute pharyngitis, likely viral. Stable vitals.',
+    assessmentNotes: 'Preliminary AI-assisted summary: acute pharyngitis symptoms.',
     medications: [
       {
         name: 'Dolo 650',
@@ -39,169 +39,84 @@ describe('Prescription PDF Generator', () => {
       'Adequate voice rest',
     ],
     followUp: 'Visit a clinic in person if fever rises above 102F or breathing difficulties occur.',
-    doctorName: 'Dr. DoctoMPT',
-    clinicName: 'DoctoMPT Clinic',
+    isDraft: true,
+    physicianSignOff: { status: 'pending_review' },
   };
 
-  test('successfully generates a jsPDF document and blob output', () => {
-    // Run without window autoDownload
-    const result = generatePrescriptionPdf(samplePrescription, false);
+  test('renders prominent DRAFT banner/watermark and omits fabricated reg numbers when unsigned', () => {
+    const result = generatePrescriptionPdf(sampleDraft, false);
     expect(result).toBeDefined();
     expect(result.doc).toBeDefined();
+    expect(result.fileName).toStartWith('Prescription-');
     expect(result.fileName).toContain('Jane_Doe');
     expect(result.fileName.endsWith('.pdf')).toBe(true);
-
-    // Verify document pages
     expect(result.doc.getNumberOfPages()).toBe(1);
 
-    // Verify raw output data
     const outputString = result.doc.output();
     expect(outputString).toContain('%PDF');
-    expect(outputString.length).toBeGreaterThan(1000);
-
-    // Verify disclaimers and old prototype text are completely removed
-    expect(outputString).not.toContain('HACKATHON SIMULATION ONLY');
-    expect(outputString).not.toContain('Strictly Educational');
+    expect(outputString).toContain('DRAFT');
+    expect(outputString).toContain('NOT A VALID PRESCRIPTION UNTIL SIGNED BY A LICENSED PHYSICIAN');
+    expect(outputString).toContain('UNSIGNED DRAFT');
+    expect(outputString).not.toContain('MED-2026-DOCMPT');
+    expect(outputString).not.toContain('Verified Digital Signature');
   });
 
-  test('handles minimal/fallback prescription data gracefully', () => {
-    const minimalPrescription: PrescriptionData = {
-      patientName: '',
-      patientAge: '',
-      date: '',
-      chiefComplaint: '',
-      assessmentNotes: '',
+  test('never silently injects Dolo 650 when medications array is empty', () => {
+    const emptyMedsSummary: PrescriptionData = {
+      patientName: 'Minimal Patient',
+      patientAge: 'Unknown',
+      date: '2026-11-17',
+      chiefComplaint: 'Mild fatigue',
+      assessmentNotes: 'Non-pharmacological supportive plan.',
       medications: [],
-      advice: [],
-      followUp: '',
+      advice: ['Adequate rest and hydration'],
+      followUp: 'Follow up with GP in 48 hours',
     };
 
-    const result = generatePrescriptionPdf(minimalPrescription, false);
-    expect(result).toBeDefined();
+    const result = generatePrescriptionPdf(emptyMedsSummary, false);
     expect(result.doc.getNumberOfPages()).toBe(1);
     const outputString = result.doc.output();
     expect(outputString).toContain('%PDF');
-    expect(outputString).not.toContain('HACKATHON SIMULATION ONLY');
+    expect(outputString).toContain('No medications prescribed');
+    expect(outputString).not.toContain('Dolo 650');
+    expect(outputString).not.toContain('MED-2026-DOCMPT');
   });
 
-  test('correctly renders multiple medications with brand names, generic drug names, and strengths', () => {
-    const multiMedPrescription: PrescriptionData = {
-      patientName: 'Alex Mercer',
-      patientAge: '42 years',
-      date: '2026-11-17',
-      chiefComplaint: 'Gastric discomfort, acute tension headache, and dehydration',
-      assessmentNotes: 'Gastroenteritis with secondary tension headache. Vitals normal.',
-      medications: [
-        {
-          name: 'Pan 40',
-          brandName: 'Pan 40',
-          genericName: 'Pantoprazole Gastro-resistant',
-          dosage: '40mg',
-          frequency: 'Once a day',
-          timing: 'Before breakfast (empty stomach)',
-          duration: '7 days',
-          reason: 'To reduce gastric acid secretion and soothe stomach lining',
-          instructions: 'Swallow whole with a full glass of water 30 minutes before meal',
-        },
-        {
-          name: 'Dolo 650',
-          brandName: 'Dolo 650',
-          genericName: 'Paracetamol',
-          dosage: '650mg',
-          frequency: '3 times a day',
-          timing: 'After meals',
-          duration: '3 days',
-          reason: 'For headache and bodily pain relief',
-          instructions: 'Do not exceed 3000mg in 24 hours',
-        },
-        {
-          name: 'Motilium',
-          brandName: 'Motilium',
-          genericName: 'Domperidone',
-          dosage: '10mg',
-          frequency: '2 times a day',
-          timing: 'Before meals',
-          duration: '5 days',
-          reason: 'For controlling nausea and improving gut motility',
-          instructions: 'Take 15-30 minutes before food',
-        },
-        {
-          name: 'Electral ORS',
-          brandName: 'Electral ORS',
-          genericName: 'Oral Electrolyte Rehydration Salts (WHO Formula)',
-          dosage: '1 sachet in 1L water',
-          frequency: 'As needed throughout the day',
-          timing: 'Between meals throughout the day',
-          duration: '3 days',
-          reason: 'Electrolyte replenishment and fluid maintenance',
-          instructions: 'Sip steadily throughout waking hours',
-        },
-      ],
-      advice: [
-        'Bland diet: steamed rice, bananas, toast, and clear broths',
-        'Avoid spicy, fried, or caffeinated food and drinks',
-        'Rest in a cool, quiet room',
-      ],
-      followUp: 'Seek medical care if severe abdominal pain or persistent vomiting develops within 24h.',
-      doctorName: 'Dr. DoctoMPT',
-      clinicName: 'DoctoMPT Clinic',
+  test('renders signed physician name, real registration number, and signature font ONLY when approved', () => {
+    const approvedRx: PrescriptionData = {
+      ...sampleDraft,
+      isDraft: false,
+      referenceCode: 'RX-MWL3FWAQ',
+      physicianSignOff: {
+        status: 'approved',
+        doctorId: 'doc-101',
+        doctorName: 'Dr. Kavita Iyer',
+        regNo: 'MMC-2019-11420',
+        signedAt: '2026-11-17T10:30:00Z',
+      },
     };
 
-    const result = generatePrescriptionPdf(multiMedPrescription, false);
-    expect(result).toBeDefined();
-    expect(result.fileName).toContain('Alex_Mercer');
-    expect(result.doc.getNumberOfPages()).toBe(1);
-
-    const pdfContent = result.doc.output();
-    expect(pdfContent.length).toBeGreaterThan(1500);
-    expect(pdfContent).not.toContain('HACKATHON SIMULATION ONLY');
-    expect(pdfContent).not.toContain('Strictly Educational');
-  });
-
-  test('embeds Mrs Saint Delafield font and renders Dr. DoctoMPT signature', () => {
-    const rx: PrescriptionData = {
-      patientName: 'John Test',
-      patientAge: '40 years',
-      date: '2026-11-17',
-      chiefComplaint: 'Viral fever',
-      assessmentNotes: 'Clinical impression stable.',
-      medications: [
-        {
-          name: 'Dolo 650',
-          brandName: 'Dolo 650',
-          genericName: 'Paracetamol',
-          dosage: '650mg',
-          frequency: '3 times daily',
-          timing: 'After meals',
-          duration: '3 days',
-          reason: 'Fever',
-          instructions: 'Water',
-        },
-      ],
-      advice: ['Rest'],
-      followUp: 'Review in 3 days',
-    };
-
-    const result = generatePrescriptionPdf(rx, false);
-    expect(result).toBeDefined();
-
-    // Verify font is registered in the jsPDF document
+    const result = generatePrescriptionPdf(approvedRx, false);
+    expect(result.fileName).toStartWith('Prescription-');
     const fontList = result.doc.getFontList();
     expect(fontList['MrsSaintDelafield']).toBeDefined();
 
     const pdfOutput = result.doc.output();
     expect(pdfOutput).toContain('MrsSaintDelafield');
-    expect(pdfOutput).not.toContain('Dr. Gemini (AI)');
-    expect(pdfOutput).not.toContain('AI MedConsult Prototype');
+    expect(pdfOutput).toContain('Dr. Kavita Iyer');
+    expect(pdfOutput).toContain('MMC-2019-11420');
+    expect(pdfOutput).toContain('Ref: RX-MWL3FWAQ');
+    expect(pdfOutput).not.toContain(DRAFT_BANNER_TEXT);
+    expect(pdfOutput).not.toContain('MED-2026-DOCMPT');
   });
 
-  test('normalizes raw chemical drug names to real brand name, chemical generic name, and strength', () => {
+  test('normalizes raw chemical drug names to brand name, chemical generic name, and strength', () => {
     const rawRx: PrescriptionData = {
       patientName: 'Bharat Kumar',
       patientAge: '28 years',
       date: '2026-11-17',
       chiefComplaint: 'High fever, severe cold, and acid reflux',
-      assessmentNotes: 'Upper respiratory infection with acute gastric distress.',
+      assessmentNotes: 'Upper respiratory infection symptoms.',
       medications: [
         {
           name: 'Paracetamol',
@@ -240,72 +155,23 @@ describe('Prescription PDF Generator', () => {
           instructions: 'Dissolve in 1L water',
         },
       ],
-      advice: [
-        'Maintain adequate hydration by drinking plenty of warm fluids and electrolytes throughout the day.',
-        'Get sufficient uninterrupted bed rest and avoid strenuous physical activity during the recovery period.',
-        'Monitor body temperature and record symptom progression every morning and evening.',
-        'Eat soft, easily digestible foods like rice porridge and clear broths.',
-      ],
-      followUp:
-        'Please return for clinical review with Dr. DoctoMPT if high fever persists beyond 48 hours, or seek emergency medical care immediately for severe shortness of breath.',
+      advice: ['Maintain hydration', 'Get sufficient rest'],
+      followUp: 'Schedule GP review within 48 hours.',
     };
 
     const result = generatePrescriptionPdf(rawRx, false);
-    expect(result).toBeDefined();
     expect(result.doc.getNumberOfPages()).toBe(1);
 
     const pdfOutput = result.doc.output();
-    // Brand names should be present
     expect(pdfOutput).toContain('Dolo 650');
     expect(pdfOutput).toContain('Zyrtec 10');
     expect(pdfOutput).toContain('Pan 40');
     expect(pdfOutput).toContain('Electral ORS');
-    // Doctor signature and title
-    expect(pdfOutput).toContain('Dr. DoctoMPT');
-    expect(pdfOutput).toContain('DOCTOMPT MEDICAL CLINIC');
-    // Ensure disclaimers and old text absent
-    expect(pdfOutput).not.toContain('HACKATHON SIMULATION ONLY');
-    expect(pdfOutput).not.toContain('Dr. Gemini');
-    expect(pdfOutput).not.toContain('Strictly Educational');
+    expect(pdfOutput).toContain('DOCTOMPT CLINICAL DECISION SUPPORT');
+    expect(pdfOutput).not.toContain('MED-2026-DOCMPT');
   });
 
-  test('renders exact referenceCode in PDF output when provided (e.g. RX-MWL3FWAQ)', () => {
-    const rxWithRef: PrescriptionData = {
-      patientName: 'Khushi Kumari',
-      patientAge: '21 years',
-      date: '2026-11-17',
-      chiefComplaint: 'Elevated body temperature / fever, Sore throat and respiratory irritation',
-      assessmentNotes: 'Patient presented with acute symptoms consistent with mild viral/upper respiratory syndrome.',
-      referenceCode: 'RX-MWL3FWAQ',
-      doctorName: 'Dr. DoctoMPT',
-      clinicName: 'DOCTOMPT MEDICAL CLINIC',
-      medications: [
-        {
-          name: 'Dolo 650',
-          brandName: 'Dolo 650',
-          genericName: 'Paracetamol',
-          dosage: '650mg',
-          frequency: '3 times a day',
-          timing: 'After meals',
-          duration: '3 to 5 days',
-          reason: 'Reducing fever and pain relief',
-          instructions: 'Take with full glass of water',
-        },
-      ],
-      advice: ['Ensure 8 to 10 hours bed rest', 'Stay hydrated'],
-      followUp: 'Seek medical care if fever exceeds 102F',
-    };
-
-    const result = generatePrescriptionPdf(rxWithRef, false);
-    expect(result).toBeDefined();
-
-    const pdfOutput = result.doc.output();
-    expect(pdfOutput).toContain('RX-MWL3FWAQ');
-    expect(pdfOutput).toContain('Ref: RX-MWL3FWAQ');
-    expect(pdfOutput).not.toContain('Ref: Ref:');
-  });
-
-  test('successfully renders RECOMMENDED DIAGNOSTIC TESTS & LAB INVESTIGATIONS on PDF', () => {
+  test('renders RECOMMENDED DIAGNOSTIC TESTS & LAB INVESTIGATIONS on PDF', () => {
     const rxWithTests: PrescriptionData = {
       patientName: 'Alex',
       patientAge: '29 years',
@@ -335,7 +201,6 @@ describe('Prescription PDF Generator', () => {
     };
 
     const result = generatePrescriptionPdf(rxWithTests, false);
-    expect(result).toBeDefined();
     const pdfOutput = result.doc.output();
     expect(pdfOutput).toContain('RECOMMENDED DIAGNOSTIC TESTS');
     expect(pdfOutput).toContain('CBC');

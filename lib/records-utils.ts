@@ -48,9 +48,8 @@ export function filterConsultations(
     const notesMatch = String(item.doctorNotes || '').toLowerCase().includes(query);
     const languageMatch = String(item.language || '').toLowerCase().includes(query);
     const voiceMatch = String(item.voiceProfile || '').toLowerCase().includes(query);
-    const ipMatch = String(item.clientIp || '').toLowerCase().includes(query);
     const statusMatch = String(item.status || '').toLowerCase().includes(query);
-    const agentMatch = String(item.userAgent || '').toLowerCase().includes(query);
+    const channelMatch = String(item.channel || '').toLowerCase().includes(query);
 
     // Symptoms search (safe against null / non-string items)
     const symptomsMatch =
@@ -116,9 +115,8 @@ export function filterConsultations(
       notesMatch ||
       languageMatch ||
       voiceMatch ||
-      ipMatch ||
       statusMatch ||
-      agentMatch ||
+      channelMatch ||
       symptomsMatch ||
       rxMatch ||
       transcriptMatch

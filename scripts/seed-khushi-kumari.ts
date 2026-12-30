@@ -82,9 +82,6 @@ async function seedData() {
       language: 'Doctor will understand',
       voice_profile: 'Charon (Mature, Calm Male Doctor)',
       audio_device: 'Default Microphone',
-      client_ip: '103.21.244.15',
-      user_agent:
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
       status: 'completed',
       created_at: '2026-11-17T19:40:00.000Z',
     })
@@ -290,9 +287,6 @@ async function seedData() {
     language: 'Doctor will understand',
     voiceProfile: 'Charon (Mature, Calm Male Doctor)',
     audioDevice: 'Default Microphone',
-    clientIp: '103.21.244.15',
-    userAgent:
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
     status: 'completed',
     transcript: transcripts.map((t) => ({
       id: t.turn_index.toString(),

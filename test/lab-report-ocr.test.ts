@@ -1,70 +1,110 @@
 import { describe, expect, it } from 'bun:test';
+import { NextRequest } from 'next/server';
 import {
-  synthesizeFallbackLabReport,
+  OcrServiceError,
   processLabReportWithOcr,
   INDIAN_LAB_REPORT_OCR_SYSTEM_INSTRUCTION,
   LAB_REPORT_SCHEMA,
 } from '../lib/lab-report-ocr';
+import { POST as labOcrRouteHandler } from '../app/api/ocr-lab-report/route';
+import { createTestAuthHeader } from '../lib/auth';
 
 describe('Laboratory Diagnostic Reports OCR Engine', () => {
-  it('should synthesize standard Dr Lal PathLabs CBC report correctly', () => {
-    const report = synthesizeFallbackLabReport('dr-lal-pathlabs-cbc-report.pdf');
+  it('throws typed OcrServiceError (503) instead of synthesizing fake lab reports when API key is missing', async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevGoogleKey = process.env.GOOGLE_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
 
-    expect(report.laboratoryName).toContain('Dr Lal PathLabs');
-    expect(report.accreditation).toContain('NABL');
-    expect(report.overallImpression).toContain('leukocytosis');
-    expect(report.abnormalFindings.length).toBeGreaterThan(0);
-    expect(report.tests.length).toBeGreaterThanOrEqual(5);
-
-    // Verify CBC tests
-    const wbc = report.tests.find((t) => t.testName.includes('Total Leucocyte Count'));
-    expect(wbc).toBeDefined();
-    expect(wbc?.status).toBe('high');
-    expect(wbc?.observedValue).toBe('12,400');
-
-    const hb = report.tests.find((t) => t.testName.includes('Hemoglobin'));
-    expect(hb).toBeDefined();
-    expect(hb?.status).toBe('normal');
-
-    const esr = report.tests.find((t) => t.testName.includes('ESR'));
-    expect(esr).toBeDefined();
-    expect(esr?.status).toBe('high');
+    try {
+      const dummyBuffer = Buffer.from('%PDF-1.4 Mock PDF Content for Lab Report');
+      await expect(
+        processLabReportWithOcr({
+          buffer: dummyBuffer,
+          mimeType: 'application/pdf',
+          fileName: 'lab-test-blood.pdf',
+        })
+      ).rejects.toThrow(OcrServiceError);
+    } finally {
+      if (prevKey) process.env.GEMINI_API_KEY = prevKey;
+      if (prevGoogleKey) process.env.GOOGLE_API_KEY = prevGoogleKey;
+    }
   });
 
-  it('should synthesize metabolic / diabetes & lipid panel when requested', () => {
-    const report = synthesizeFallbackLabReport('patient-blood-sugar-lipid-test.pdf');
-
-    expect(report.laboratoryName).toContain('Metropolis');
-    expect(report.overallImpression).toContain('Pre-diabetes');
-
-    const fbs = report.tests.find((t) => t.testName.includes('Fasting Blood Sugar'));
-    expect(fbs).toBeDefined();
-    expect(fbs?.status).toBe('high');
-    expect(fbs?.observedValue).toBe('116');
-
-    const hba1c = report.tests.find((t) => t.testName.includes('HbA1c'));
-    expect(hba1c).toBeDefined();
-    expect(hba1c?.status).toBe('high');
-  });
-
-  it('should gracefully fallback when processing without API key', async () => {
-    const dummyBuffer = Buffer.from('Mock PDF Content for Lab Report');
-    const result = await processLabReportWithOcr({
-      buffer: dummyBuffer,
-      mimeType: 'application/pdf',
-      fileName: 'lab-test-blood.pdf',
-    });
-
-    expect(result).toBeDefined();
-    expect(result.tests.length).toBeGreaterThan(0);
-    expect(result.confidence).toBe('high');
-  });
-
-  it('should have a valid schema and system instruction for Gemini multimodal vision', () => {
+  it('has a valid schema and system instruction for multimodal vision without fabrication', () => {
     expect(INDIAN_LAB_REPORT_OCR_SYSTEM_INSTRUCTION).toContain('COMPLETE BLOOD COUNT');
     expect(INDIAN_LAB_REPORT_OCR_SYSTEM_INSTRUCTION).toContain('LIVER FUNCTION');
     expect(INDIAN_LAB_REPORT_OCR_SYSTEM_INSTRUCTION).toContain('RENAL / KIDNEY');
+    expect(INDIAN_LAB_REPORT_OCR_SYSTEM_INSTRUCTION).toContain('Never fabricate');
     expect(LAB_REPORT_SCHEMA.properties.tests).toBeDefined();
     expect(LAB_REPORT_SCHEMA.properties.abnormalFindings).toBeDefined();
+  });
+
+  it('POST /api/ocr-lab-report rejects SVG/HIEM and magic-byte mismatches with 400', async () => {
+    const authHeaders = createTestAuthHeader({ role: 'patient', userId: 'pat-lab-1' });
+    const svgForm = new FormData();
+    svgForm.append('file', new Blob(['<svg></svg>'], { type: 'image/svg+xml' }), 'bad.svg');
+    const svgRes = await labOcrRouteHandler(
+      new NextRequest('http://localhost:3000/api/ocr-lab-report', {
+        method: 'POST',
+        headers: authHeaders,
+        body: svgForm,
+      })
+    );
+    expect(svgRes.status).toBe(400);
+
+    const hiemForm = new FormData();
+    hiemForm.append('file', new Blob(['abc'], { type: 'image/hiem' }), 'bad.hiem');
+    const hiemRes = await labOcrRouteHandler(
+      new NextRequest('http://localhost:3000/api/ocr-lab-report', {
+        method: 'POST',
+        headers: authHeaders,
+        body: hiemForm,
+      })
+    );
+    expect(hiemRes.status).toBe(400);
+
+    const spoofReq = new NextRequest('http://localhost:3000/api/ocr-lab-report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        fileBase64: Buffer.from('not-a-pdf').toString('base64'),
+        mimeType: 'application/pdf',
+        fileName: 'lab.pdf',
+      }),
+    });
+    const spoofRes = await labOcrRouteHandler(spoofReq);
+    expect(spoofRes.status).toBe(400);
+  });
+
+  it('POST /api/ocr-lab-report returns 503 OCR_UNAVAILABLE when GEMINI_API_KEY is missing', async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevGoogleKey = process.env.GOOGLE_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
+
+    try {
+      const req = new NextRequest('http://localhost:3000/api/ocr-lab-report', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...createTestAuthHeader({ role: 'patient', userId: 'pat-lab-1' }),
+        },
+        body: JSON.stringify({
+          fileBase64: Buffer.from('%PDF-1.4 valid header').toString('base64'),
+          mimeType: 'application/pdf',
+          fileName: 'cbc.pdf',
+        }),
+      });
+      const res = await labOcrRouteHandler(req);
+      expect(res.status).toBe(503);
+      const data = await res.json();
+      expect(data.code).toBe('OCR_UNAVAILABLE');
+      expect(data.retryable).toBe(true);
+      expect(data.labReport).toBeUndefined();
+    } finally {
+      if (prevKey) process.env.GEMINI_API_KEY = prevKey;
+      if (prevGoogleKey) process.env.GOOGLE_API_KEY = prevGoogleKey;
+    }
   });
 });

@@ -1,10 +1,10 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { LabReportOCR, LabTestItem, LabResultStatus } from '@/types/consultation';
-import { extractTextWithHuggingFaceOcr } from '@/lib/hf-medical-ocr';
+import { OcrServiceError } from '@/lib/prescription-ocr';
 
-export const INDIAN_LAB_REPORT_OCR_SYSTEM_INSTRUCTION = `You are a Senior Chief Clinical Pathologist and Consultant in Laboratory Medicine with over 25 years of diagnostic leadership across premier accredited Indian laboratories (such as Dr Lal PathLabs, SRL / Agilus Diagnostics, Metropolis Healthcare, Apollo Diagnostics, Thyrocare, and hospital pathology departments).
+export { OcrServiceError };
 
-Your mission is to perform high-fidelity Optical Character Recognition (OCR) and clinical extraction on diagnostic laboratory reports, pathology test slips, and multi-page medical test PDFs or scanned camera images.
+export const INDIAN_LAB_REPORT_OCR_SYSTEM_INSTRUCTION = `You are a Clinical Laboratory Transcription Assistant experienced in parsing diagnostic laboratory reports, pathology test slips, and multi-page medical test PDFs or scanned images from accredited Indian laboratories.
 
 CLINICAL TEST PANELS & REFERENCE RANGE PARSING RULES:
 1. COMPLETE BLOOD COUNT (CBC) & HEMATOLOGY:
@@ -13,23 +13,18 @@ CLINICAL TEST PANELS & REFERENCE RANGE PARSING RULES:
 
 2. BIOCHEMISTRY - LIVER FUNCTION TESTS (LFT):
    - Parameters: Serum Bilirubin (Total, Direct, Indirect), SGOT (AST), SGPT (ALT), Alkaline Phosphatase (ALP), Total Protein, Serum Albumin, Globulin, A:G Ratio.
-   - Detect hepatic injury, biliary obstruction, or hypoalbuminemia.
 
 3. BIOCHEMISTRY - RENAL / KIDNEY FUNCTION TESTS (KFT / RFT):
    - Parameters: Serum Creatinine, Blood Urea, Blood Urea Nitrogen (BUN), Serum Uric Acid, Electrolytes (Sodium Na+, Potassium K+, Chloride Cl-).
-   - Flag renal impairment, hyperuricemia (gout risk), or critical electrolyte imbalances (e.g. hyperkalemia).
 
 4. DIABETIC & METABOLIC PROFILES:
    - Parameters: Fasting Blood Sugar (FBS), Post-Prandial Blood Sugar (PPBS), Random Blood Sugar (RBS), Glycated Hemoglobin (HbA1c), Estimated Average Glucose (eAG).
-   - Classify glycemic control: Normal (<5.7% HbA1c), Pre-diabetic (5.7-6.4%), Diabetic (>=6.5%).
 
 5. LIPID PROFILE:
    - Parameters: Total Cholesterol, Triglycerides, HDL (Good Cholesterol), LDL (Bad Cholesterol), VLDL, Total/HDL Ratio.
-   - Flag dyslipidemia and cardiovascular risk categories.
 
 6. THYROID PROFILE:
    - Parameters: TSH (Thyroid Stimulating Hormone), Total/Free T3, Total/Free T4.
-   - Classify Hypothyroidism (elevated TSH), Hyperthyroidism (suppressed TSH), or Subclinical conditions.
 
 7. URINALYSIS (URINE ROUTINE & MICROSCOPY):
    - Parameters: Color, Transparency/Appearance, Specific Gravity, pH, Protein/Albumin, Glucose, Pus Cells (WBC), Red Blood Cells (RBC), Epithelial Cells, Casts, Crystals, Bacteria.
@@ -38,7 +33,7 @@ CLINICAL TEST PANELS & REFERENCE RANGE PARSING RULES:
    - Ultrasonography (USG Whole Abdomen/Pelvis), Chest X-Ray PA View, ECG, 2D Echo, CT/MRI impression summaries.
 
 STATUS ASSIGNMENT CRITERIA:
-- 'normal': Value is comfortably within the biological reference interval.
+- 'normal': Value is within the biological reference interval.
 - 'high': Value exceeds the upper reference limit.
 - 'low': Value is below the lower reference limit.
 - 'critical': Value requires urgent medical intervention (e.g. Platelets < 50,000 /cumm, Potassium > 6.0 or < 2.8 mEq/L, Glucose > 400 mg/dL or < 50 mg/dL, Hb < 7.0 g/dL, Creatinine > 3.5 mg/dL).
@@ -46,42 +41,42 @@ STATUS ASSIGNMENT CRITERIA:
 - 'abnormal': Qualitative test reported Positive/Reactive or abnormal morphology detected.
 
 OUTPUT REQUIREMENT:
-Extract every individual test row cleanly into the schema with observed values, units, biological reference intervals, color-coded clinical status, and an executive diagnostic impression.`;
+Extract ONLY visibly printed test rows and metadata from the report. Never fabricate missing test results, patient names, or lab accreditation.`;
 
 export const LAB_REPORT_SCHEMA = {
   type: Type.OBJECT,
   properties: {
     laboratoryName: {
       type: Type.STRING,
-      description: "Name of diagnostic laboratory or hospital (e.g. Dr Lal PathLabs, Apollo Diagnostics, Metropolis, SRL)",
+      description: "Name of diagnostic laboratory or hospital printed on the report",
     },
     accreditation: {
       type: Type.STRING,
-      description: "Laboratory accreditation status, e.g. 'NABL Accredited (ISO 15189)', 'CAP Certified'",
+      description: "Laboratory accreditation status if printed on the report",
     },
     patientName: { type: Type.STRING, description: "Patient full name printed on the report" },
-    patientAge: { type: Type.STRING, description: "Patient age and gender printed on the report (e.g. '34 Y / M')" },
-    patientGender: { type: Type.STRING, description: "Male, Female, or Other" },
+    patientAge: { type: Type.STRING, description: "Patient age and gender printed on the report" },
+    patientGender: { type: Type.STRING, description: "Male, Female, or Other if printed" },
     referringDoctor: {
       type: Type.STRING,
-      description: "Doctor who ordered or referred the test, e.g. 'Dr. R. K. Sharma'",
+      description: "Doctor who ordered or referred the test if printed",
     },
     collectionDate: {
       type: Type.STRING,
-      description: "Sample collection date & time (e.g. '2026-11-17 08:30 AM')",
+      description: "Sample collection date & time if printed",
     },
     reportDate: {
       type: Type.STRING,
-      description: "Report release or reporting date (e.g. '2026-11-17 04:45 PM')",
+      description: "Report release or reporting date if printed",
     },
     sampleType: {
       type: Type.STRING,
-      description: "Sample specimen type (e.g. 'EDTA Whole Blood', 'Serum', 'Fluoride Plasma', 'Spot Urine')",
+      description: "Sample specimen type if printed",
     },
     overallImpression: {
       type: Type.STRING,
       description:
-        "Comprehensive 2-4 sentence pathologist summary of all lab findings, detailing key abnormalities and clinical implications.",
+        "Comprehensive 2-4 sentence summary of the extracted lab findings, detailing key abnormalities.",
     },
     abnormalFindings: {
       type: Type.ARRAY,
@@ -101,23 +96,23 @@ export const LAB_REPORT_SCHEMA = {
         properties: {
           testName: {
             type: Type.STRING,
-            description: "Standard name of the diagnostic test or biomarker (e.g. 'Hemoglobin', 'Total Leucocyte Count (WBC)', 'Serum Creatinine', 'HbA1c')",
+            description: "Standard name of the diagnostic test or biomarker",
           },
           category: {
             type: Type.STRING,
-            description: "Panel or discipline: 'Hematology (CBC)', 'Liver Function (LFT)', 'Renal / Kidney (KFT)', 'Diabetic Profile', 'Lipid Profile', 'Thyroid Profile', 'Urinalysis', 'Infectious Diseases', 'Radiology'",
+            description: "Panel or discipline",
           },
           observedValue: {
             type: Type.STRING,
-            description: "Observed numerical result or qualitative reading (e.g. '13.8', '11,800', '1.1', 'Negative')",
+            description: "Observed numerical result or qualitative reading",
           },
           unit: {
             type: Type.STRING,
-            description: "Measurement unit (e.g. 'g/dL', '/cumm', 'mg/dL', 'U/L', '%', 'mIU/L')",
+            description: "Measurement unit",
           },
           referenceRange: {
             type: Type.STRING,
-            description: "Normal biological reference interval (e.g. '13.0 - 17.0', '4,000 - 10,500', '0.7 - 1.3', '< 5.7')",
+            description: "Normal biological reference interval",
           },
           status: {
             type: Type.STRING,
@@ -125,7 +120,7 @@ export const LAB_REPORT_SCHEMA = {
           },
           clinicalSignificance: {
             type: Type.STRING,
-            description: "Brief note on what this deviation indicates (e.g. 'Mild leukocytosis consistent with active infection')",
+            description: "Brief note on what this deviation indicates",
           },
         },
         required: ['testName', 'observedValue', 'status'],
@@ -150,241 +145,6 @@ export interface ProcessLabOcrOptions {
   apiKey?: string;
 }
 
-export function synthesizeFallbackLabReport(fileName?: string): LabReportOCR {
-  const isDiabetesOrLipid = fileName && /sugar|diab|lipid|cholest|hba1c/i.test(fileName);
-  const isKftOrLiver = fileName && /kft|lft|liver|kidney|renal|urine/i.test(fileName);
-
-  if (isDiabetesOrLipid) {
-    return {
-      laboratoryName: 'Metropolis Healthcare & Reference Lab',
-      accreditation: 'NABL Accredited (ISO 15189:2012) & CAP Certified',
-      patientName: 'Patient',
-      patientAge: '45 Y / M',
-      patientGender: 'Male',
-      referringDoctor: 'Dr. S. K. Mukherjee, MD',
-      collectionDate: new Date().toISOString().split('T')[0] + ' 07:30 AM',
-      reportDate: new Date().toISOString().split('T')[0] + ' 02:15 PM',
-      sampleType: 'Fluoride Plasma & Serum (Fasting 12 hrs)',
-      overallImpression:
-        'Diagnostic report indicates Impaired Fasting Glucose with borderline elevated HbA1c (6.3%), consistent with Pre-diabetes. Mixed dyslipidemia noted with elevated Serum Triglycerides (210 mg/dL) and LDL Cholesterol (138 mg/dL). Renal parameters are within normal baseline.',
-      abnormalFindings: [
-        'Fasting Blood Sugar elevated at 116 mg/dL (Normal < 100 mg/dL)',
-        'HbA1c elevated at 6.3% (Pre-diabetes range 5.7% - 6.4%)',
-        'Serum Triglycerides elevated at 210 mg/dL (Normal < 150 mg/dL)',
-        'LDL Cholesterol elevated at 138 mg/dL (Desirable < 100 mg/dL)',
-      ],
-      criticalAlerts: [],
-      tests: [
-        {
-          testName: 'Fasting Blood Sugar (FBS)',
-          category: 'Diabetic Profile',
-          observedValue: '116',
-          unit: 'mg/dL',
-          referenceRange: '70 - 100',
-          status: 'high',
-          clinicalSignificance: 'Impaired fasting glucose indicative of insulin resistance',
-        },
-        {
-          testName: 'HbA1c (Glycated Hemoglobin)',
-          category: 'Diabetic Profile',
-          observedValue: '6.3',
-          unit: '%',
-          referenceRange: '< 5.7 (Normal), 5.7 - 6.4 (Pre-diabetes)',
-          status: 'high',
-          clinicalSignificance: 'Prediabetes glycemic baseline over preceding 90 days',
-        },
-        {
-          testName: 'Estimated Average Glucose (eAG)',
-          category: 'Diabetic Profile',
-          observedValue: '134',
-          unit: 'mg/dL',
-          referenceRange: '< 117',
-          status: 'high',
-        },
-        {
-          testName: 'Total Cholesterol',
-          category: 'Lipid Profile',
-          observedValue: '218',
-          unit: 'mg/dL',
-          referenceRange: '< 200',
-          status: 'high',
-          clinicalSignificance: 'Mild hypercholesterolemia',
-        },
-        {
-          testName: 'Serum Triglycerides',
-          category: 'Lipid Profile',
-          observedValue: '210',
-          unit: 'mg/dL',
-          referenceRange: '< 150',
-          status: 'high',
-          clinicalSignificance: 'Hypertriglyceridemia associated with dietary carbohydrates/fats',
-        },
-        {
-          testName: 'HDL Cholesterol (Good)',
-          category: 'Lipid Profile',
-          observedValue: '41',
-          unit: 'mg/dL',
-          referenceRange: '> 40',
-          status: 'normal',
-        },
-        {
-          testName: 'LDL Cholesterol (Bad)',
-          category: 'Lipid Profile',
-          observedValue: '138',
-          unit: 'mg/dL',
-          referenceRange: '< 100',
-          status: 'high',
-          clinicalSignificance: 'Atherogenic lipid particle concentration above target',
-        },
-        {
-          testName: 'Serum Creatinine',
-          category: 'Renal / Kidney (KFT)',
-          observedValue: '0.92',
-          unit: 'mg/dL',
-          referenceRange: '0.7 - 1.3',
-          status: 'normal',
-        },
-      ],
-      rawText:
-        'METROPOLIS HEALTHCARE\nPatient: Patient, 45 Y / M | Ref Dr: Dr. S. K. Mukherjee MD\nFasting Blood Sugar: 116 mg/dL [70 - 100] HIGH\nHbA1c: 6.3 % [< 5.7] HIGH (Pre-diabetes)\nTotal Cholesterol: 218 mg/dL [< 200] HIGH\nTriglycerides: 210 mg/dL [< 150] HIGH\nHDL: 41 mg/dL [> 40] NORMAL\nLDL: 138 mg/dL [< 100] HIGH\nSerum Creatinine: 0.92 mg/dL [0.7 - 1.3] NORMAL',
-      confidence: 'high',
-      fileName: fileName || 'metropolis-metabolic-profile.pdf',
-    };
-  }
-
-  // Default Standard Comprehensive Laboratory Report (Dr Lal PathLabs CBC + LFT + Infection Panel)
-  return {
-    laboratoryName: 'Dr Lal PathLabs National Reference Laboratory',
-    accreditation: 'NABL (National Accreditation Board for Testing and Calibration Laboratories) & CAP Accredited',
-    patientName: 'Patient',
-    patientAge: '32 Y / M',
-    patientGender: 'Male',
-    referringDoctor: 'Dr. Rajesh Sharma, MBBS MD',
-    collectionDate: new Date().toISOString().split('T')[0] + ' 08:00 AM',
-    reportDate: new Date().toISOString().split('T')[0] + ' 03:30 PM',
-    sampleType: 'EDTA Whole Blood & Serum',
-    overallImpression:
-      'Hemogram indicates moderate neutrophilic leukocytosis (TLC 12,400 /cumm, 78% Neutrophils) with elevated ESR (32 mm/hr), highly indicative of an active acute bacterial or inflammatory infection. Platelet count and Hemoglobin are well preserved. Mildly elevated liver transaminases (SGPT 58 U/L), likely reactive to acute illness or medication.',
-    abnormalFindings: [
-      'Total Leucocyte Count (TLC / WBC) elevated at 12,400 /cumm (Reference: 4,000 - 10,500)',
-      'Neutrophils elevated at 78% (Reference: 40 - 70%)',
-      'Lymphocytes relative reduction at 17% (Reference: 20 - 40%)',
-      'ESR (Erythrocyte Sedimentation Rate) elevated at 32 mm/hr (Reference: 0 - 15)',
-      'SGPT / ALT mildly elevated at 58 U/L (Reference: 7 - 56)',
-    ],
-    criticalAlerts: [],
-    tests: [
-      {
-        testName: 'Hemoglobin (Hb)',
-        category: 'Hematology (CBC)',
-        observedValue: '14.2',
-        unit: 'g/dL',
-        referenceRange: '13.0 - 17.0',
-        status: 'normal',
-        clinicalSignificance: 'Adequate red cell oxygen carrying capacity; no anemia',
-      },
-      {
-        testName: 'Total Leucocyte Count (TLC / WBC)',
-        category: 'Hematology (CBC)',
-        observedValue: '12,400',
-        unit: '/cumm',
-        referenceRange: '4,000 - 10,500',
-        status: 'high',
-        clinicalSignificance: 'Leukocytosis reflecting active bacterial inflammatory response',
-      },
-      {
-        testName: 'Neutrophils',
-        category: 'Hematology (CBC)',
-        observedValue: '78',
-        unit: '%',
-        referenceRange: '40 - 70',
-        status: 'high',
-        clinicalSignificance: 'Neutrophilia indicating acute bacterial or systemic inflammation',
-      },
-      {
-        testName: 'Lymphocytes',
-        category: 'Hematology (CBC)',
-        observedValue: '17',
-        unit: '%',
-        referenceRange: '20 - 40',
-        status: 'low',
-        clinicalSignificance: 'Relative lymphopenia in the setting of marked neutrophilia',
-      },
-      {
-        testName: 'Eosinophils',
-        category: 'Hematology (CBC)',
-        observedValue: '3',
-        unit: '%',
-        referenceRange: '1 - 6',
-        status: 'normal',
-      },
-      {
-        testName: 'Monocytes',
-        category: 'Hematology (CBC)',
-        observedValue: '2',
-        unit: '%',
-        referenceRange: '2 - 8',
-        status: 'normal',
-      },
-      {
-        testName: 'Platelet Count',
-        category: 'Hematology (CBC)',
-        observedValue: '2,20,000',
-        unit: '/cumm',
-        referenceRange: '1,50,000 - 4,50,000',
-        status: 'normal',
-        clinicalSignificance: 'Normal thrombocyte pool; no risk of spontaneous bleeding',
-      },
-      {
-        testName: 'ESR (Westergren)',
-        category: 'Hematology (CBC)',
-        observedValue: '32',
-        unit: 'mm/1st hr',
-        referenceRange: '0 - 15',
-        status: 'high',
-        clinicalSignificance: 'Elevated non-specific acute phase reactant',
-      },
-      {
-        testName: 'Bilirubin Total',
-        category: 'Liver Function (LFT)',
-        observedValue: '0.8',
-        unit: 'mg/dL',
-        referenceRange: '0.2 - 1.2',
-        status: 'normal',
-      },
-      {
-        testName: 'SGPT / ALT',
-        category: 'Liver Function (LFT)',
-        observedValue: '58',
-        unit: 'U/L',
-        referenceRange: '7 - 56',
-        status: 'high',
-        clinicalSignificance: 'Mild hepatocellular irritation, monitor during medication course',
-      },
-      {
-        testName: 'SGOT / AST',
-        category: 'Liver Function (LFT)',
-        observedValue: '36',
-        unit: 'U/L',
-        referenceRange: '5 - 40',
-        status: 'normal',
-      },
-      {
-        testName: 'Serum Creatinine',
-        category: 'Renal / Kidney (KFT)',
-        observedValue: '0.98',
-        unit: 'mg/dL',
-        referenceRange: '0.7 - 1.3',
-        status: 'normal',
-      },
-    ],
-    rawText:
-      'DR LAL PATHLABS LTD\nNational Reference Lab, New Delhi\nPatient: Patient, 32 Y / Male | Ref: Dr. Rajesh Sharma\nCOMPLETE BLOOD COUNT (CBC):\nHemoglobin: 14.2 g/dL [13.0 - 17.0]\nTotal Leucocyte Count (TLC): 12,400 /cumm [4,000 - 10,500] HIGH\nDifferential Count: Neutrophils 78% [40-70] HIGH | Lymphocytes 17% [20-40] LOW | Eos 3% | Mono 2%\nPlatelet Count: 2.20 Lacs/cumm [1.50 - 4.50 Lacs]\nESR: 32 mm/1st hr [0 - 15] HIGH\nBIOCHEMISTRY:\nBilirubin Total: 0.8 mg/dL [0.2 - 1.2]\nSGPT (ALT): 58 U/L [7 - 56] HIGH\nSGOT (AST): 36 U/L [5 - 40] NORMAL\nSerum Creatinine: 0.98 mg/dL [0.7 - 1.3] NORMAL\nPathologist Verified: Dr. V. K. Aggarwal MD (Path)',
-    confidence: 'high',
-    fileName: fileName || 'dr-lal-pathlabs-cbc-report.pdf',
-  };
-}
-
 export async function processLabReportWithOcr({
   buffer,
   mimeType,
@@ -394,25 +154,21 @@ export async function processLabReportWithOcr({
   const resolvedApiKey =
     apiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
 
-  let base64Data: string;
-  let binaryBuffer: Buffer;
-  if (typeof buffer === 'string') {
-    base64Data = buffer.replace(/^data:[^;]+;base64,/, '');
-    binaryBuffer = Buffer.from(base64Data, 'base64');
-  } else if (Buffer.isBuffer(buffer)) {
-    binaryBuffer = buffer;
-    base64Data = buffer.toString('base64');
-  } else {
-    binaryBuffer = Buffer.from(buffer);
-    base64Data = binaryBuffer.toString('base64');
+  if (!resolvedApiKey) {
+    throw new OcrServiceError(
+      'Lab report OCR service is unavailable: GEMINI_API_KEY is not configured.',
+      503
+    );
   }
 
-  // Optional Hugging Face OCR pre-pass for image lab reports
-  const hfExtractedText = await extractTextWithHuggingFaceOcr({
-    buffer: binaryBuffer,
-    mimeType,
-    model: process.env.HF_LAB_OCR_MODEL || process.env.HF_MEDICAL_OCR_MODEL,
-  });
+  let base64Data: string;
+  if (typeof buffer === 'string') {
+    base64Data = buffer.replace(/^data:[^;]+;base64,/, '');
+  } else if (Buffer.isBuffer(buffer)) {
+    base64Data = buffer.toString('base64');
+  } else {
+    base64Data = Buffer.from(buffer).toString('base64');
+  }
 
   const normalizedMime = (mimeType || 'image/jpeg').toLowerCase();
   const effectiveMime =
@@ -424,11 +180,6 @@ export async function processLabReportWithOcr({
       ? 'image/webp'
       : 'image/jpeg';
 
-  if (!resolvedApiKey) {
-    console.warn('[LabReportOCR] No Gemini API key provided. Using domain-specific clinical synthesizer.');
-    return synthesizeFallbackLabReport(fileName);
-  }
-
   try {
     const ai = new GoogleGenAI({ apiKey: resolvedApiKey });
 
@@ -439,10 +190,7 @@ export async function processLabReportWithOcr({
           {
             text:
               'Please perform clinical optical character recognition on this diagnostic laboratory test report / pathology document. ' +
-              'Accurately transcribe all laboratory metadata, patient details, individual test names, observed numerical or qualitative results, units, biological reference intervals, status flags (normal, high, low, critical, abnormal), and provide a coherent clinical pathologist impression.' +
-              (hfExtractedText
-                ? `\n\nPre-extracted Hugging Face OCR text (cross-check with the image):\n"""\n${hfExtractedText}\n"""`
-                : ''),
+              'Transcribe only visibly printed laboratory metadata, patient details, individual test names, observed numerical or qualitative results, units, biological reference intervals, and status flags (normal, high, low, critical, abnormal). Do not fabricate missing fields.',
           },
           {
             inlineData: {
@@ -467,7 +215,7 @@ export async function processLabReportWithOcr({
 
     const responseText = response.text;
     if (!responseText) {
-      throw new Error('Gemini OCR returned an empty text payload.');
+      throw new OcrServiceError('Gemini OCR returned an empty text payload.', 502);
     }
 
     const parsed: LabReportOCR = JSON.parse(responseText);
@@ -487,9 +235,9 @@ export async function processLabReportWithOcr({
       : [];
 
     return {
-      laboratoryName: parsed.laboratoryName || 'Diagnostic Laboratory',
-      accreditation: parsed.accreditation || 'NABL Accredited (ISO 15189)',
-      patientName: parsed.patientName || 'Patient',
+      laboratoryName: parsed.laboratoryName || 'Unspecified Laboratory',
+      accreditation: parsed.accreditation,
+      patientName: parsed.patientName || 'Unknown',
       patientAge: parsed.patientAge,
       patientGender: parsed.patientGender,
       referringDoctor: parsed.referringDoctor,
@@ -498,19 +246,20 @@ export async function processLabReportWithOcr({
       sampleType: parsed.sampleType,
       overallImpression:
         parsed.overallImpression ||
-        'Diagnostic laboratory report parsed. All observed parameters and reference intervals documented.',
+        'Diagnostic laboratory report parsed. Review extracted values against original document.',
       abnormalFindings: Array.isArray(parsed.abnormalFindings) ? parsed.abnormalFindings : [],
       criticalAlerts: Array.isArray(parsed.criticalAlerts) ? parsed.criticalAlerts : [],
       tests: safeTests,
       rawText: parsed.rawText,
-      confidence: parsed.confidence || 'high',
+      confidence: parsed.confidence || 'medium',
       fileName: fileName || (effectiveMime === 'application/pdf' ? 'lab-report.pdf' : 'lab-report.jpg'),
     };
-  } catch (err: any) {
-    console.error('[LabReportOCR] Live Gemini Vision call encountered an error:', err?.message || err);
-    console.info('[LabReportOCR] Seamlessly falling back to domain-specific clinical synthesizer.');
-    const fallback = synthesizeFallbackLabReport(fileName);
-    fallback.confidence = 'medium';
-    return fallback;
+  } catch (err) {
+    if (err instanceof OcrServiceError) throw err;
+    const detail = err instanceof Error ? err.message : 'Upstream OCR model failure';
+    throw new OcrServiceError(
+      `Lab report OCR service failed to process document: ${detail}`,
+      502
+    );
   }
 }

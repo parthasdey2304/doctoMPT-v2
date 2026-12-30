@@ -9,20 +9,29 @@ import {
   Loader2,
   Mic,
   MicOff,
+  Paperclip,
   PhoneOff,
   Send,
   Stethoscope,
   Volume2,
   X,
 } from 'lucide-react';
+import { AuthSessionBar } from '@/components/auth/AuthSessionBar';
+import {
+  CitationsList,
+  DraftConfirmationBanner,
+  SafetyAlertsList,
+  TriageTierBadge,
+} from '@/components/live-doctor/ClinicalMetaBadges';
+import type { LiveDoctorMessage, PendingDraftConfirmation } from '@/hooks/useLiveDoctor';
 import {
   CONSULTATION_LANGUAGES,
-  ConsultationLanguage,
+  type ConsultationLanguage,
 } from '@/lib/constants';
-import type { LiveDoctorMessage } from '@/hooks/useLiveDoctor';
+import type { Citation, SafetyAlert, TriageTier } from '@/lib/schemas/clinical-core';
 import type { DoctorVisualState } from '@/types/consultation';
 import type { HospitalDoctor } from './doctors-config';
-import type { PatientIntake } from './ReceptionModal';
+import type { PatientIntake } from './useHospitalClinicalSession';
 
 interface HospitalChatModalViewProps {
   doctor: HospitalDoctor;
@@ -40,6 +49,10 @@ interface HospitalChatModalViewProps {
   errorText: string | null;
   audioPlaybackBlocked: boolean;
   messages: LiveDoctorMessage[];
+  triageTier: TriageTier | null;
+  safetyAlerts: SafetyAlert[];
+  citations: Citation[];
+  pendingDraftConfirmation: PendingDraftConfirmation | null;
   attachStreamToVideo: (el: HTMLVideoElement | null) => void;
   onUnlockAudio: () => void;
   onToggleMute: () => void;
@@ -47,13 +60,14 @@ interface HospitalChatModalViewProps {
   onToggleDictation: () => void;
   onSendMessage: (text: string) => Promise<void>;
   onReconnect: () => void;
-  onGenerateRx: () => Promise<void>;
+  onRequestDraftConfirmation: () => void;
+  onConfirmDraftGeneration: () => void;
+  onDismissDraftConfirmation: () => void;
+  onOpenOcrModal: () => void;
   isGeneratingRx: boolean;
   rxStatus: string | null;
   rxError: string | null;
-  /** Closes Mode 2 back to Mode 1 (keeps live 3D voice session running!). */
   onBackTo3D: () => void;
-  /** Ends the live consultation completely and returns to corridor. */
   onEndConsultation: () => void;
 }
 
@@ -73,6 +87,10 @@ export function HospitalChatModalView({
   errorText,
   audioPlaybackBlocked,
   messages,
+  triageTier,
+  safetyAlerts,
+  citations,
+  pendingDraftConfirmation,
   attachStreamToVideo,
   onUnlockAudio,
   onToggleMute,
@@ -80,7 +98,10 @@ export function HospitalChatModalView({
   onToggleDictation,
   onSendMessage,
   onReconnect,
-  onGenerateRx,
+  onRequestDraftConfirmation,
+  onConfirmDraftGeneration,
+  onDismissDraftConfirmation,
+  onOpenOcrModal,
   isGeneratingRx,
   rxStatus,
   rxError,
@@ -112,9 +133,9 @@ export function HospitalChatModalView({
       onKeyDown={(e) => e.stopPropagation()}
     >
       <div className="relative w-full max-w-6xl h-[92vh] max-h-[820px] bg-white dark:bg-neutral-950 rounded-3xl overflow-hidden border border-slate-200/80 dark:border-neutral-800 shadow-2xl flex flex-col lg:flex-row">
-        {/* Left: Doctor Portrait + Camera PiP */}
+        {/* Left: Specialist Portrait + Camera PiP */}
         <div className="relative flex-1 bg-gradient-to-br from-slate-900 via-teal-950 to-slate-950 flex flex-col justify-between min-h-[260px] lg:min-h-0 overflow-hidden">
-          <div className="relative z-10 flex items-center justify-between p-4 gap-2">
+          <div className="relative z-10 flex flex-wrap items-center justify-between p-4 gap-2">
             <div className="flex items-center gap-2.5 bg-black/45 backdrop-blur-md px-3.5 py-2 rounded-full border border-white/15">
               <span
                 className={`w-2.5 h-2.5 rounded-full ${
@@ -136,11 +157,12 @@ export function HospitalChatModalView({
             </div>
 
             <div className="flex items-center gap-2">
+              <AuthSessionBar compact />
               <select
                 value={selectedLanguage}
                 onChange={(e) => onChangeLanguage(e.target.value as ConsultationLanguage)}
                 aria-label="Consultation language"
-                className="text-xs font-medium bg-black/45 text-white border border-white/15 rounded-full px-3 py-1.5 backdrop-blur-md focus:outline-none focus:ring-2 focus:ring-teal-400"
+                className="text-xs font-medium bg-black/45 text-white border border-white/15 rounded-full px-3 py-1.5 backdrop-blur-md focus:outline-none"
               >
                 {CONSULTATION_LANGUAGES.map((lang) => (
                   <option key={lang.id} value={lang.id} className="bg-slate-900 text-white">
@@ -152,7 +174,7 @@ export function HospitalChatModalView({
               <button
                 type="button"
                 onClick={onBackTo3D}
-                className="px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/15 transition-colors cursor-pointer"
+                className="px-3 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold border border-white/15 cursor-pointer"
               >
                 3D Room View
               </button>
@@ -161,7 +183,7 @@ export function HospitalChatModalView({
                 type="button"
                 onClick={onBackTo3D}
                 aria-label="Return to 3D room view"
-                className="p-2 rounded-full bg-black/45 hover:bg-slate-700 text-white border border-white/15 transition-colors cursor-pointer"
+                className="p-2 rounded-full bg-black/45 hover:bg-slate-700 text-white border border-white/15 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -209,7 +231,7 @@ export function HospitalChatModalView({
                 className="mx-auto flex items-center gap-2 px-4 py-1.5 rounded-full bg-amber-500 text-slate-950 text-xs font-bold shadow-lg cursor-pointer"
               >
                 <Volume2 className="w-3.5 h-3.5" />
-                Tap to Enable Doctor Audio
+                Tap to Enable Audio
               </button>
             )}
 
@@ -217,7 +239,7 @@ export function HospitalChatModalView({
               <div>
                 <h2 className="text-lg font-bold text-white leading-tight">{doctor.name}</h2>
                 <p className="text-xs text-teal-200/90">
-                  {doctor.specialty} · {statusText}
+                  {doctor.specialty} AI Assistant · {statusText}
                 </p>
               </div>
 
@@ -235,12 +257,11 @@ export function HospitalChatModalView({
                 <button
                   type="button"
                   onClick={onToggleMute}
-                  className={`p-2.5 rounded-full border transition-colors cursor-pointer ${
+                  className={`p-2.5 rounded-full border cursor-pointer ${
                     isMuted
                       ? 'bg-rose-500/90 border-rose-400 text-white'
                       : 'bg-white/15 hover:bg-white/25 border-white/20 text-white'
                   }`}
-                  title={isMuted ? 'Unmute microphone' : 'Mute microphone'}
                 >
                   {isMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
                 </button>
@@ -248,12 +269,11 @@ export function HospitalChatModalView({
                 <button
                   type="button"
                   onClick={onToggleCamera}
-                  className={`p-2.5 rounded-full border transition-colors cursor-pointer ${
+                  className={`p-2.5 rounded-full border cursor-pointer ${
                     isCameraActive
                       ? 'bg-teal-500 border-teal-400 text-white'
                       : 'bg-white/15 hover:bg-white/25 border-white/20 text-white'
                   }`}
-                  title={isCameraActive ? 'Turn off camera' : 'Turn on camera to show doctor'}
                 >
                   {isCameraActive ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
                 </button>
@@ -261,44 +281,72 @@ export function HospitalChatModalView({
                 <button
                   type="button"
                   onClick={onEndConsultation}
-                  className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-lg transition-colors cursor-pointer"
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shadow-lg cursor-pointer"
                 >
                   <PhoneOff className="w-4 h-4" />
-                  <span>End Consultation &amp; Return</span>
+                  <span>End &amp; Return</span>
                 </button>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Right: Doctor Chat */}
-        <div className="w-full lg:w-[390px] flex flex-col border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 max-h-[42vh] lg:max-h-none">
-          <div className="p-4 border-b border-slate-200 dark:border-neutral-800 space-y-2">
+        {/* Right: Clinical Core Chat & Safety Panel */}
+        <div className="w-full lg:w-[400px] flex flex-col border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-950 max-h-[45vh] lg:max-h-none">
+          <div className="p-4 border-b border-slate-200 dark:border-neutral-800 space-y-2 max-h-60 overflow-y-auto">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-slate-900 dark:text-white font-semibold text-sm">
                 <Stethoscope className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                <span>Doctor Chat</span>
+                <span>Clinical Chat</span>
               </div>
-              <button
-                type="button"
-                disabled={isGeneratingRx || messages.length === 0}
-                onClick={() => void onGenerateRx()}
-                className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white transition-colors cursor-pointer"
-              >
-                {isGeneratingRx ? 'Generating Rx...' : 'Save & Rx'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenOcrModal}
+                  className="text-xs font-semibold px-2.5 py-1 rounded-full border border-slate-200 dark:border-neutral-700 hover:bg-slate-100 dark:hover:bg-neutral-800 cursor-pointer flex items-center gap-1"
+                >
+                  <Paperclip className="w-3 h-3" />
+                  <span>OCR</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isGeneratingRx || messages.length === 0}
+                  onClick={onRequestDraftConfirmation}
+                  className="text-xs font-semibold px-2.5 py-1 rounded-full bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white cursor-pointer"
+                >
+                  {isGeneratingRx ? 'Generating...' : 'Draft Rx'}
+                </button>
+              </div>
             </div>
+
             {(patientIntake.name || patientIntake.symptoms) && (
               <div className="rounded-xl bg-teal-50 dark:bg-teal-500/10 border border-teal-200/70 dark:border-teal-500/30 px-3 py-2 text-[11px] text-teal-900 dark:text-teal-200 space-y-0.5">
                 <div className="font-semibold">
                   Intake: {patientIntake.name || 'Guest'}
                   {patientIntake.age ? `, ${patientIntake.age}` : ''}
+                  {patientIntake.allergies?.length
+                    ? ` · Allergies: ${patientIntake.allergies.join(', ')}`
+                    : ''}
                 </div>
                 {patientIntake.symptoms && (
                   <div className="line-clamp-2 opacity-90">{patientIntake.symptoms}</div>
                 )}
               </div>
             )}
+
+            {triageTier && <TriageTierBadge tier={triageTier} />}
+            <SafetyAlertsList alerts={safetyAlerts} />
+            <CitationsList citations={citations} />
+
+            {pendingDraftConfirmation && (
+              <DraftConfirmationBanner
+                reason={pendingDraftConfirmation.reason}
+                isGenerating={isGeneratingRx}
+                onConfirm={onConfirmDraftGeneration}
+                onDismiss={onDismissDraftConfirmation}
+              />
+            )}
+
             {rxStatus && (
               <div className="flex items-center gap-1.5 text-[11px] text-emerald-700 dark:text-emerald-400">
                 <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
@@ -323,8 +371,7 @@ export function HospitalChatModalView({
                   </>
                 ) : (
                   <p>
-                    Speak naturally or type below. Turn on your camera anytime to show symptoms or
-                    reports.
+                    Speak naturally, upload verified records via OCR, or type below.
                   </p>
                 )}
               </div>
@@ -375,20 +422,18 @@ export function HospitalChatModalView({
             <button
               type="button"
               onClick={onToggleDictation}
-              className={`p-2 rounded-xl border transition-colors cursor-pointer ${
+              className={`p-2 rounded-xl border cursor-pointer ${
                 isDictating
                   ? 'bg-rose-500 border-rose-500 text-white'
                   : 'bg-slate-100 dark:bg-neutral-900 border-slate-200 dark:border-neutral-800 text-slate-700 dark:text-neutral-300'
               }`}
-              title={isDictating ? 'Stop recording' : 'Start recording'}
             >
               {isDictating ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
             </button>
             <button
               type="submit"
               disabled={!composerText.trim()}
-              className="p-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white transition-colors cursor-pointer"
-              title="Send message"
+              className="p-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white cursor-pointer"
             >
               <Send className="w-4 h-4" />
             </button>

@@ -31,9 +31,19 @@ yarn-error.log*
 .pnpm-debug.log*
 
 # env files (can opt-in for committing if needed)
+.env
+.env.local
+.env*.local
 .env*
 !.env.example
+!backend/.env.example
 backend/*.env
+
+# Python virtual environments
+.venv/
+backend/.venv/
+__pycache__/
+*.py[cod]
 
 # Local database store
 /.data/

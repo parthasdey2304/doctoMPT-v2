@@ -32,8 +32,7 @@ describe('Records Route & EMR Archive Utilities', () => {
       language: 'Doctor will understand',
       voiceProfile: 'Charon (Mature, Calm Male Doctor)',
       audioDevice: 'Default Microphone',
-      clientIp: '103.21.244.15',
-      userAgent: 'Mozilla/5.0 Chrome/131.0.0.0',
+      channel: 'live_doctor',
       status: 'completed',
       transcript: [
         { id: 't1', role: 'doctor', text: 'Hello, I am Dr. DoctoMPT. How may I help you today?', timestamp: '19:40' },
@@ -94,8 +93,7 @@ describe('Records Route & EMR Archive Utilities', () => {
       language: 'English',
       voiceProfile: 'Fenrir (Deep, Authoritative Male)',
       audioDevice: 'External USB Mic',
-      clientIp: '198.51.100.42',
-      userAgent: 'Mozilla/5.0 Safari/605.1.15',
+      channel: 'hospital',
       status: 'completed',
       transcript: [
         { id: 't1', role: 'patient', text: 'I lifted furniture yesterday and my lower back seized up.', timestamp: '14:15' },
@@ -116,8 +114,7 @@ describe('Records Route & EMR Archive Utilities', () => {
       language: 'Hinglish',
       voiceProfile: 'Aoede (Breeze - Crisp Female)',
       audioDevice: 'AirPods Pro',
-      clientIp: '203.0.113.88',
-      userAgent: 'Mozilla/5.0 Firefox/133.0',
+      channel: 'old_doctor',
       status: 'completed',
       transcript: [
         { id: 't1', role: 'patient', text: 'Sir mere sar mein bohot tez dard hai subah se.', timestamp: '10:00' },
@@ -207,14 +204,10 @@ describe('Records Route & EMR Archive Utilities', () => {
       expect(backResult[0].patientName).toBe('David Miller');
     });
 
-    test('searches by client IP address and user agent', () => {
-      const ipResult = filterConsultations(sampleRecords, '103.21.244.15', 'all');
-      expect(ipResult.length).toBe(1);
-      expect(ipResult[0].patientName).toBe('Khushi Kumari');
-
-      const uaResult = filterConsultations(sampleRecords, 'Firefox', 'all');
-      expect(uaResult.length).toBe(1);
-      expect(uaResult[0].patientName).toBe('Amina Khan');
+    test('searches by consultation channel without exposing raw IP or userAgent', () => {
+      const channelResult = filterConsultations(sampleRecords, 'hospital', 'all');
+      expect(channelResult.length).toBe(1);
+      expect(channelResult[0].patientName).toBe('David Miller');
     });
 
     test('searches by consultation language and voice persona', () => {

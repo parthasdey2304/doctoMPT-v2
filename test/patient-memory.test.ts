@@ -11,6 +11,7 @@ const sampleRecords: SavedConsultation[] = [
   {
     id: 'c1',
     createdAt: '2026-12-20T10:00:00.000Z',
+    patientId: 'pat-parth-001',
     patientName: 'Parth Dey',
     patientAge: '22',
     primaryCondition: 'Arm abrasion from motorcycle fall',
@@ -31,6 +32,7 @@ const sampleRecords: SavedConsultation[] = [
       },
     ],
     prescription: {
+      patientId: 'pat-parth-001',
       patientName: 'Parth Dey',
       patientAge: '22',
       date: '20/12/2026',
@@ -55,11 +57,12 @@ const sampleRecords: SavedConsultation[] = [
   {
     id: 'c2',
     createdAt: '2026-12-21T10:00:00.000Z',
-    patientName: 'Demo Patient',
+    patientId: 'pat-other-999',
+    patientName: 'Parth Dey',
     patientAge: '22',
-    primaryCondition: 'Generic',
-    chiefComplaint: 'Generic',
-    symptoms: [],
+    primaryCondition: 'Same name and age, different authenticated patientId',
+    chiefComplaint: 'Migraine',
+    symptoms: ['headache'],
     status: 'completed',
     transcript: [],
   },
@@ -67,9 +70,9 @@ const sampleRecords: SavedConsultation[] = [
     id: 'c3',
     createdAt: '2026-12-22T10:00:00.000Z',
     patientName: 'Parth Dey',
-    patientAge: '55',
-    primaryCondition: 'Different age patient',
-    chiefComplaint: 'Knee arthritis',
+    patientAge: '22',
+    primaryCondition: 'Legacy record without patientId',
+    chiefComplaint: 'Knee pain',
     symptoms: ['knee stiffness'],
     status: 'completed',
     transcript: [],
@@ -77,25 +80,27 @@ const sampleRecords: SavedConsultation[] = [
 ];
 
 describe('patient-memory', () => {
-  it('matches returning patient by name and age while ignoring Demo Patient', () => {
-    const matches = matchConsultationsByPatient(sampleRecords, 'Parth', '22');
+  it('matches returning patient strictly by authenticated patientId and prevents cross-patient name/age leaks', () => {
+    const matches = matchConsultationsByPatient(sampleRecords, 'pat-parth-001');
     expect(matches.length).toBe(1);
     expect(matches[0].id).toBe('c1');
   });
 
-  it('ignores generic placeholder names', () => {
-    expect(matchConsultationsByPatient(sampleRecords, 'Demo Patient', '22')).toEqual([]);
+  it('returns empty when patientId is empty or unmatched', () => {
+    expect(matchConsultationsByPatient(sampleRecords, '')).toEqual([]);
+    expect(matchConsultationsByPatient(sampleRecords, 'pat-unknown')).toEqual([]);
   });
 
-  it('formats past Firebase history including .webp photo captions and prescriptions', () => {
+  it('formats authenticated patient history including .webp photo captions and prescriptions', () => {
     const summary = formatPatientHistoryForDoctor([sampleRecords[0]]);
+    expect(summary).toContain('pat-parth-001');
     expect(summary).toContain('Parth Dey');
     expect(summary).toContain('Healing scratch on patient left arm (.webp)');
     expect(summary).toContain('Mupirocin Ointment');
     expect(summary).toContain('RX-PARTH1');
   });
 
-  it('builds reconnect memory with active Doctor Chat turns and prescription', () => {
+  it('builds reconnect memory with active Doctor Chat turns and draft', () => {
     const ctx = buildChatReconnectContext(
       [
         { role: 'patient', text: 'I have mild fever and headache.', timestamp: '01:40 pm' },
@@ -108,15 +113,16 @@ describe('patient-memory', () => {
         },
       ],
       {
+        patientId: 'pat-parth-001',
         patientName: 'Parth',
         patientAge: '22',
         prescription: sampleRecords[0].prescription,
       }
     );
+    expect(ctx).toContain('pat-parth-001');
     expect(ctx).toContain('I have mild fever and headache.');
     expect(ctx).toContain('Left arm scratch');
     expect(ctx).toContain('RX-PARTH1');
-    expect(ctx).toContain('Never claim you lost the previous symptoms');
   });
 
   it('normalizes resumed transcripts preserving .webp imagePreview fields', () => {

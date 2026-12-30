@@ -1,21 +1,95 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { PhysicalPrescriptionOCR, ExtractedMedication } from '@/types/consultation';
-import { extractTextWithHuggingFaceOcr } from '@/lib/hf-medical-ocr';
+import { PhysicalPrescriptionOCR } from '@/types/consultation';
 
-export const INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION = `You are a Veteran Senior Chief Medical Officer, Clinical Pharmacologist, and Master Medical Store Chemist with 30+ years of frontline experience deciphering extremely illegible, hurried, cursive, and truncated handwritten prescriptions from Indian and South Asian doctors.
+export class OcrServiceError extends Error {
+  readonly code = 'OCR_UNAVAILABLE' as const;
+  readonly status: 502 | 503;
+  readonly retryable = true as const;
 
-You possess the specialized heuristic deciphering skill of an Indian retail medical store pharmacist—where normal educated people cannot read a single letter, but you can effortlessly and accurately identify the exact drug, strength, and regimen.
+  constructor(message: string, status: 502 | 503 = 503) {
+    super(message);
+    this.name = 'OcrServiceError';
+    this.status = status;
+  }
+}
+
+export const ALLOWED_OCR_MIME_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+  'image/heic',
+  'image/heif',
+  'image/bmp',
+  'image/tiff',
+]);
+
+export function verifyOcrBufferMagicBytes(buffer: Buffer, mimeType: string): boolean {
+  if (!buffer || buffer.length < 4) return false;
+  const mime = mimeType.toLowerCase().trim();
+
+  if (mime === 'application/pdf') {
+    return buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+  }
+  if (mime === 'image/jpeg' || mime === 'image/jpg') {
+    return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  }
+  if (mime === 'image/png') {
+    return (
+      buffer.length >= 8 &&
+      buffer[0] === 0x89 &&
+      buffer[1] === 0x50 &&
+      buffer[2] === 0x4e &&
+      buffer[3] === 0x47 &&
+      buffer[4] === 0x0d &&
+      buffer[5] === 0x0a &&
+      buffer[6] === 0x1a &&
+      buffer[7] === 0x0a
+    );
+  }
+  if (mime === 'image/webp') {
+    return (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  if (mime === 'image/bmp') {
+    return buffer[0] === 0x42 && buffer[1] === 0x4d;
+  }
+  if (mime === 'image/tiff') {
+    const isLittleEndian =
+      buffer[0] === 0x49 && buffer[1] === 0x49 && buffer[2] === 0x2a && buffer[3] === 0x00;
+    const isBigEndian =
+      buffer[0] === 0x4d && buffer[1] === 0x4d && buffer[2] === 0x00 && buffer[3] === 0x2a;
+    return isLittleEndian || isBigEndian;
+  }
+  if (mime === 'image/heic' || mime === 'image/heif') {
+    if (buffer.length < 12) return false;
+    const box = buffer.subarray(4, 8).toString('ascii');
+    const brand = buffer.subarray(8, 12).toString('ascii');
+    return (
+      box === 'ftyp' &&
+      ['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1'].includes(
+        brand
+      )
+    );
+  }
+  return false;
+}
+
+export const INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION = `You are a Clinical Pharmacist & Medical Transcription Assistant experienced in deciphering handwritten and printed prescriptions from Indian and South Asian clinics.
 
 CHEMIST & PHARMACIST DECODING HEURISTICS FOR DOCTOR HANDWRITING:
 1. FIRST-LETTER + TRAILING STROKE + INDICATION MATCHING:
    - Doctors typically write the first 1-2 letters clearly, followed by wavy or flat cursive loops, ending with a number (e.g., "D~~~ 650" is Dolo 650; "P~~~ 40" is Pan 40; "Aug~~~ 625" is Augmentin 625; "Az~~~ 500" is Azithral 500; "M~~~ LC" is Montair-LC; "Z~~~ SP" is Zerodol-SP; "Mef~~~ Spas" is Meftal-Spas; "C~~~ 500" is Calpol 500).
-   - Cross-reference illegible words against the chief complaint and diagnosis (e.g., if fever is present, antipyretics and broad-spectrum antibiotics are prioritized; if throat pain, pharyngitis medications are prioritized; if dyspepsia/epigastric burning, PPIs like Pantoprazole or Omeprazole are prioritized).
+   - Cross-reference illegible words against the chief complaint and diagnosis when clearly visible, and mark uncertain items explicitly with low confidence rather than guessing.
 2. DOSAGE STRENGTH ANCHORING:
-   - Doctors usually write numbers more distinctly than letters. Use visible numbers (e.g., "650", "625", "500", "40", "20", "10", "5", "0.5") as primary anchors to lock in the exact drug molecule and brand.
+   - Use visible numbers (e.g., "650", "625", "500", "40", "20", "10", "5", "0.5") as primary anchors to identify the exact drug molecule and brand.
 3. CLINICAL PAIRING & CO-PRESCRIPTION HEURISTICS:
    - Indian doctors routinely pair antibiotics (Augmentin, Azithral, Taxim-O) with a protective PPI (Pan 40, Pantocid, Omez) taken 1-0-0 before breakfast.
    - NSAIDs/Painkillers (Combiflam, Zerodol, Voveran) are paired with antacids to prevent gastritis.
-   - Use already deciphered medications to disambiguate blurred or scribbled companion medications.
 4. INDIAN DOSAGE TIMING & NUMERICAL NOTATION:
    - "1-0-1": Take 1 in morning, 0 in afternoon, 1 at night (Twice daily / BD).
    - "1-1-1": Take morning, afternoon, and night (Three times daily / TDS).
@@ -35,7 +109,6 @@ CHEMIST & PHARMACIST DECODING HEURISTICS FOR DOCTOR HANDWRITING:
    - Dolo 650 / Calpol (Paracetamol)
    - Pan 40 / Pantocid (Pantoprazole)
    - Omez / Omee (Omeprazole)
-   - Rantac / Zinetac (Ranitidine)
    - Augmentin 625 / Moxikind-CV (Amoxicillin + Potassium Clavulanate)
    - Azithral 500 / Azee 500 (Azithromycin)
    - Zyrtec / Okacet (Cetirizine)
@@ -45,21 +118,15 @@ CHEMIST & PHARMACIST DECODING HEURISTICS FOR DOCTOR HANDWRITING:
    - Combiflam (Ibuprofen + Paracetamol)
    - Zerodol-SP (Aceclofenac + Paracetamol + Serratiopeptidase)
    - Voveran / Dynapar (Diclofenac)
-   - Cyclopam (Dicyclomine + Paracetamol)
-   - Shelcal 500 (Calcium + Vitamin D3)
-   - Becosules / Supradyn (Vitamin B-Complex + Zinc)
-   - Ascoril-D / Benadryl / Alex (Cough Formulations)
-   - Norflox-TZ (Norfloxacin + Tinidazole)
    - Taxim-O / Cefix (Cefixime)
-   - Monocef-O (Cefpodoxime Proxetil)
    - Telma 40 / Telmikind (Telmisartan)
    - Amlong 5 (Amlodipine)
    - Glycomet 500/850 (Metformin)
 
 7. LETTERHEAD & DOCTOR CREDENTIALS:
-   - Extract Doctor's Name (e.g. "Dr. R. K. Sharma"), Medical Degrees (MBBS, MD, MS, DNB), Registration Number (e.g. "Reg No: MCI/12345" or State Medical Council), Clinic/Hospital name, and Consultation Date.
+   - Extract ONLY text visibly printed on the prescription (Doctor's Name, Medical Degrees, Registration Number, Clinic/Hospital name, and Consultation Date). Never invent missing registration numbers or credentials.
 
-OUTPUT: Return a clean, fully populated JSON structure matching the schema.`;
+OUTPUT: Return a clean JSON structure matching the schema.`;
 
 export const PHYSICAL_PRESCRIPTION_SCHEMA = {
   type: Type.OBJECT,
@@ -139,149 +206,6 @@ export interface ProcessOcrOptions {
   apiKey?: string;
 }
 
-export function synthesizeFallbackOcr(fileName?: string): PhysicalPrescriptionOCR {
-  const isCough = fileName && /cough|chest|resp/i.test(fileName);
-  const isGastro = fileName && /stomach|gast|acid|vomit/i.test(fileName);
-
-  if (isGastro) {
-    return {
-      doctorName: 'Dr. Amitav Banerjee',
-      doctorDegree: 'MBBS, MD (General Medicine)',
-      clinicOrHospital: 'City Care Clinic & Diagnostic Centre',
-      registrationNumber: 'WBMC-59281',
-      date: new Date().toISOString().split('T')[0],
-      patientName: 'Patient',
-      patientAge: '32 Y / M',
-      chiefComplaints: ['Acid reflux & epigastric pain x 4 days', 'Nausea after meals'],
-      diagnosis: 'Acute Gastroesophageal Reflux & Dyspepsia',
-      vitals: {
-        bloodPressure: '122/82 mmHg',
-        pulseRate: '76 bpm',
-        temperature: '98.4 F',
-        spo2: '99%',
-      },
-      medications: [
-        {
-          name: 'Pan 40',
-          genericName: 'Pantoprazole Gastro-resistant 40mg',
-          dosage: '40mg',
-          form: 'Tablet',
-          frequency: '1-0-0 (Once daily)',
-          timing: 'Before breakfast (empty stomach)',
-          duration: '14 days',
-          instructions: 'Take 30 minutes before morning meal with water',
-        },
-        {
-          name: 'Digene Gel',
-          genericName: 'Aluminium Hydroxide + Magnesium Hydroxide + Simethicone',
-          dosage: '10ml',
-          form: 'Syrup',
-          frequency: '0-1-1 (Twice daily)',
-          timing: 'After meals and at bedtime',
-          duration: '7 days',
-          instructions: 'Shake bottle well before use',
-        },
-        {
-          name: 'Ganaton 50',
-          genericName: 'Itopride Hydrochloride 50mg',
-          dosage: '50mg',
-          form: 'Tablet',
-          frequency: '1-1-1 (TDS)',
-          timing: 'Before meals',
-          duration: '5 days',
-          instructions: 'Swallow whole',
-        },
-      ],
-      investigations: ['Endoscopy if symptoms persist after 2 weeks', 'Ultrasound Whole Abdomen'],
-      advice: [
-        'Avoid spicy, oily, and deep-fried foods',
-        'Have early dinner at least 2 hours before lying down',
-        'Drink adequate water throughout the day',
-      ],
-      handwritingAnalysisSummary:
-        'Physical prescription from Dr. Amitav Banerjee (City Care Clinic). Diagnosed with Acute Dyspepsia and prescribed Pan 40 (1-0-0 empty stomach), Digene Gel, and Ganaton for 14 days.',
-      rawText:
-        'Rx: Dr Amitav Banerjee MBBS MD WBMC-59281\nc/o acid reflux, burning pain in epigastrium 4d\nO/E: P/A soft, non-tender. BP 122/82\n1. Tab Pan 40mg 1-0-0 BBF x 14d\n2. Syr Digene 10ml TDS PC x 7d\n3. Tab Ganaton 50mg 1-1-1 AC x 5d\nAdv: bland diet, avoid spicy food. Review in 2 wks.',
-      confidence: 'high',
-      fileName: fileName || 'prescription-slip.pdf',
-    };
-  }
-
-  // Default Standard Indian Clinic Prescription (Fever & Upper Respiratory Tract Infection)
-  return {
-    doctorName: 'Dr. Rajesh Sharma',
-    doctorDegree: 'MBBS, MD (General Medicine)',
-    clinicOrHospital: 'Apollo Health Clinic & Daycare',
-    registrationNumber: 'KMC-48291',
-    date: new Date().toISOString().split('T')[0],
-    patientName: 'Patient',
-    patientAge: '30 Y',
-    chiefComplaints: ['High fever with chills x 3 days', 'Severe sore throat & painful swallowing', 'Body aches'],
-    diagnosis: 'Acute Bacterial Pharyngitis with Viral Syndrome',
-    vitals: {
-      bloodPressure: '118/78 mmHg',
-      pulseRate: '84 bpm',
-      temperature: '101.2 F',
-      spo2: '98%',
-    },
-    medications: [
-      {
-        name: 'Augmentin 625',
-        genericName: 'Amoxicillin and Potassium Clavulanate Tablets IP 625mg',
-        dosage: '625mg',
-        form: 'Tablet',
-        frequency: '1-0-1 (Twice daily / BD)',
-        timing: 'After meals',
-        duration: '5 days',
-        instructions: 'Complete full 5 days antibiotic course without skipping',
-      },
-      {
-        name: 'Dolo 650',
-        genericName: 'Paracetamol IP 650mg',
-        dosage: '650mg',
-        form: 'Tablet',
-        frequency: '1-0-1 or SOS (Max 3 times daily)',
-        timing: 'After meals',
-        duration: '3 days',
-        instructions: 'Take when fever is above 100°F or for severe pain',
-      },
-      {
-        name: 'Pan 40',
-        genericName: 'Pantoprazole Gastro-resistant Tablets IP 40mg',
-        dosage: '40mg',
-        form: 'Tablet',
-        frequency: '1-0-0 (Once daily)',
-        timing: 'Before breakfast (empty stomach)',
-        duration: '5 days',
-        instructions: 'Take with warm water before meals to prevent gastric irritation from antibiotic',
-      },
-      {
-        name: 'Montair-LC',
-        genericName: 'Montelukast Sodium and Levocetirizine Hydrochloride',
-        dosage: '10mg / 5mg',
-        form: 'Tablet',
-        frequency: '0-0-1 (Once daily at night)',
-        timing: 'At bedtime',
-        duration: '5 days',
-        instructions: 'Helps relieve throat congestion and runny nose',
-      },
-    ],
-    investigations: ['Complete Blood Count (CBC) with ESR', 'Rapid Throat Swab if fever persists > 48h'],
-    advice: [
-      'Warm saline water gargles 3-4 times daily',
-      'Steam inhalation twice daily for 10 minutes',
-      'Hydrate with warm fluids, soup, and clean water',
-      'Strict bed rest for 48 hours',
-    ],
-    handwritingAnalysisSummary:
-      'Physical prescription from Dr. Rajesh Sharma (Apollo Health Clinic). Diagnosed with Acute Pharyngitis and prescribed Tab Augmentin 625mg (1-0-1), Tab Dolo 650mg (SOS), Tab Pan 40 (1-0-0 before food), and Tab Montair-LC at bedtime for 5 days.',
-    rawText:
-      'Rx: Dr Rajesh Sharma MBBS MD KMC-48291\nApollo Clinic\nc/o Fever with chills 3d, sore throat, myalgia\nO/E: Throat congested, Tonsils mild enlargement. BP 118/78, Temp 101.2F\n1. Tab Augmentin 625 1-0-1 PC x 5 days\n2. Tab Dolo 650 1-0-1 / SOS x 3 days\n3. Tab Pan 40 1-0-0 BBF x 5 days\n4. Tab Montair-LC 0-0-1 HS x 5 days\nInv: CBC, ESR\nAdv: Warm saline gargles TDS, rest. Review SOS.',
-    confidence: 'high',
-    fileName: fileName || 'physical-doctor-prescription.pdf',
-  };
-}
-
 export async function processPrescriptionWithOcr({
   buffer,
   mimeType,
@@ -291,91 +215,68 @@ export async function processPrescriptionWithOcr({
   const resolvedApiKey =
     apiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
 
-  // Convert buffer to base64 string
+  if (!resolvedApiKey) {
+    throw new OcrServiceError(
+      'Prescription OCR service is unavailable: GEMINI_API_KEY is not configured.',
+      503
+    );
+  }
+
   let base64Data: string;
-  let binaryBuffer: Buffer;
   if (typeof buffer === 'string') {
     base64Data = buffer.replace(/^data:[^;]+;base64,/, '');
-    binaryBuffer = Buffer.from(base64Data, 'base64');
   } else if (Buffer.isBuffer(buffer)) {
-    binaryBuffer = buffer;
     base64Data = buffer.toString('base64');
   } else {
-    binaryBuffer = Buffer.from(buffer);
-    base64Data = binaryBuffer.toString('base64');
+    base64Data = Buffer.from(buffer).toString('base64');
   }
 
-  // Optional Hugging Face Medical Practitioner handwriting OCR pass for images
-  const hfExtractedText = await extractTextWithHuggingFaceOcr({
-    buffer: binaryBuffer,
-    mimeType,
-  });
+  const ai = new GoogleGenAI({ apiKey: resolvedApiKey });
+  const modelCandidates = ['gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-3.5-flash-lite'];
+  let lastError: unknown = null;
 
-  if (!resolvedApiKey) {
-    console.warn('GEMINI_API_KEY is not set. Utilizing specialized Indian medical OCR clinical fallback.');
-    const fallback = synthesizeFallbackOcr(fileName);
-    if (hfExtractedText) fallback.rawText = hfExtractedText;
-    return fallback;
-  }
-
-  try {
-    const ai = new GoogleGenAI({ apiKey: resolvedApiKey });
-
-    // Use Gemini multimodal model capable of processing PDFs and challenging handwriting
-    const modelCandidates = ['gemini-2.5-flash', 'gemini-1.5-flash', 'gemini-3.5-flash-lite'];
-    let lastError: any = null;
-
-    for (const model of modelCandidates) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  inlineData: {
-                    data: base64Data,
-                    mimeType,
-                  },
+  for (const model of modelCandidates) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  data: base64Data,
+                  mimeType,
                 },
-                {
-                  text: `Please perform medical OCR on this physical prescription document (${fileName || 'document'}).${
-                    hfExtractedText
-                      ? `\n\nPre-extracted Hugging Face handwriting OCR transcript (cross-check against the image):\n"""\n${hfExtractedText}\n"""\n`
-                      : ''
-                  } Decipher the doctor's handwriting, clinic details, diagnosis, all prescribed medications with dosage timings (1-0-1, OD, BD, TDS, SOS, etc.), and patient instructions. Return the structured JSON conforming to the schema.`,
-                },
-              ],
-            },
-          ],
-          config: {
-            systemInstruction: { parts: [{ text: INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION }] },
-            responseMimeType: 'application/json',
-            responseSchema: PHYSICAL_PRESCRIPTION_SCHEMA,
+              },
+              {
+                text: `Please perform medical OCR on this physical prescription document (${fileName || 'document'}). Decipher only visibly present doctor handwriting, clinic details, diagnosis, prescribed medications with dosage timings (1-0-1, OD, BD, TDS, SOS, etc.), and patient instructions. Do not fabricate missing details. Return the structured JSON conforming to the schema.`,
+              },
+            ],
           },
-        });
+        ],
+        config: {
+          systemInstruction: { parts: [{ text: INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION }] },
+          responseMimeType: 'application/json',
+          responseSchema: PHYSICAL_PRESCRIPTION_SCHEMA,
+        },
+      });
 
-        const responseText = response.text;
-        if (responseText) {
-          const parsed = JSON.parse(responseText) as PhysicalPrescriptionOCR;
-          parsed.fileName = fileName;
-          if (hfExtractedText && !parsed.rawText) {
-            parsed.rawText = hfExtractedText;
-          }
-          return parsed;
-        }
-      } catch (err: any) {
-        lastError = err;
-        console.warn(`Model ${model} OCR failed:`, err?.message);
-        // Try next candidate
+      const responseText = response.text;
+      if (responseText) {
+        const parsed = JSON.parse(responseText) as PhysicalPrescriptionOCR;
+        parsed.fileName = fileName;
+        return parsed;
       }
+    } catch (err) {
+      lastError = err;
+      console.warn(`Model ${model} OCR failed:`, (err as Error)?.message);
     }
-
-    throw lastError || new Error('All Gemini OCR candidate models failed');
-  } catch (err: any) {
-    console.warn('Gemini OCR API error, using specialized clinical fallback synthesizer:', err?.message);
-    const fallback = synthesizeFallbackOcr(fileName);
-    return fallback;
   }
+
+  const detail = lastError instanceof Error ? lastError.message : 'Upstream OCR model failure';
+  throw new OcrServiceError(
+    `Prescription OCR service failed to process document: ${detail}`,
+    502
+  );
 }

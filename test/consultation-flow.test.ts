@@ -1,4 +1,5 @@
 import { test, expect, describe } from 'bun:test';
+import { NextRequest } from 'next/server';
 import {
   DEFAULT_DOCTOR_SYSTEM_INSTRUCTION,
   DEFAULT_DOCTOR_VOICE,
@@ -13,10 +14,11 @@ import {
   getSimulatedGreeting,
   shouldAutoTriggerRx,
 } from '../lib/constants';
-import { synthesizeFallbackPrescription } from '../lib/prescription-fallback';
+import { POST as generatePrescriptionPost } from '../app/api/generate-prescription/route';
+import { createTestAuthHeader } from '../lib/auth';
 
-describe('Doctor Consultation Flow & Protocol Guidelines', () => {
-  test('DEFAULT_DOCTOR_VOICE is configured to mature male doctor (Charon)', () => {
+describe('Doctor Consultation Flow & Phase-0 Safety Guidelines', () => {
+  test('DEFAULT_DOCTOR_VOICE is configured to Charon', () => {
     expect(DEFAULT_DOCTOR_VOICE).toBe('Charon');
     const charonVoice = AVAILABLE_VOICES.find((v) => v.id === 'Charon');
     expect(charonVoice).toBeDefined();
@@ -29,31 +31,31 @@ describe('Doctor Consultation Flow & Protocol Guidelines', () => {
     expect(INACTIVITY_WARNING_SECONDS).toBeLessThan(INACTIVITY_TIMEOUT_SECONDS);
   });
 
-  test('DEFAULT_DOCTOR_SYSTEM_INSTRUCTION contains name/age greeting prompt requirement', () => {
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain('Dr. DoctoMPT');
+  test('DEFAULT_DOCTOR_SYSTEM_INSTRUCTION uses transparent AI Clinical Assistant identity and 4 triage tiers', () => {
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain('AI Clinical Pre-Consultation Assistant');
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('licensed physician');
     expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('name and age');
+
+    // Zero physician impersonation or anti-disclaimer rules
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).not.toContain("NEVER say 'I am an AI'");
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).not.toContain('YOU ARE their attending physician');
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).not.toContain('NEVER recite or speak disclaimers');
+
+    // Four structured triage urgency tiers
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain('Self-Care');
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain('Schedule GP within 48h');
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain('Urgent Clinic Today');
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain('Emergency 112/ER Immediately');
   });
 
-  test('DEFAULT_DOCTOR_SYSTEM_INSTRUCTION enforces mandatory physical doctor triage inquiry', () => {
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain('PHYSICAL DOCTOR CONSULTATION');
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('physical doctor');
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('prescription upload');
-  });
-
-  test('DEFAULT_DOCTOR_SYSTEM_INSTRUCTION enforces mandatory laboratory tests inquiry & ordering', () => {
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain('LABORATORY TESTS & DIAGNOSTIC REPORTS');
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('blood tests');
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('recommended diagnostic tests');
-  });
-
-  test('DEFAULT_DOCTOR_SYSTEM_INSTRUCTION contains explicit wrap-up questions and Rx offer', () => {
-    // 1. Must ask for other symptoms / health issues
+  test('DEFAULT_DOCTOR_SYSTEM_INSTRUCTION covers previous prescriptions, lab reports, and draft wrap-up', () => {
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('physical prescription');
+    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('laboratory test reports');
     expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain(
       "Do you have any other symptoms or health issues you'd like to discuss?"
     );
-    // 2. Must ask if patient wants the prescription prepared
     expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain(
-      'Would you like me to prepare your medical prescription now?'
+      'Would you like me to prepare your draft clinical summary for physician review now?'
     );
   });
 
@@ -64,7 +66,7 @@ describe('Doctor Consultation Flow & Protocol Guidelines', () => {
   test('CONSULTATION_LANGUAGES has exactly 4 options with required labels', () => {
     expect(CONSULTATION_LANGUAGES.length).toBe(4);
     const labels = CONSULTATION_LANGUAGES.map((l) => l.label);
-    expect(labels).toContain('Doctor will understand');
+    expect(labels).toContain('Auto-detect language');
     expect(labels).toContain('English');
     expect(labels).toContain('Hinglish');
     expect(labels).toContain('Benglish');
@@ -88,45 +90,42 @@ describe('Doctor Consultation Flow & Protocol Guidelines', () => {
   });
 
   test('buildSystemInstructionWithLanguage correctly appends and replaces directives without duplicates', () => {
-    const base = 'You are Dr. DoctoMPT.';
+    const base = 'You are an AI Clinical Pre-Consultation Assistant.';
     const withHinglish = buildSystemInstructionWithLanguage(base, 'hinglish');
-    expect(withHinglish).toContain('You are Dr. DoctoMPT.');
+    expect(withHinglish).toContain(base);
     expect(withHinglish).toContain('Hinglish');
 
-    // Switch to Benglish — previous Hinglish directive must be replaced, not stacked
     const withBenglish = buildSystemInstructionWithLanguage(withHinglish, 'benglish');
-    expect(withBenglish).toContain('You are Dr. DoctoMPT.');
+    expect(withBenglish).toContain(base);
     expect(withBenglish).toContain('Benglish');
     expect(withBenglish).not.toContain('Hinglish');
   });
 
   describe('Greeting Prompts & Simulated Intro in All 4 Languages', () => {
-    test('getGreetingPrompt targets correct language and asks language comfort first', () => {
-      expect(getGreetingPrompt('hinglish')).toContain('Hinglish');
-      expect(getGreetingPrompt('hinglish').toLowerCase()).toContain('hindi, bengali, or english');
-      expect(getGreetingPrompt('benglish')).toContain('Benglish');
-      expect(getGreetingPrompt('en')).toContain('clear English');
+    test('getGreetingPrompt transparently identifies AI Clinical Pre-Consultation Assistant', () => {
+      expect(getGreetingPrompt('hinglish')).toContain('AI Clinical Pre-Consultation Assistant');
+      expect(getGreetingPrompt('benglish')).toContain('AI Clinical Pre-Consultation Assistant');
+      expect(getGreetingPrompt('en')).toContain('AI Clinical Pre-Consultation Assistant');
       expect(getGreetingPrompt('auto')).toContain('name and age');
     });
 
-    test('getSimulatedGreeting returns language-appropriate introductory phrases asking language comfort', () => {
+    test('getSimulatedGreeting returns language-appropriate introductory phrases without claiming to be a doctor', () => {
       const hinglishSim = getSimulatedGreeting('hinglish');
       expect(hinglishSim).toContain('Namaste');
-      expect(hinglishSim).toContain('Dr. DoctoMPT');
-      expect(hinglishSim).toContain('Hindi, Bengali, ya English');
+      expect(hinglishSim).toContain('AI Clinical Pre-Consultation Assistant');
       expect(hinglishSim).toContain('naam aur age');
 
       const benglishSim = getSimulatedGreeting('benglish');
       expect(benglishSim).toContain('Nomoshkar');
-      expect(benglishSim).toContain('Dr. DoctoMPT');
-      expect(benglishSim).toContain('naam ebong boyosh');
+      expect(benglishSim).toContain('AI Clinical Pre-Consultation Assistant');
+      expect(benglishSim).toContain('naam o boyosh');
 
       const enSim = getSimulatedGreeting('en');
-      expect(enSim).toContain('Hello, I am Dr. DoctoMPT');
-      expect(enSim).toContain('name and age');
+      expect(enSim).toContain('AI Clinical Pre-Consultation Assistant');
+      expect(enSim).toContain('not a licensed doctor');
 
       const autoSim = getSimulatedGreeting('auto');
-      expect(autoSim).toContain('Dr. DoctoMPT');
+      expect(autoSim).toContain('AI Clinical Pre-Consultation Assistant');
     });
   });
 
@@ -142,153 +141,13 @@ describe('Doctor Consultation Flow & Protocol Guidelines', () => {
       expect(shouldAutoTriggerRx(transcript)).toBe(true);
     });
 
-    test('triggers when patient confirms with sure / please do / okay', () => {
-      expect(
-        shouldAutoTriggerRx([
-          {
-            role: 'doctor',
-            text: 'Do you need the prescription now?',
-          },
-          { role: 'patient', text: 'Sure, please do!' },
-        ])
-      ).toBe(true);
-
-      expect(
-        shouldAutoTriggerRx([
-          {
-            role: 'doctor',
-            text: 'Shall I prepare your prescription?',
-          },
-          { role: 'patient', text: 'Yes doctor, thank you.' },
-        ])
-      ).toBe(true);
-    });
-
-    test('triggers with Hinglish affirmations (haan, haanji, theek hai, bilkul)', () => {
-      expect(
-        shouldAutoTriggerRx([
-          {
-            role: 'doctor',
-            text: 'Would you like me to prepare your medical prescription now?',
-          },
-          { role: 'patient', text: 'Haanji please doctor, bana dijiye' },
-        ])
-      ).toBe(true);
-
-      expect(
-        shouldAutoTriggerRx([
-          {
-            role: 'doctor',
-            text: 'Kya main aapka prescription prepare kar doon?',
-          },
-          { role: 'patient', text: 'Haan please' },
-        ])
-      ).toBe(true);
-
-      expect(
-        shouldAutoTriggerRx([
-          {
-            role: 'doctor',
-            text: 'Kya aapko prescription chahiye?',
-          },
-          { role: 'patient', text: 'Bilkul' },
-        ])
-      ).toBe(true);
-
-      // Colloquial Indian Hindi / Devanagari affirmations from real consultation
-      expect(
-        shouldAutoTriggerRx([
-          {
-            role: 'doctor',
-            text: 'Thik hai, kya aap chahte hain ki main aapka medical prescription abhi prepare kar do?',
-          },
-          { role: 'patient', text: 'हाँ बना दो भाई जल्दी जल्दी बना दो।' },
-        ])
-      ).toBe(true);
-
-      expect(
-        shouldAutoTriggerRx([
-          {
-            role: 'doctor',
-            text: 'Kya main aapka prescription ready kar doon?',
-          },
-          { role: 'patient', text: 'हांजी तैयार कर दीजिए' },
-        ])
-      ).toBe(true);
-    });
-
-    test('triggers with Benglish affirmations (thik ache, hae, nishchoi, Bengali script)', () => {
-      expect(
-        shouldAutoTriggerRx([
-          {
-            role: 'doctor',
-            text: 'Apni ki chan ami apnar medical prescription ta ekhon prepare kori?',
-          },
-          { role: 'patient', text: 'Thik ache please' },
-        ])
-      ).toBe(true);
-
-      expect(
-        shouldAutoTriggerRx([
-          {
-            role: 'doctor',
-            text: 'Apnar ki prescription lagbe?',
-          },
-          { role: 'patient', text: 'হ্যাঁ বানিয়ে দিন' },
-        ])
-      ).toBe(true);
-    });
-
-    test('triggers when patient directly requests prescription generation', () => {
-      const transcript = [
-        { role: 'doctor' as const, text: 'Take Dolo 650 twice a day.' },
-        {
-          role: 'patient' as const,
-          text: 'Please make the prescription and download it in pdf.',
-        },
-      ];
-      expect(shouldAutoTriggerRx(transcript)).toBe(true);
-    });
-
-    test('triggers when doctor confirms prescription is being prepared', () => {
-      const transcript = [
-        { role: 'patient' as const, text: 'I am all done.' },
-        {
-          role: 'doctor' as const,
-          text: 'Certainly! I am preparing and downloading your medical prescription right now.',
-        },
-      ];
-      expect(shouldAutoTriggerRx(transcript)).toBe(true);
-    });
-
-    test('handles lookback when doctor offered prescription 2 turns ago', () => {
+    test('does NOT trigger when patient declines', () => {
       const transcript = [
         {
           role: 'doctor' as const,
-          text: 'Would you like me to prepare your medical prescription now?',
+          text: 'Would you like me to prepare your draft clinical summary now?',
         },
-        { role: 'patient' as const, text: 'One second' },
-        { role: 'doctor' as const, text: 'Take your time.' },
-        { role: 'patient' as const, text: 'Yes please, generate it.' },
-      ];
-      expect(shouldAutoTriggerRx(transcript)).toBe(true);
-    });
-
-    test('does NOT trigger when patient says yes to general clinical question', () => {
-      const transcript = [
-        { role: 'doctor' as const, text: 'Have you had a high fever for two days?' },
-        { role: 'patient' as const, text: 'Yes, around 101 degrees.' },
-      ];
-      expect(shouldAutoTriggerRx(transcript)).toBe(false);
-    });
-
-    test('does NOT trigger when doctor asks for other symptoms and patient says no', () => {
-      const transcript = [
-        {
-          role: 'doctor' as const,
-          text: "Do you have any other symptoms or health issues you'd like to discuss?",
-        },
-        { role: 'patient' as const, text: 'No, nothing else doctor.' },
+        { role: 'patient' as const, text: 'No, not now.' },
       ];
       expect(shouldAutoTriggerRx(transcript)).toBe(false);
     });
@@ -299,23 +158,38 @@ describe('Doctor Consultation Flow & Protocol Guidelines', () => {
     });
   });
 
-  describe('Fallback Clinical Prescription Synthesizer', () => {
-    test('synthesizes prescription in strictly English with recommended diagnostic tests', () => {
-      const transcript = [
-        { role: 'doctor' as const, text: 'Hello, what symptoms are you having?' },
-        { role: 'patient' as const, text: 'I have a high fever and bad cough for 3 days.' },
-      ];
-      const rx = synthesizeFallbackPrescription(transcript, 'Alex', '28 years');
+  describe('POST /api/generate-prescription non-fallback honesty', () => {
+    test('returns 503 with PRESCRIPTION_SERVICE_UNAVAILABLE when GEMINI_API_KEY is missing (no silent fake fallback)', async () => {
+      const prevKey = process.env.GEMINI_API_KEY;
+      const prevGoogleKey = process.env.GOOGLE_API_KEY;
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.GOOGLE_API_KEY;
 
-      expect(rx.patientName).toBe('Alex');
-      expect(rx.chiefComplaint.toLowerCase()).toContain('fever');
-      expect(rx.medications.length).toBeGreaterThan(1);
-      expect(Array.isArray(rx.recommendedTests)).toBe(true);
-      expect(rx.recommendedTests!.length).toBeGreaterThan(0);
-      expect(rx.recommendedTests![0]).toContain('CBC');
-      expect(rx.assessmentNotes).toContain('acute symptoms');
-      expect(rx.advice.length).toBeGreaterThan(2);
-      expect(rx.followUp).toBeDefined();
+      try {
+        const req = new NextRequest('http://localhost:3000/api/generate-prescription', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...createTestAuthHeader({ role: 'patient', userId: 'pat-alex', patientId: 'pat-alex' }),
+          },
+          body: JSON.stringify({
+            transcript: [
+              { role: 'doctor', text: 'How can I help?' },
+              { role: 'patient', text: 'I have fever for 2 days.' },
+            ],
+            patientName: 'Alex',
+          }),
+        });
+
+        const res = await generatePrescriptionPost(req);
+        expect(res.status).toBe(503);
+        const data = await res.json();
+        expect(data.code).toBe('PRESCRIPTION_SERVICE_UNAVAILABLE');
+        expect(data.retryable).toBe(true);
+      } finally {
+        if (prevKey) process.env.GEMINI_API_KEY = prevKey;
+        if (prevGoogleKey) process.env.GOOGLE_API_KEY = prevGoogleKey;
+      }
     });
   });
 });

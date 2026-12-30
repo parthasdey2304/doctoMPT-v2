@@ -13,6 +13,23 @@ import {
   getSimulatedGreeting,
 } from '@/lib/constants';
 import { formatErrorMessage } from '@/lib/error-utils';
+import type {
+  Citation,
+  ClinicalDraft,
+  Encounter,
+  PatientContext,
+  SafetyAlert,
+  TriageTier,
+} from '@/lib/schemas/clinical-core';
+
+export interface ClinicalTurnResponseState {
+  encounter: Encounter;
+  responseText: string;
+  triageTier: TriageTier;
+  safetyAlerts: SafetyAlert[];
+  citations: Citation[];
+  clinicalDraft?: ClinicalDraft | null;
+}
 
 interface UseGeminiLiveOptions {
   customSystemInstruction?: string;
@@ -20,6 +37,10 @@ interface UseGeminiLiveOptions {
   customApiKey?: string;
   audioDeviceId?: string;
   consultationLanguage?: ConsultationLanguage;
+  patientId?: string;
+  encounterId?: string;
+  patientContext?: PatientContext;
+  onClinicalTurnResult?: (result: ClinicalTurnResponseState) => void;
 }
 
 export function useGeminiLive({
@@ -28,6 +49,10 @@ export function useGeminiLive({
   customApiKey = '',
   audioDeviceId = '',
   consultationLanguage = DEFAULT_CONSULTATION_LANGUAGE,
+  patientId,
+  encounterId,
+  patientContext,
+  onClinicalTurnResult,
 }: UseGeminiLiveOptions = {}) {
   const [isConnected, setIsConnected] = useState(false);
   const [isConnecting, setIsConnecting] = useState(false);
@@ -445,30 +470,28 @@ export function useGeminiLive({
         httpOptions: { apiVersion: 'v1alpha' },
       });
 
-      // 4. Pre-fetch Clinic EMR Database History so Dr. DoctoMPT accesses past records for returning patients (e.g. Alex)
+      // 4. Pre-fetch Clinic Clinical Core EMR History for returning patients
       let databaseHistoryContext = '';
       try {
-        const histRes = await fetch('/api/save-consultation');
+        const histRes = await fetch('/api/clinical-core/encounters?limit=5');
         if (histRes.ok) {
           const histData = await histRes.json();
-          if (Array.isArray(histData.consultations) && histData.consultations.length > 0) {
-            const recordsSummary = histData.consultations
+          const encounters = Array.isArray(histData.encounters) ? histData.encounters : [];
+          if (encounters.length > 0) {
+            const recordsSummary = encounters
               .slice(0, 5)
-              .map((c: any) => {
-                const rxMeds = c.prescription?.medications
-                  ? c.prescription.medications.map((m: any) => `${m.brandName || m.name} (${m.dosage || ''})`).join(', ')
+              .map((enc: Encounter) => {
+                const draft = enc.clinicalDraft;
+                const rxMeds = draft?.medications
+                  ? draft.medications.map((m) => `${m.brandName} (${m.dosage || ''})`).join(', ')
                   : 'None';
-                const rxTests = c.prescription?.recommendedTests
-                  ? c.prescription.recommendedTests.join(', ')
+                const rxTests = draft?.recommendedTests
+                  ? draft.recommendedTests.join(', ')
                   : 'None';
-                return `- Patient: "${c.patientName}" (Age: ${c.patientAge}), Date: ${c.createdAt?.split('T')[0] || 'Previous'}. Chief Complaint: ${c.chiefComplaint || c.primaryCondition}. Clinical Diagnosis: ${c.clinicalImpression || c.doctorNotes || 'Assessed'}. Prescribed Regimen: [${rxMeds}]. Tests Ordered: [${rxTests}].`;
+                return `- Patient: "${enc.patientContext.displayName || 'Unknown'}" (Age: ${enc.patientContext.ageYears ?? 'Unknown'}), Date: ${enc.createdAt?.split('T')[0] || 'Previous'}. Chief Complaint: ${draft?.chiefComplaint || 'General Consultation'}. Impression: ${draft?.clinicalImpression || 'Assessed'}. Draft Medications: [${rxMeds}]. Tests: [${rxTests}].`;
               })
               .join('\n');
-            databaseHistoryContext = `\n\n[CLINIC ELECTRONIC HEALTH RECORDS (EHR) DATABASE]:
-The clinic database has recorded the following past patient consultations:
-${recordsSummary}
-
-RETURNING PATIENT ACCESS RULE: When a patient identifies themselves (e.g. Alex) or states that they have consulted with you before or visited the clinic a week or two ago, immediately recognize them! Actively reference their previous diagnosis, earlier medications, and test results from the database above. Inquire warmly about their progress and whether their earlier symptoms resolved or new ones have arisen.`;
+            databaseHistoryContext = `\n\n[CLINICAL CORE ELECTRONIC HEALTH RECORDS]:\n${recordsSummary}`;
           }
         }
       } catch (histErr) {
@@ -989,14 +1012,13 @@ RETURNING PATIENT ACCESS RULE: When a patient identifies themselves (e.g. Alex) 
     [playElevenLabsSpeech, voiceName]
   );
 
-  // Send manual text fallback (for noisy venue / mic unavailable)
+  // Send text turn through Gemini Live when connected, or Clinical Core (/api/clinical-core/turn)
   const sendTextMessage = useCallback(
-    (text: string) => {
+    async (text: string) => {
       if (!text.trim()) return;
 
       const userText = text.trim();
 
-      // Extract patient name and age from text if provided
       const nameMatch = userText.match(
         /(?:my name is|i am|i'm|name:?)\s+([a-zA-Z]+(?:\s+[a-zA-Z]+)?)/i
       );
@@ -1037,221 +1059,74 @@ RETURNING PATIENT ACCESS RULE: When a patient identifies themselves (e.g. Alex) 
             turnComplete: true,
           });
           setVisualState('speaking');
+          return;
         } catch (e) {
-          console.warn('[Gemini Live] Error sending text fallback:', e);
+          console.warn('[Gemini Live] Error sending live text turn:', e);
         }
-      } else {
-        // Simulated Doctor response when Live WebSocket is not connected or quota is depleted
-        const lower = userText.toLowerCase();
-        let reply = '';
+      }
 
-        if (consultationLanguage === 'hinglish') {
-          if (
-            lower.includes('my name is') ||
-            lower.includes("i'm") ||
-            lower.includes('naam') ||
-            lower.includes('alex') ||
-            lower.includes('sarah') ||
-            lower.includes('david') ||
-            /\d{1,2}\s*(years|yrs|saal)/.test(lower)
-          ) {
-            reply = `Dhanyawaad. Aapse milkar accha laga. Kripya apne symptoms ke baare mein batayein, yeh dikkat kitne din se hai, aur fever ya pain ka level kaisa hai?`;
-          } else if (
-            lower.includes('physical doctor') ||
-            lower.includes('doctor ko dikhaya') ||
-            lower.includes('clinic') ||
-            lower.includes('slip') ||
-            lower.includes('uploaded physical doctor prescription')
-          ) {
-            reply = `Aap physical doctor ka prescription image ya multi-page PDF me screen par upload kar sakte hain. Humare medical OCR system se main doctor ki handwriting aur medicines analyze karke aage ka treatment plan banaunga.`;
-          } else if (
-            lower.includes('lab test') ||
-            lower.includes('blood test') ||
-            lower.includes('test report') ||
-            lower.includes('cbc') ||
-            lower.includes('lft') ||
-            lower.includes('kft') ||
-            lower.includes('blood report') ||
-            lower.includes('sugar test') ||
-            lower.includes('uploaded laboratory report')
-          ) {
-            reply = `Aap apna diagnostic lab test report image ya PDF format me screen par upload kar sakte hain. Humare diagnostic OCR system se main aapke test values aur reference ranges analyze karke treatment guide karunga.`;
-          } else if (
-            lower.includes('fever') ||
-            lower.includes('throat') ||
-            lower.includes('headache') ||
-            lower.includes('cough') ||
-            lower.includes('pain') ||
-            lower.includes('migraine') ||
-            lower.includes('dard') ||
-            lower.includes('bimar')
-          ) {
-            reply = `Maine aapke symptoms ko carefully evaluate kiya hai. Main fever aur pain ke liye Dolo 650, adequate rest, aur proper hydration recommend karta hoon. Kya aapko koi aur symptoms ya health issues hain jinke baare mein aap discuss karna chahte hain?`;
-          } else if (
-            lower.includes('no') ||
-            lower.includes('nahi') ||
-            lower.includes('nothing') ||
-            lower.includes('nope') ||
-            lower.includes('that is all') ||
-            lower.includes("that's all") ||
-            lower.includes('aur kuch nahi')
-          ) {
-            reply = `Samajh gaya. Kya aap chahte hain ki main aapka medical prescription abhi prepare kar doon?`;
-          } else if (
-            lower.includes('yes') ||
-            lower.includes('haan') ||
-            lower.includes('haanji') ||
-            lower.includes('ji') ||
-            lower.includes('please') ||
-            lower.includes('sure') ||
-            lower.includes('ok') ||
-            lower.includes('theek') ||
-            lower.includes('bana') ||
-            lower.includes('download')
-          ) {
-            reply = `Ji bilkul! Main aapka official medical prescription prepare aur download kar raha hoon.`;
-          } else {
-            reply = `Samajh gaya. Maine isse aapki medical consultation file mein note kar liya hai. Kya aapko koi aur symptoms ya health issues hain jinke baare mein aap discuss karna chahte hain?`;
-          }
-        } else if (consultationLanguage === 'benglish') {
-          if (
-            lower.includes('my name is') ||
-            lower.includes("i'm") ||
-            lower.includes('naam') ||
-            lower.includes('alex') ||
-            lower.includes('sarah') ||
-            lower.includes('david') ||
-            /\d{1,2}\s*(years|yrs|bochhor)/.test(lower)
-          ) {
-            reply = `Dhonyobad. Apnar shonge kotha bole bhalo laglo. Apnar main symptoms ki ki, koto din dhore hocche, aar fever ba pain kemon ache ektu bolun?`;
-          } else if (
-            lower.includes('physical doctor') ||
-            lower.includes('doctor-ke dekhiye') ||
-            lower.includes('clinic') ||
-            lower.includes('slip') ||
-            lower.includes('uploaded physical doctor prescription')
-          ) {
-            reply = `Aapni apnar previous physical doctor-er prescription image ba PDF hishebe screen-e upload korun. OCR diye ami handwriting aar medicines check kore apnar treatment guide korbo.`;
-          } else if (
-            lower.includes('lab test') ||
-            lower.includes('blood test') ||
-            lower.includes('test report') ||
-            lower.includes('cbc') ||
-            lower.includes('lft') ||
-            lower.includes('kft') ||
-            lower.includes('blood report') ||
-            lower.includes('sugar test') ||
-            lower.includes('uploaded laboratory report')
-          ) {
-            reply = `Aapni apnar lab test ba blood report image ba PDF hishebe screen-e upload korun. Diagnostic OCR diye ami apnar report values aar abnormal findings dekhe guide korbo.`;
-          } else if (
-            lower.includes('fever') ||
-            lower.includes('throat') ||
-            lower.includes('headache') ||
-            lower.includes('cough') ||
-            lower.includes('pain') ||
-            lower.includes('migraine') ||
-            lower.includes('jwor') ||
-            lower.includes('byatha')
-          ) {
-            reply = `Ami apnar symptoms bhalobhabe examine korechi. Jwor aar pain-er jonyo Dolo 650, adequate rest aar hydration-er poramorsho dichhi. Apnar ki aar kono symptoms ba health issues ache ja niye kotha bolte chan?`;
-          } else if (
-            lower.includes('no') ||
-            lower.includes('na') ||
-            lower.includes('nothing') ||
-            lower.includes('nope') ||
-            lower.includes('that is all') ||
-            lower.includes("that's all") ||
-            lower.includes('aar kichu na')
-          ) {
-            reply = `Bujhte perechi. Apni ki chan ami apnar medical prescription ta ekhon prepare kori?`;
-          } else if (
-            lower.includes('yes') ||
-            lower.includes('hae') ||
-            lower.includes('thik ache') ||
-            lower.includes('please') ||
-            lower.includes('sure') ||
-            lower.includes('ok') ||
-            lower.includes('baniye din') ||
-            lower.includes('download')
-          ) {
-            reply = `Nishchoi! Ami apnar official medical prescription prepare aar download korchi.`;
-          } else {
-            reply = `Bujhte perechi. Ami apnar consultation file-e eta note korechi. Apnar ki aar kono symptoms ba health issues ache ja niye kotha bolte chan?`;
-          }
-        } else {
-          if (
-            lower.includes('my name is') ||
-            lower.includes("i'm") ||
-            lower.includes('alex') ||
-            lower.includes('sarah') ||
-            lower.includes('david') ||
-            /\d{1,2}\s*(years|yrs)/.test(lower)
-          ) {
-            reply = `Thank you. It is a pleasure to meet you. Please describe your main symptoms, how long you have felt this way, and your pain or fever level.`;
-          } else if (
-            lower.includes('physical doctor') ||
-            lower.includes('seen a doctor') ||
-            lower.includes('shown a doctor') ||
-            lower.includes('visited a doctor') ||
-            lower.includes('previous doctor') ||
-            lower.includes('uploaded physical doctor prescription') ||
-            (lower.includes('prescription') && (lower.includes('upload') || lower.includes('old') || lower.includes('previous') || lower.includes('slip')))
-          ) {
-            reply = `Please upload your previous physical doctor's prescription—either as an image or a PDF—using the Prescription Upload feature on your screen. Our medical OCR will examine the doctor's handwriting and medications so we can review your care.`;
-          } else if (
-            lower.includes('lab test') ||
-            lower.includes('blood test') ||
-            lower.includes('test report') ||
-            lower.includes('laboratory') ||
-            lower.includes('cbc') ||
-            lower.includes('lft') ||
-            lower.includes('kft') ||
-            lower.includes('lipid') ||
-            lower.includes('blood report') ||
-            lower.includes('sugar test') ||
-            lower.includes('uploaded laboratory report')
-          ) {
-            reply = `Please upload your diagnostic laboratory report—either as an image or a PDF—using the Laboratory Reports OCR feature on your screen. I will analyze your blood counts, reference ranges, and abnormal markers with you.`;
-          } else if (
-            lower.includes('fever') ||
-            lower.includes('throat') ||
-            lower.includes('headache') ||
-            lower.includes('cough') ||
-            lower.includes('pain') ||
-            lower.includes('migraine')
-          ) {
-            reply = `I have carefully evaluated your symptoms. I recommend Dolo 650 for fever and pain, adequate rest, and proper hydration. Do you have any other symptoms or health issues you'd like to discuss?`;
-          } else if (
-            lower.includes('no') ||
-            lower.includes('nothing') ||
-            lower.includes('nope') ||
-            lower.includes('that is all') ||
-            lower.includes("that's all")
-          ) {
-            reply = `Understood. Would you like me to prepare your medical prescription now?`;
-          } else if (
-            lower.includes('yes') ||
-            lower.includes('please') ||
-            lower.includes('sure') ||
-            lower.includes('ok') ||
-            lower.includes('okay') ||
-            lower.includes('make') ||
-            lower.includes('generate') ||
-            lower.includes('download')
-          ) {
-            reply = `Certainly! I am preparing and downloading your official medical prescription right now.`;
-          } else {
-            reply = `I understand. I have noted this in your medical consultation file. Do you have any other symptoms or health issues you'd like to discuss?`;
-          }
+      // Route through Clinical Core BFF (/api/clinical-core/turn) — zero simulated fake medical advice
+      setVisualState('writing');
+      setStatusText('Consulting Clinical Core...');
+      try {
+        const res = await fetch('/api/clinical-core/turn', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            encounterId,
+            patientId,
+            channel: 'old_doctor',
+            language: consultationLanguage,
+            message: userText,
+            patientContext,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          throw new Error(
+            data?.error ||
+              (res.status === 401
+                ? 'Please sign in using the session bar before sending clinical messages.'
+                : 'Clinical Core service is unavailable (503).')
+          );
         }
+        const replyText =
+          typeof data?.responseText === 'string' && data.responseText.trim()
+            ? data.responseText.trim()
+            : 'Clinical Core processed your message.';
 
-        setTimeout(() => {
-          speakDoctorText(reply);
-        }, 500);
+        if (onClinicalTurnResult && data?.encounter) {
+          onClinicalTurnResult(data as ClinicalTurnResponseState);
+        }
+        speakDoctorText(replyText);
+      } catch (err) {
+        const errMessage =
+          err instanceof Error ? err.message : 'Clinical Core request failed.';
+        setStatusText(errMessage);
+        setVisualState('idle');
+        setTranscript((prev) => [
+          ...prev,
+          {
+            id: `err_${Date.now()}`,
+            role: 'doctor',
+            text: `⚠️ ${errMessage}`,
+            timestamp: new Date().toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          },
+        ]);
       }
     },
-    [consultationLanguage, isConnected, speakDoctorText]
+    [
+      consultationLanguage,
+      encounterId,
+      isConnected,
+      onClinicalTurnResult,
+      patientContext,
+      patientId,
+      speakDoctorText,
+    ]
   );
 
   // Simulated Doctor Walkthrough for Offline / Quota-depleted Demo
