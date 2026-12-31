@@ -448,10 +448,13 @@ export const WALL_COLLIDERS: readonly Collider[] = [
   ...GROUND_ROOMS.flatMap(roomGlass),
 ];
 
+// Only block the low south underside where floating treads dip below head clearance (~1.9 m).
+// The tall north half (z = -9.0 to -5.88) stays completely open so players can walk under the stairs.
+const STAIR_HEAD_CLEAR_Z =
+  STAIRCASE.startZ - (1.9 / FIRST_FLOOR_Y) * (STAIRCASE.startZ - STAIRCASE.endZ);
+
 const STAIR_SIDE_COLLIDERS: readonly Collider[] = [
-  rect('stair-side-w', 'glass', -STAIRCASE.railHalf - 0.08, -STAIRCASE.railHalf + 0.04, STAIRCASE.endZ, STAIRCASE.startZ, 1.1, 0),
-  rect('stair-side-e', 'glass', STAIRCASE.railHalf - 0.04, STAIRCASE.railHalf + 0.08, STAIRCASE.endZ, STAIRCASE.startZ, 1.1, 0),
-  rect('stair-back-under', 'wall', -STAIRCASE.railHalf, STAIRCASE.railHalf, STAIRCASE.endZ - 0.2, STAIRCASE.endZ + 0.05, WING_CEILING, 0),
+  rect('stair-low-under', 'bound', -STAIRCASE.railHalf, STAIRCASE.railHalf, STAIR_HEAD_CLEAR_Z, STAIRCASE.startZ, 1.9, 0),
 ];
 
 export const FURNITURE_COLLIDERS: readonly Collider[] = [
