@@ -29,6 +29,7 @@ export class StaffCast {
   hovered: StaffTarget | null = null;
 
   private readonly members: StaffMember[];
+  private readonly doctorByCode = new Map<RoomCode, DoctorRig3D>();
   private readonly reception: StaffMember;
 
   constructor(parent: THREE.Object3D, receptionist: DoctorRig3D, doctors: readonly DoctorRig3D[]) {
@@ -45,7 +46,10 @@ export class StaffCast {
     this.reception = member(receptionist, { kind: 'reception' }, RECEPTION_ZONE.accent);
     this.members = [
       this.reception,
-      ...ROOMS.map((room, i) => member(doctors[i], { kind: 'doctor', room }, room.doctor.accent)),
+      ...ROOMS.map((room, i) => {
+        this.doctorByCode.set(room.code, doctors[i]);
+        return member(doctors[i], { kind: 'doctor', room }, room.doctor.accent);
+      }),
     ];
   }
 
@@ -62,7 +66,7 @@ export class StaffCast {
   }
 
   doctorRig(roomCode: RoomCode): DoctorRig3D | undefined {
-    return this.members.find(({ target }) => target.kind === 'doctor' && target.room.code === roomCode)?.rig;
+    return this.doctorByCode.get(roomCode);
   }
 
   /** Refreshes `nearby` and `hovered`. Pass `idle: false` while a modal or camera move is running. */

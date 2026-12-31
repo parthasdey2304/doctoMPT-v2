@@ -116,6 +116,17 @@ export class HospitalEngine {
   private readonly gazeDir = new THREE.Vector3();
   private readonly seatEyeVec = new THREE.Vector3();
   private readonly busyTargets = new Map<RoomCode, THREE.Vector3>();
+  private readonly frameColliders: Collider[] = [];
+  private readonly lastExamState = new Map<RoomCode, boolean>();
+  private readonly frameInfo: HospitalFrame = {
+    player: { x: 0, z: 0 },
+    floor: 0,
+    floorY: 0,
+    yaw: 0,
+    visitors: [],
+    doorAnchor: null,
+  };
+  private warmUpRaf = 0;
   private readonly resizeObserver: ResizeObserver;
   private readonly anchor = new THREE.Vector3();
   private phase: HospitalPhase = 'outside';
@@ -163,8 +174,16 @@ export class HospitalEngine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
+    let texturesReady = false;
+    let warmedUp = false;
+    const finishReady = () => {
+      if (this.disposed || !texturesReady || !warmedUp) return;
+      this.renderer.setAnimationLoop(this.tick);
+      callbacks.onReady();
+    };
     const manager = new THREE.LoadingManager(() => {
-      if (!this.disposed) callbacks.onReady();
+      texturesReady = true;
+      finishReady();
     });
     const loader = new THREE.TextureLoader(manager);
     const materials = createMaterials(loader, this.renderer.capabilities.getMaxAnisotropy());
@@ -216,7 +235,26 @@ export class HospitalEngine {
     this.resizeObserver = new ResizeObserver(this.resize);
     this.resizeObserver.observe(canvas.parentElement ?? canvas);
     this.resize();
-    this.renderer.setAnimationLoop(this.tick);
+    // Defer GPU shader compilation and the initial shadow-map bake to the next frame
+    // so the loading screen paints immediately and entering the hospital never stutters.
+    this.warmUpRaf = requestAnimationFrame(() => {
+      this.warmUpRaf = 0;
+      if (this.disposed) return;
+      const culled: THREE.Object3D[] = [];
+      this.scene.traverse((obj) => {
+        if (obj.frustumCulled) {
+          obj.frustumCulled = false;
+          culled.push(obj);
+        }
+      });
+      this.renderer.compile(this.scene, this.camera);
+      this.renderer.render(this.scene, this.camera);
+      for (let i = 0; i < culled.length; i += 1) {
+        culled[i].frustumCulled = true;
+      }
+      warmedUp = true;
+      finishReady();
+    });
   }
 
   /** Opens the entrance and walks the camera from wherever the player stands to reception. */
@@ -511,6 +549,10 @@ export class HospitalEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    if (this.warmUpRaf) {
+      cancelAnimationFrame(this.warmUpRaf);
+      this.warmUpRaf = 0;
+    }
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
     this.controls.dispose();
@@ -640,8 +682,13 @@ export class HospitalEngine {
     }
     const busyTargets = this.crowd.getBusyPatientTargets(this.busyTargets);
     this.nurses.update(dt, time / 1000, examRooms, this.camera.position, busyTargets);
-    for (const room of ROOMS) {
-      this.staff.setRoomExamining(room.code, examRooms.has(room.code), room.couch, room.facing);
+    for (let i = 0; i < ROOMS.length; i += 1) {
+      const room = ROOMS[i];
+      const active = examRooms.has(room.code);
+      if (this.lastExamState.get(room.code) !== active) {
+        this.lastExamState.set(room.code, active);
+        this.staff.setRoomExamining(room.code, active, room.couch, room.facing);
+      }
     }
     this.updateSeatPrompt(player);
     this.guide.update(dt, time / 1000);
@@ -661,14 +708,14 @@ export class HospitalEngine {
       if (rig && rig.isSeatedAtDesk) chair.rotation.y = rig.object.rotation.y;
     }
     this.renderer.render(this.scene, this.camera);
-    this.callbacks.onFrame({
-      player,
-      floor: this.floor,
-      floorY: this.controls.floorY,
-      yaw: this.controls.yaw,
-      visitors: this.crowd.visitors,
-      doorAnchor: this.projectDoor(),
-    });
+    const info = this.frameInfo;
+    info.player = player;
+    info.floor = this.floor;
+    info.floorY = this.controls.floorY;
+    info.yaw = this.controls.yaw;
+    info.visitors = this.crowd.visitors;
+    info.doorAnchor = this.projectDoor();
+    this.callbacks.onFrame(info);
   };
 
   private updateElevation(p: Vec2): void {
@@ -701,22 +748,27 @@ export class HospitalEngine {
   }
 
   private activeColliders(): Collider[] {
+    const out = this.frameColliders;
+    out.length = 0;
     if (this.onStairs) {
-      return [...STAIR_RAMP_COLLIDERS];
+      for (let i = 0; i < STAIR_RAMP_COLLIDERS.length; i += 1) out.push(STAIR_RAMP_COLLIDERS[i]);
+      return out;
     }
     if (this.floor === 1) {
-      const colliders = [...FIRST_FLOOR_COLLIDERS];
-      for (const door of this.roomDoors) {
-        if (door.collider.floor === 1 && !door.isPassable) colliders.push(door.collider);
+      for (let i = 0; i < FIRST_FLOOR_COLLIDERS.length; i += 1) out.push(FIRST_FLOOR_COLLIDERS[i]);
+      for (let i = 0; i < this.roomDoors.length; i += 1) {
+        const door = this.roomDoors[i];
+        if (door.collider.floor === 1 && !door.isPassable) out.push(door.collider);
       }
-      return colliders;
+      return out;
     }
-    const colliders = [...STATIC_COLLIDERS];
-    if (!this.entrance.isPassable) colliders.push(ENTRANCE_DOOR_COLLIDER);
-    for (const door of this.roomDoors) {
-      if ((door.collider.floor ?? 0) === 0 && !door.isPassable) colliders.push(door.collider);
+    for (let i = 0; i < STATIC_COLLIDERS.length; i += 1) out.push(STATIC_COLLIDERS[i]);
+    if (!this.entrance.isPassable) out.push(ENTRANCE_DOOR_COLLIDER);
+    for (let i = 0; i < this.roomDoors.length; i += 1) {
+      const door = this.roomDoors[i];
+      if ((door.collider.floor ?? 0) === 0 && !door.isPassable) out.push(door.collider);
     }
-    return colliders;
+    return out;
   }
 
   private advanceWalk(walk: Walk, dt: number): void {
@@ -897,7 +949,7 @@ export class HospitalEngine {
       let bestDist = Infinity;
       for (const room of ROOMS) {
         if (this.forcedEntryRooms.has(room.code)) continue;
-        const curtain = this.curtains.find((c) => c.roomCode === room.code);
+        const curtain = this.curtainByCode.get(room.code);
         const privacyLocked = Boolean(curtain && curtain.currentProgress > 0.15);
         const checkInLocked = !this.checkedIn;
         if (!privacyLocked && !checkInLocked) continue;
@@ -968,12 +1020,13 @@ export class HospitalEngine {
   }
 
   private projectDoor(): { x: number; y: number } | null {
+    if (this.phase !== 'outside') return null;
     // Anchor at the lower doorway mat so the prompt never covers the exterior sign or Reception behind it.
     this.anchor.set(0, 0.55, ENTRANCE.z).project(this.camera);
     if (this.anchor.z > 1) return null;
     return {
-      x: ((this.anchor.x + 1) / 2) * this.canvas.clientWidth,
-      y: ((1 - this.anchor.y) / 2) * this.canvas.clientHeight,
+      x: ((this.anchor.x + 1) / 2) * this.viewportW,
+      y: ((1 - this.anchor.y) / 2) * this.viewportH,
     };
   }
 
