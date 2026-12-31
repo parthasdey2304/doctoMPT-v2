@@ -159,7 +159,7 @@ export function addMonitor(
 export function addOfficeChairBase(
   batch: StaticBatch, m: HospitalMaterials, x: number, z: number, rotY: number,
 ): void {
-  batch.add(m.steel, new THREE.CylinderGeometry(0.028, 0.028, 0.34, 16), x, 0.27, z);
+  batch.add(m.steel, new THREE.CylinderGeometry(0.028, 0.028, 0.30, 16), x, 0.25, z);
   batch.add(m.black, new THREE.CylinderGeometry(0.05, 0.06, 0.06, 20), x, 0.1, z);
   const castor = new THREE.SphereGeometry(0.028, 12, 8);
   for (let i = 0; i < 5; i += 1) {
@@ -170,17 +170,17 @@ export function addOfficeChairBase(
   }
 }
 
-/** Rotatable upper swivel body (seat, backrest, headrest, spine post & armrests). Faces local +Z. */
+/** Rotatable upper swivel body (seat top at y = 0.47m ergonomic height, backrest, headrest, spine post & armrests). Faces local +Z. */
 export function buildOfficeChairUpper(m: HospitalMaterials): THREE.Group {
   const upperBatch = new StaticBatch();
   const box = localBoxes(upperBatch, 0, 0, 0);
-  box(m.fabricGrey, 0.52, 0.09, 0.48, 0, 0.44, 0.02, 0.04);
-  box(m.fabricGrey, 0.44, 0.34, 0.06, 0, 0.6, -0.24, 0.028);
-  box(m.fabricGrey, 0.38, 0.26, 0.05, 0, 0.92, -0.265, 0.024);
-  upperBatch.add(m.black, new THREE.CapsuleGeometry(0.02, 0.56, 4, 12), 0, 0.76, -0.285);
+  box(m.fabricGrey, 0.52, 0.08, 0.46, 0, 0.39, 0.01, 0.035);
+  box(m.fabricGrey, 0.44, 0.34, 0.06, 0, 0.55, -0.24, 0.028);
+  box(m.fabricGrey, 0.38, 0.26, 0.05, 0, 0.87, -0.265, 0.024);
+  upperBatch.add(m.black, new THREE.CapsuleGeometry(0.02, 0.56, 4, 12), 0, 0.71, -0.285);
   for (const side of [-1, 1]) {
-    upperBatch.add(m.black, new THREE.CapsuleGeometry(0.015, 0.18, 4, 10), side * 0.285, 0.57, 0);
-    upperBatch.add(m.black, new THREE.CapsuleGeometry(0.026, 0.2, 4, 12).rotateX(Math.PI / 2), side * 0.285, 0.68, 0.03);
+    upperBatch.add(m.black, new THREE.CapsuleGeometry(0.015, 0.18, 4, 10), side * 0.29, 0.52, 0);
+    upperBatch.add(m.black, new THREE.CapsuleGeometry(0.026, 0.2, 4, 12).rotateX(Math.PI / 2), side * 0.29, 0.63, 0.03);
   }
   const group = new THREE.Group();
   upperBatch.flush(group);
