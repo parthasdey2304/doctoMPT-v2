@@ -271,7 +271,7 @@ function addFirstFloorShell(parent: THREE.Object3D, batch: StaticBatch, m: Hospi
 export function buildFirstFloor(
   parent: THREE.Object3D,
   m: HospitalMaterials,
-): { doors: RoomDoor[]; curtains: RoomCurtain[]; doctors: DoctorRig3D[] } {
+): { doors: RoomDoor[]; curtains: RoomCurtain[]; doctors: DoctorRig3D[]; swivelChairs: Map<string, THREE.Group> } {
   const batch = new StaticBatch();
   addStaircase(parent, batch, m);
   addFirstFloorSlab(batch, m);
@@ -285,9 +285,11 @@ export function buildFirstFloor(
   const doors: RoomDoor[] = [];
   const curtains: RoomCurtain[] = [];
   const doctors: DoctorRig3D[] = [];
+  const swivelChairs = new Map<string, THREE.Group>();
   FIRST_FLOOR_ROOMS.forEach((room, i) => {
     addGlassFront(batch, m, safetyBand, room);
-    addRoomInterior(parent, batch, m, room);
+    const swivel = addRoomInterior(parent, batch, m, room);
+    if (swivel) swivelChairs.set(room.code, swivel);
     addHangingSign(parent, batch, m, room);
     doors.push(new RoomDoor(parent, m, room));
     curtains.push(new RoomCurtain(parent, m, room));
@@ -313,5 +315,5 @@ export function buildFirstFloor(
   upperFurniture.flush(upperGroup);
   parent.add(upperGroup);
 
-  return { doors, curtains, doctors };
+  return { doors, curtains, doctors, swivelChairs };
 }
