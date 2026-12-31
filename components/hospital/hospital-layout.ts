@@ -151,10 +151,11 @@ export const EXAM_SCENARIOS: Record<HospitalDoctor['roomCode'], ExamScenario> = 
   '203': { title: 'Neurology Reflex Exam', detail: 'Sensory & limb reflex examination behind closed privacy curtains.' },
   '301': { title: 'Nutrition Vitals Check', detail: 'Body composition & vitals assessment behind closed privacy curtains.' },
   '302': { title: 'Private Urology Exam', detail: 'Confidential clinical examination behind fully closed privacy curtains (draped).' },
+  '303': { title: 'Mental Health Consult', detail: 'Confidential psychiatry & mental wellness conversation behind closed privacy curtains.' },
 };
 
-/** 4 doctors sit at their desk by default; 4 stand holding a medical clipboard/tablet. */
-const SEATED_ROOMS = new Set<HospitalDoctor['roomCode']>(['101', '103', '201', '301']);
+/** 5 doctors sit at their desk by default; 4 stand holding a medical clipboard/tablet. */
+const SEATED_ROOMS = new Set<HospitalDoctor['roomCode']>(['101', '103', '201', '301', '303']);
 
 const ROOM_Z_RANGES: Record<string, readonly [number, number]> = {
   '1': [-2.0, 2.8],
@@ -165,15 +166,19 @@ const ROOM_Z_RANGES: Record<string, readonly [number, number]> = {
 function makeRoom(doctor: HospitalDoctor): HospitalRoom {
   const isFirst = doctor.floor === 1;
   const side: -1 | 1 = isFirst
-    ? doctor.roomCode === '301'
-      ? -1
-      : 1
+    ? doctor.roomCode === '302'
+      ? 1
+      : -1
     : doctor.roomCode.startsWith('1')
       ? -1
       : 1;
   const facing: -1 | 1 = side === -1 ? 1 : -1;
-  // First-floor rooms 301 & 302 sit symmetrically beside the landing above rooms 102 & 202.
-  const [minZ, maxZ] = isFirst ? ROOM_Z_RANGES['2'] : ROOM_Z_RANGES[doctor.roomCode[2]];
+  // First-floor: 301 Nutrition (west, middle) & 302 Urology (east, middle) + 303 Psychiatry (west, south beside 301).
+  const [minZ, maxZ] = isFirst
+    ? doctor.roomCode === '303'
+      ? ROOM_Z_RANGES['1']
+      : ROOM_Z_RANGES['2']
+    : ROOM_Z_RANGES[doctor.roomCode[2]];
   const z = (minZ + maxZ) / 2;
   const deskX = side * 10.5 + facing * 0.4;
   const doctorSeated = SEATED_ROOMS.has(doctor.roomCode);
@@ -475,11 +480,22 @@ function firstFloorWingWalls(s: -1 | 1): Collider[] {
   const tag = s === -1 ? '1f-west' : '1f-east';
   const front = s * (ROOM_GLASS_X - GLASS_HALF);
   const back = s * ROOM_BACK_X;
+  if (s === -1) {
+    // West wing holds 301 Nutrition ([-7.6, -2.8]) and 303 Psychiatry ([-2.0, 2.8]) beside it.
+    return [
+      rect(`${tag}-outer`, 'wall', back, s * 15.1, -7.8, 3.0, WING_CEILING, 1),
+      rect(`${tag}-north`, 'wall', front, back, -8.0, -7.6, WING_CEILING, 1),
+      rect(`${tag}-partition-1`, 'wall', front, back, -2.8, -2.0, WING_CEILING, 1),
+      rect(`${tag}-south`, 'wall', front, back, 2.8, 3.0, WING_CEILING, 1),
+      // Close gallery side span north of Room 301
+      rect(`${tag}-gallery-n`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -14.3, -7.6, WING_CEILING, 1),
+    ];
+  }
   return [
     rect(`${tag}-outer`, 'wall', back, s * 15.1, -7.8, -2.6, WING_CEILING, 1),
     rect(`${tag}-north`, 'wall', front, back, -8.0, -7.6, WING_CEILING, 1),
     rect(`${tag}-south`, 'wall', front, back, -2.8, -2.4, WING_CEILING, 1),
-    // Close gallery side spans north & south of the single room on each side
+    // Close gallery side spans north & south of the single room on the east side
     rect(`${tag}-gallery-n`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -14.3, -7.6, WING_CEILING, 1),
     rect(`${tag}-gallery-s`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -2.8, 3.0, WING_CEILING, 1),
   ];
@@ -567,11 +583,11 @@ export const TRIGGER_ZONES: readonly TriggerZone[] = [
   RECEPTION_ZONE,
   ...ROOM_ZONES,
   {
-    id: 'stairs', kind: 'stairs', floor: 0, label: 'Staircase', detail: 'Ground Floor ↔ First Floor (301 · 302)',
+    id: 'stairs', kind: 'stairs', floor: 0, label: 'Staircase', detail: 'Ground Floor ↔ First Floor (301 · 302 · 303)',
     accent: '#0f766e', ...STAIRWELL,
   },
   {
-    id: '1f-corridor', kind: 'corridor', floor: 1, label: 'First Floor Gallery', detail: '301 Nutrition · 302 Urology',
+    id: '1f-corridor', kind: 'corridor', floor: 1, label: 'First Floor Gallery', detail: '301 Nutrition · 303 Psychiatry · 302 Urology',
     accent: '#16a34a', minX: -6.5, maxX: 6.5, minZ: -14.2, maxZ: 2.8,
   },
   {

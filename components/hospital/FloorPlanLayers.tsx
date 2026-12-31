@@ -122,12 +122,16 @@ export function PlanRoute({ waypoint, theme, width, floor = 0 }: { waypoint: Roo
       floor === 0
         ? [
             { x: RECEPTION.center.x, z: RECEPTION.center.z + 1.8 },
-            { x: 3.8, z: RECEPTION.center.z + 1.8 },
-            { x: 3.8, z: 2.2 },
+            { x: 4.2, z: RECEPTION.center.z + 1.8 },
+            { x: 4.2, z: 2.2 },
             { x: 0, z: 2.2 },
             stairTarget,
           ]
-        : [{ x: 0, z: STAIRCASE.endZ }, stairTarget];
+        : [
+            { x: room.side * 4.3, z: -10.6 },
+            { x: 0, z: -10.6 },
+            stairTarget,
+          ];
     const stairLine = {
       points: stairPath.map((p) => `${p.x.toFixed(2)},${p.z.toFixed(2)}`).join(' '),
       fill: 'none', strokeLinecap: 'round', strokeLinejoin: 'round',

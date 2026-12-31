@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { HospitalRoom, Vec2 } from './hospital-layout';
+import { STAIRCASE, type HospitalRoom, type Vec2 } from './hospital-layout';
 import { canvasTexture } from './scene-kit';
 
 /** Above every rug and floor marking (which top out at 0.034 m), so nothing Z-fights. */
@@ -52,6 +52,187 @@ function roundCorners(points: readonly Vec2[]): Vec2[] {
 /** Walkable polyline from reception into the room. The 3D ribbon and both maps draw these points. */
 export function guideRoute(room: HospitalRoom): Vec2[] {
   return roundCorners(corners(room));
+}
+
+export interface NavGuidance {
+  /** Target point in world meters the arrow is currently steering toward. */
+  aim: Vec2;
+  /** Signed angle in radians from player forward (positive = right, negative = left). */
+  relAngle: number;
+  /** Normalized horizontal track offset in [-1, 1] (edges = behind / hard turn). */
+  lateral: number;
+  /** Total remaining walking distance in meters (including stair run when cross-floor). */
+  distance: number;
+  /** Concise direction + distance cue for the yellow HUD pill. */
+  label: string;
+}
+
+const STAIR_RUN_DIST = Math.hypot(STAIRCASE.startZ - STAIRCASE.endZ, 3.65);
+
+function polylineLength(pts: readonly Vec2[]): number {
+  let total = 0;
+  for (let i = 1; i < pts.length; i += 1) {
+    total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+  }
+  return total;
+}
+
+function buildFirstFloorRunner(from: Vec2, to: Vec2, side: -1 | 1): Vec2[] {
+  const laneX = side * 4.3;
+  // Already near the doorway or inside the room wing past the runner lane -> go straight to the door
+  if (Math.hypot(from.x - to.x, from.z - to.z) < 2.6) {
+    return [from, to];
+  }
+  if (Math.sign(from.x || side) === side && Math.abs(from.x) >= 4.0 && Math.abs(from.z - to.z) < 1.2) {
+    return [from, to];
+  }
+  // Already inside or right outside the target room wing
+  if (Math.sign(from.x || side) === side && Math.abs(from.x) > 3.2 && from.z >= -10.8 && from.z <= 2.4) {
+    return [from, { x: laneX, z: to.z }, to];
+  }
+  // Coming from stairs / north landing or the opposite side of the gallery
+  if (from.z > -9.2 && Math.abs(from.x) <= 3.2) {
+    return [from, { x: 0, z: -10.6 }, { x: laneX, z: -10.6 }, { x: laneX, z: to.z }, to];
+  }
+  return [from, { x: laneX, z: -10.6 }, { x: laneX, z: to.z }, to];
+}
+
+function buildGroundRouteFrom(from: Vec2, to: Vec2, side: -1 | 1): Vec2[] {
+  const laneX = side * LANE_X;
+  const doorTarget: Vec2 = to;
+  // Already right at the doorway -> go straight in
+  if (Math.hypot(from.x - doorTarget.x, from.z - doorTarget.z) < 2.6) {
+    return [from, doorTarget];
+  }
+  // Outside the entrance plaza -> enter through the central glass doors first
+  if (from.z > 15.2) {
+    return [from, { x: 0, z: 14.2 }, { x: laneX, z: 10.5 }, { x: laneX, z: 3.0 }, { x: 0, z: 0.6 }, { x: 0, z: doorTarget.z }, doorTarget];
+  }
+  // South of the reception desk / in the lobby -> route around the desk on the target side
+  if (from.z > 3.2) {
+    if (doorTarget.z > -2.5 && Math.sign(from.x || side) === side && Math.abs(from.x) > 3.1) {
+      return [from, { x: laneX, z: doorTarget.z }, doorTarget];
+    }
+    if (doorTarget.z > -2.5) {
+      return [from, { x: laneX, z: Math.min(from.z, 8.75) }, { x: laneX, z: doorTarget.z }, doorTarget];
+    }
+    return [
+      from,
+      { x: laneX, z: Math.min(from.z, 8.75) },
+      { x: laneX, z: 3.0 },
+      { x: 0, z: 0.6 },
+      { x: 0, z: doorTarget.z },
+      doorTarget,
+    ];
+  }
+  // Inside the central ground-floor corridor -> walk down the spine directly to the doorway
+  if (Math.abs(from.x) > 4.6 && Math.abs(from.z - doorTarget.z) > 2.2) {
+    return [from, { x: 0, z: from.z }, { x: 0, z: doorTarget.z }, doorTarget];
+  }
+  return [from, { x: 0, z: doorTarget.z }, doorTarget];
+}
+
+function buildRouteToStairs(from: Vec2, floor: 0 | 1): Vec2[] {
+  if (floor === 0) {
+    const stairBot: Vec2 = { x: 0, z: STAIRCASE.startZ };
+    if (from.z > 15.2) {
+      return [from, { x: 0, z: 14.2 }, { x: 4.2, z: 9.0 }, { x: 4.2, z: 2.2 }, { x: 0, z: 2.2 }, stairBot];
+    }
+    if (from.z > 3.2) {
+      const side = from.x < 0 ? -1 : 1;
+      const laneX = side * 4.2;
+      return [from, { x: laneX, z: Math.min(from.z, 8.8) }, { x: laneX, z: 2.2 }, { x: 0, z: 2.2 }, stairBot];
+    }
+    return [from, stairBot];
+  }
+  // On First Floor heading down to Ground Floor
+  const stairTop: Vec2 = { x: 0, z: STAIRCASE.endZ };
+  if (from.z > -9.2 && Math.abs(from.x) > 2.2) {
+    const side = from.x < 0 ? -1 : 1;
+    return [from, { x: side * 4.3, z: -10.6 }, { x: 0, z: -10.6 }, stairTop];
+  }
+  if (Math.abs(from.x) > 2.2) {
+    return [from, { x: 0, z: -10.6 }, stairTop];
+  }
+  return [from, stairTop];
+}
+
+function pickLookAhead(route: readonly Vec2[], lookAheadMeters = 1.9): Vec2 {
+  if (route.length <= 1) return route[0];
+  let traveled = 0;
+  for (let i = 1; i < route.length; i += 1) {
+    const a = route[i - 1];
+    const b = route[i];
+    const seg = Math.hypot(b.x - a.x, b.z - a.z);
+    if (seg < 0.01) continue;
+    if (traveled + seg >= lookAheadMeters) {
+      const t = (lookAheadMeters - traveled) / seg;
+      return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
+    }
+    traveled += seg;
+  }
+  return route[route.length - 1];
+}
+
+/**
+ * Computes accurate wall-aware route steering for the top yellow arrow indicator.
+ * Guides players around the Reception desk, through the stairwell for 1F rooms,
+ * and directly to the target doorway without pointing through walls.
+ */
+export function computeNavGuidance(
+  player: Vec2,
+  floor: 0 | 1,
+  yaw: number,
+  room: HospitalRoom,
+): NavGuidance {
+  const crossFloor = room.floor !== floor;
+  const targetDoor: Vec2 = { x: room.door.x, z: room.door.z };
+
+  const route = crossFloor
+    ? buildRouteToStairs(player, floor)
+    : floor === 1
+      ? buildFirstFloorRunner(player, targetDoor, room.side)
+      : buildGroundRouteFrom(player, targetDoor, room.side);
+
+  // Compute remaining distance (including stairs + 1F/GF leg when cross-floor)
+  let distance = polylineLength(route);
+  if (crossFloor) {
+    const landing: Vec2 = floor === 0 ? { x: 0, z: STAIRCASE.endZ } : { x: 0, z: STAIRCASE.startZ };
+    const nextLeg =
+      room.floor === 1
+        ? buildFirstFloorRunner(landing, targetDoor, room.side)
+        : buildGroundRouteFrom(landing, targetDoor, room.side);
+    distance += STAIR_RUN_DIST + polylineLength(nextLeg);
+  }
+
+  // Filter degenerate initial point before look-ahead
+  const aim = pickLookAhead(route, 2.0);
+  const dx = aim.x - player.x;
+  const dz = aim.z - player.z;
+  const fwd = dx * -Math.sin(yaw) + dz * -Math.cos(yaw);
+  const right = dx * Math.cos(yaw) + dz * -Math.sin(yaw);
+  const relAngle = Math.atan2(right, fwd);
+  const absDeg = Math.abs((relAngle * 180) / Math.PI);
+
+  // Pin cleanly to track edges when target is to the side or behind (> 90 deg)
+  const lateral =
+    Math.abs(relAngle) >= Math.PI / 2 ? Math.sign(relAngle || 1) : Math.sin(relAngle);
+
+  const rounded = Math.max(0, Math.round(distance));
+  let label: string;
+  if (!crossFloor && distance < 1.8) {
+    label = 'Arrived';
+  } else if (crossFloor) {
+    label = `Stairs ${room.floor === 1 ? '↑ 1F' : '↓ G'} · ${rounded}m`;
+  } else if (absDeg >= 135) {
+    label = `Turn around · ${rounded}m`;
+  } else if (absDeg >= 40) {
+    label = `${relAngle > 0 ? 'Turn right' : 'Turn left'} · ${rounded}m`;
+  } else {
+    label = `Straight · ${rounded}m`;
+  }
+
+  return { aim, relAngle, lateral, distance, label };
 }
 
 /** Flat strip along the route. V runs in tiles of distance walked, U across the width. */

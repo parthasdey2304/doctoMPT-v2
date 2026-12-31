@@ -12,7 +12,8 @@ import { createHospitalEngine, type HospitalEngine, type HospitalFrame, type Hos
 import { HospitalHud } from './HospitalHud';
 import { HospitalLoadingScreen } from './HospitalLoadingScreen';
 import { HospitalMinimap, clampToRadar } from './HospitalMinimap';
-import { RECEPTION, ROOMS, STAIRCASE, type SeatSpot, type TriggerZone, type Vec2 } from './hospital-layout';
+import { computeNavGuidance } from './FloorGuidePath';
+import { RECEPTION, ROOMS, type SeatSpot, type TriggerZone, type Vec2 } from './hospital-layout';
 import { InRoomLiveBar } from './InRoomLiveBar';
 import { MobileTutorial, MOBILE_TUTORIAL_STORAGE_KEY } from './MobileTutorial';
 import type { StaffTarget } from './StaffCast';
@@ -271,30 +272,11 @@ export default function HospitalExperience() {
     if (activeWp && slotEl && rotEl) {
       const targetRoom = ROOMS.find((r) => r.code === activeWp);
       if (targetRoom) {
-        const crossFloor = targetRoom.floor !== floor;
-        const aimX = crossFloor ? 0 : targetRoom.door.x;
-        const aimZ = crossFloor
-          ? floor === 0
-            ? STAIRCASE.startZ
-            : STAIRCASE.endZ
-          : targetRoom.door.z;
-        const dx = aimX - player.x;
-        const dz = aimZ - player.z;
-        const dist = Math.hypot(dx, dz);
-        const fwd = dx * -Math.sin(yaw) + dz * -Math.cos(yaw);
-        const right = dx * Math.cos(yaw) + dz * -Math.sin(yaw);
-        const relAngle = Math.atan2(right, fwd);
-        const lateral =
-          Math.abs(relAngle) > (2 * Math.PI) / 3
-            ? Math.sign(relAngle || 1) * 0.28
-            : Math.sin(relAngle);
-        slotEl.style.left = `${(50 + lateral * 38).toFixed(1)}%`;
-        rotEl.style.transform = `rotate(${((relAngle * 180) / Math.PI).toFixed(1)}deg)`;
+        const nav = computeNavGuidance(player, floor, yaw, targetRoom);
+        slotEl.style.left = `${(50 + nav.lateral * 40).toFixed(1)}%`;
+        rotEl.style.transform = `rotate(${((nav.relAngle * 180) / Math.PI).toFixed(1)}deg)`;
         if (arrowDistRef.current) {
-          const rounded = Math.max(0, Math.round(dist));
-          arrowDistRef.current.textContent = crossFloor
-            ? `Stairs ${targetRoom.floor === 1 ? '↑ 1F' : '↓ G'} · ${rounded}m`
-            : `${rounded}m`;
+          arrowDistRef.current.textContent = nav.label;
         }
       }
     }

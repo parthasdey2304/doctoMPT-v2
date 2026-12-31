@@ -231,7 +231,7 @@ function addMedicalWallPosters(parent: THREE.Object3D, batch: StaticBatch, m: Ho
       accentBar: '#dc2626',
       kicker: 'CLINICAL SAFETY · QUICK REFERENCE',
       heading: 'Emergency & First Aid Awareness',
-      footer: 'First Floor (Central Stairs ↑):  Room 301 Nutrition  ·  Room 302 Urology  ·  Ask Reception for help',
+      footer: 'First Floor (Central Stairs ↑):  301 Nutrition  ·  303 Psychiatry  ·  302 Urology  ·  Ask Reception for help',
       cards: [
         {
           accent: '#dc2626',

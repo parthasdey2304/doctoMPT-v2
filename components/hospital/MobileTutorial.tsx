@@ -50,14 +50,14 @@ const STEPS: readonly TutorialStep[] = [
   {
     badge: 'Step 3 · Follow',
     title: 'Follow the Yellow Arrow',
-    body: 'After checking in at Reception (name, age, gender, symptoms), follow the yellow directional arrow at the top straight to your doctor — including up the stairs for 1F rooms (301 & 302).',
+    body: 'After checking in at Reception (name, age, gender, symptoms), follow the yellow directional arrow at the top straight to your doctor — including up the stairs for 1F rooms (301, 302 & 303).',
     icon: <Navigation className="size-6 text-yellow-300" aria-hidden />,
     spotlight: 'arrow',
   },
   {
     badge: 'Step 4 · Map',
     title: 'Open the Live Hospital Map',
-    body: 'Tap the circular minimap in the top-left corner anytime to view the full floor plan, locate all 8 specialist rooms, and switch between Ground & First Floor.',
+    body: 'Tap the circular minimap in the top-left corner anytime to view the full floor plan, locate all 9 specialist rooms, and switch between Ground & First Floor.',
     icon: <MapIcon className="size-6 text-emerald-300" aria-hidden />,
     spotlight: 'map',
   },

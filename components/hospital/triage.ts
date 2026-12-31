@@ -56,6 +56,12 @@ const RULES: readonly TriageRule[] = [
       [/\b(urolog(y|ist)|urin(e|ary|ating|ation)|uti|bladder|kidney ?stones?|prostate|penis|penile|foreskin|testic(le|ular)|scrotum|burning pee)\b/, 4],
     ],
   },
+  {
+    room: '303',
+    patterns: [
+      [/\b(psychiatr(y|ist|ic)|mental( health)?|anxiety|anxious|depress(ed|ion|ive)|panic( attack)?|stress(ed)?|insomnia|burnout|ocd|ptsd|bipolar|trauma|grief|mood|therap(y|ist)|counsel(l)?ing|overwhelmed|lonely|sleep disorder|hallucinat\w*)\b/, 4],
+    ],
+  },
 ];
 
 const EMERGENCY_RE =

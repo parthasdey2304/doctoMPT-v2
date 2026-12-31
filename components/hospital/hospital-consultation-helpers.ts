@@ -37,7 +37,7 @@ export const ROUTE_PATIENT_TO_DOCTOR_TOOL = {
       room_code: {
         type: Type.STRING,
         description:
-          'Target room code: 101 (General Medicine), 102 (Pediatrics), 103 (Gynecology), 201 (Cardiology), 202 (Orthopedics), 203 (Neurology), 301 First Floor (Nutrition), 302 First Floor (Urology).',
+          'Target room code: 101 (General Medicine), 102 (Pediatrics), 103 (Gynecology), 201 (Cardiology), 202 (Orthopedics), 203 (Neurology), 301 First Floor (Nutrition), 302 First Floor (Urology), 303 First Floor (Psychiatry / Mental Health).',
       },
     },
     required: ['patient_name', 'symptoms', 'room_code'],
@@ -63,6 +63,7 @@ STRICT RECEPTION WORKFLOW:
    - \`203\`: Neurology (Room 203)
    - \`301\`: Nutrition (Room 301, First Floor)
    - \`302\`: Urology (Room 302, First Floor)
+   - \`303\`: Psychiatry / Mental Health (Room 303, First Floor, beside Nutrition)
 4. After calling \`route_patient_to_doctor\`, tell them their floor, room number, and department, and instruct them to follow the yellow directional arrow.
 5. If red-flag symptoms are mentioned (chest pain with radiation/sweating, stroke signs, severe breathlessness, anaphylaxis), immediately advise calling 112 or going to the Emergency Room.
 6. Do NOT diagnose or prescribe medicines — your role is warm check-in and department routing.`;

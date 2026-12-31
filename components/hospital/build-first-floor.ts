@@ -149,7 +149,7 @@ function addStaircase(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMat
       ctx.textAlign = 'left';
       ctx.fillText('↑', w * 0.03, h * 0.7);
       fitText(ctx, 'First Floor — Staircase', w * 0.1, h * 0.45, w * 0.85, h * 0.36, 700);
-      fitText(ctx, 'Room 301 Nutrition (Male) · Room 302 Urology (Female)', w * 0.1, h * 0.81, w * 0.86, h * 0.22, 500);
+      fitText(ctx, '301 Nutrition · 303 Psychiatry · 302 Urology', w * 0.1, h * 0.81, w * 0.86, h * 0.22, 500);
     });
     sign.position.set(signX, 2.92, signZ + face * 0.035);
     if (face === -1) sign.rotation.y = Math.PI;
@@ -176,13 +176,14 @@ function addFirstFloorSlab(batch: StaticBatch, m: HospitalMaterials): void {
   const southLen = 2.8 - STAIRWELL.maxZ;
   batch.box(m.terrazzo, wellW, h, southLen, 0, y, STAIRWELL.maxZ + southLen / 2, flat);
 
-  // Room 301 & 302 floor slabs
+  // Room 301, 302 & 303 floor slabs
   batch.box(m.terrazzo, 8.2, h, 5.2, -10.5, y, -5.2, flat);
+  batch.box(m.terrazzo, 8.2, h, 5.2, -10.5, y, 0.4, flat);
   batch.box(m.terrazzo, 8.2, h, 5.2, 10.5, y, -5.2, flat);
 
-  // Crisp accent floor runners leading from the top landing straight to Rooms 301 & 302
+  // Crisp accent floor runners leading from the top landing straight to Rooms 301, 303 & 302
   batch.box(m.floorBand, 8.6, 0.015, 0.36, 0, FIRST_FLOOR_Y + 0.004, -10.6, flat);
-  batch.box(m.floorBand, 0.36, 0.015, 5.8, -4.3, FIRST_FLOOR_Y + 0.004, -7.8, flat);
+  batch.box(m.floorBand, 0.36, 0.015, 11.4, -4.3, FIRST_FLOOR_Y + 0.004, -5.0, flat);
   batch.box(m.floorBand, 0.36, 0.015, 5.8, 4.3, FIRST_FLOOR_Y + 0.004, -7.8, flat);
 }
 
@@ -261,7 +262,7 @@ function addFirstFloorShell(parent: THREE.Object3D, batch: StaticBatch, m: Hospi
     ctx.textAlign = 'center';
     fitText(ctx, 'FIRST FLOOR · SPECIALIST SUITES', w / 2, h * 0.44, w * 0.9, h * 0.34, 700);
     ctx.fillStyle = '#99f6e4';
-    fitText(ctx, '← Room 301 Nutrition     ·     Room 302 Urology →', w / 2, h * 0.78, w * 0.92, h * 0.24, 600);
+    fitText(ctx, '← 301 Nutrition · 303 Psychiatry   ·   302 Urology →', w / 2, h * 0.78, w * 0.94, h * 0.23, 600);
   });
   banner.position.set(0, FIRST_FLOOR_Y + 2.65, -13.98);
   parent.add(banner);

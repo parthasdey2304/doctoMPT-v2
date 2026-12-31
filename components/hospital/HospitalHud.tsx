@@ -108,7 +108,7 @@ export function HospitalHud({
           <div className="relative h-12 w-full max-w-[240px] sm:max-w-[300px] lg:max-w-[380px]">
             <div
               ref={arrowSlotRef}
-              className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 transition-none will-change-[left]"
+              className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 will-change-[left]"
               style={{ left: '50%' }}
             >
               <div
