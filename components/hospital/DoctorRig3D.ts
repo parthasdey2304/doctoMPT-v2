@@ -171,7 +171,7 @@ export class DoctorRig3D {
     this.blinkIn = 1 + index * 0.55;
     this.startSeated = Boolean(options.startSeated);
     this.sitBlend = this.startSeated ? 1 : 0;
-    this.sitDrop = look.gender === 'female' ? 0.29 : 0.32;
+    this.sitDrop = look.gender === 'female' ? 0.24 : 0.27;
 
     const figure = this.figure;
     figure.scale.setScalar(this.scale);
@@ -254,19 +254,19 @@ export class DoctorRig3D {
     figure.add(this.standingLegs);
     const thighY = SEATED_HIP_Y - this.sitDrop;
     const isFemale = look.gender === 'female';
-    const thighTopR = isFemale ? 0.082 : 0.078;
-    const kneeR = isFemale ? 0.062 : 0.064;
-    const calfR = isFemale ? 0.056 : 0.058;
+    const thighTopR = isFemale ? 0.09 : 0.082;
+    const kneeR = isFemale ? 0.065 : 0.066;
+    const calfR = isFemale ? 0.058 : 0.058;
     const ankleR = isFemale ? 0.044 : 0.048;
     const legPivotZ = 0.02;
-    const kneeLocalZ = 0.31;
+    // Extend knee past the front edge of the 0.46m office chair cushion (z ≈ 0.24) before curving down.
+    const kneeLocalZ = 0.34;
 
-    // Compact seated pelvis tucked cleanly BELOW the teal blouse & INSIDE the open white coat skirt
-    // so zero dark trouser geometry ever pokes out through the front of the shirt or coat.
-    const pelvisWidth = isFemale ? 0.145 : 0.135;
-    const seatedPelvis = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), clothMat);
-    seatedPelvis.scale.set(pelvisWidth, 0.068, 0.095);
-    seatedPelvis.position.set(0, thighY + 0.002, 0.015);
+    // Seamless seated pelvis & hips tucked neatly on top of the seat cushion & under the coat/blouse.
+    const pelvisWidth = isFemale ? 0.156 : 0.142;
+    const seatedPelvis = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 16), clothMat);
+    seatedPelvis.scale.set(pelvisWidth, 0.072, 0.105);
+    seatedPelvis.position.set(0, thighY + 0.004, 0.01);
     this.seatedLegs.add(seatedPelvis);
 
     // Single continuous organic trouser leg loft (hip -> thick thigh -> smooth knee bend -> calf -> ankle).
@@ -275,10 +275,10 @@ export class DoctorRig3D {
       const curve = new THREE.CatmullRomCurve3([
         new THREE.Vector3(0, thighY, -0.02),
         new THREE.Vector3(0, thighY, kneeLocalZ * 0.5),
-        new THREE.Vector3(0, thighY - 0.01, kneeLocalZ - 0.02),
-        new THREE.Vector3(0, thighY - 0.055, kneeLocalZ + 0.022),
-        new THREE.Vector3(0, thighY - 0.16, kneeLocalZ + 0.028),
-        new THREE.Vector3(0, 0.048, kneeLocalZ + 0.022),
+        new THREE.Vector3(0, thighY - 0.008, kneeLocalZ - 0.015),
+        new THREE.Vector3(0, thighY - 0.06, kneeLocalZ + 0.032),
+        new THREE.Vector3(0, thighY - 0.19, kneeLocalZ + 0.036),
+        new THREE.Vector3(0, 0.048, kneeLocalZ + 0.028),
       ]);
       const radiusAt = (t: number): { rx: number; rz: number } => {
         if (t < 0.42) {
@@ -345,9 +345,9 @@ export class DoctorRig3D {
       const legMesh = new THREE.Mesh(sharedLegGeo, clothMat);
 
       const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.055, 0.21), shoeMat);
-      shoe.position.set(0, 0.032, kneeLocalZ + 0.085);
+      shoe.position.set(0, 0.032, kneeLocalZ + 0.092);
       const sole = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.22), soleMat);
-      sole.position.set(0, 0.008, kneeLocalZ + 0.085);
+      sole.position.set(0, 0.008, kneeLocalZ + 0.092);
 
       legGroup.add(legMesh, shoe, sole);
       this.seatedLegGroups.push({ side, group: legGroup });
