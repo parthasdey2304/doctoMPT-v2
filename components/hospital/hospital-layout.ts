@@ -154,8 +154,8 @@ export const EXAM_SCENARIOS: Record<HospitalDoctor['roomCode'], ExamScenario> = 
   '303': { title: 'Mental Health Consult', detail: 'Confidential psychiatry & mental wellness conversation behind closed privacy curtains.' },
 };
 
-/** 5 doctors sit at their desk by default; 4 stand holding a medical clipboard/tablet. */
-const SEATED_ROOMS = new Set<HospitalDoctor['roomCode']>(['101', '103', '201', '301', '303']);
+/** 6 doctors sit at their desk by default (including Room 302 Urology); 3 stand with a clipboard/tablet. */
+const SEATED_ROOMS = new Set<HospitalDoctor['roomCode']>(['101', '103', '201', '301', '302', '303']);
 
 const ROOM_Z_RANGES: Record<string, readonly [number, number]> = {
   '1': [-2.0, 2.8],
@@ -212,8 +212,8 @@ function makeRoom(doctor: HospitalDoctor): HospitalRoom {
     chairs: [
       { x: deskX + facing * 1.15, z: z - 0.5 },
       { x: deskX + facing * 1.15, z: z + 0.5 },
-      // Extra private exam/consultation chair on the north side beside the Urologist (Room 302)
-      ...(doctor.roomCode === '302' ? [{ x: deskX - facing * 1.35, z: z - 1.5 }] : []),
+      // Extra consultation chair on the north side, pulled closer to the seated Urologist (Room 302)
+      ...(doctor.roomCode === '302' ? [{ x: deskX - facing * 1.0, z: z - 1.15 }] : []),
     ],
     couch: { x: side * 13.95, z },
     cupboard,
@@ -344,6 +344,8 @@ function buildSeatSpots(): SeatSpot[] {
   }
   for (const room of ROOMS) {
     room.chairs.forEach((chair, idx) => {
+      const isExtraSideChair = room.code === '302' && idx === 2;
+      const seatedDoctorEyeY = room.doctorSeated ? 1.18 : 1.38;
       spots.push({
         id: `room-${room.code}-chair-${idx}`,
         kind: 'chair',
@@ -351,9 +353,13 @@ function buildSeatSpots(): SeatSpot[] {
         floor: room.floor,
         floorY: room.floorY,
         roomCode: room.code,
-        eye: { x: chair.x - room.facing * 0.04, y: room.floorY + 1.14, z: chair.z },
-        lookAt: { x: room.doctorSpot.x, y: room.floorY + 1.38, z: room.doctorSpot.z },
-        standPos: { x: chair.x + room.facing * 0.72, z: chair.z },
+        eye: isExtraSideChair
+          ? { x: chair.x, y: room.floorY + 1.14, z: chair.z }
+          : { x: chair.x - room.facing * 0.04, y: room.floorY + 1.14, z: chair.z },
+        lookAt: { x: room.doctorSpot.x, y: room.floorY + seatedDoctorEyeY, z: room.doctorSpot.z },
+        standPos: isExtraSideChair
+          ? { x: chair.x + 0.65, z: chair.z - 0.15 }
+          : { x: chair.x + room.facing * 0.72, z: chair.z },
         anchor: { x: chair.x, z: chair.z },
       });
     });

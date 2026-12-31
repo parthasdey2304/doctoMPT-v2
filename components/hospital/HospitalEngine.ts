@@ -358,6 +358,9 @@ export class HospitalEngine {
     );
     if (seat.kind === 'bed') {
       this.showPlayerBodyOnBed(seat);
+    } else if (seat.kind === 'chair' && seat.roomCode) {
+      // Smoothly turn the seated doctor to face the player on the consultation chair.
+      this.staff.facePlayer({ kind: 'doctor', roomCode: seat.roomCode }, 1.2);
     }
     this.callbacks.onSeatPrompt?.(null);
     this.callbacks.onPlayerSeatChange?.(seat);
@@ -529,6 +532,9 @@ export class HospitalEngine {
       this.camera.position.lerp(this.seatEyeVec, Math.min(1, dt * 8));
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.y = this.controls.yaw;
+      if (this.activeSeat.kind === 'chair' && this.activeSeat.roomCode) {
+        this.staff.facePlayer({ kind: 'doctor', roomCode: this.activeSeat.roomCode }, 0.35);
+      }
       this.camera.rotation.x = this.controls.pitch;
     } else if (!this.consultingRoom) {
       this.controls.update(dt, this.activeColliders());

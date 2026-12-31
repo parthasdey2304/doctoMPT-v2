@@ -43,9 +43,9 @@ export class NurseCast {
       const rig = new DoctorRig3D(room.code, 20 + i, {
         lookOverride: makeNurseLook(i),
       });
-      // Stand close beside the doctor on the open north side of the desk (0.37m clear of desk edge, clear of chair & cupboard).
+      // Stand close beside the doctor on the open north side of the desk (south side in Room 302 to keep the extra patient chair clear).
       const homeX = room.desk.x - room.facing * 1.05;
-      const homeZ = room.center.z - 1.32;
+      const homeZ = room.code === '302' ? room.center.z + 1.32 : room.center.z - 1.32;
       const homeYaw = (room.facing * Math.PI) / 2;
       rig.object.position.set(homeX, room.floorY + RUG_TOP, homeZ);
       rig.object.rotation.y = homeYaw;
