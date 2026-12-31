@@ -37,7 +37,6 @@ export const ROUTE_PATIENT_TO_DOCTOR_TOOL = {
       room_code: {
         type: Type.STRING,
         description:
-        description:
           'Target room code: 101 (General Medicine - fever, cold, cough, throat, stomach, rash, routine), 102 (Pediatrics - child, baby, kid), 103 (Gynecology - pregnancy, periods, PCOS, vulvar/vaginal/labia health), 201 (Cardiology - chest pain, heart, BP, palpitations), 202 (Orthopedics - knee, bone, fracture, joint, back pain, fall, sprain), 203 (Neurology - headache, migraine, dizziness, nerves, numbness, seizure), 301 First Floor (Nutrition - diet, weight loss/gain, meal plan, vitamins, cholesterol), 302 First Floor (Urology - urinary tract, UTI, burning urination, kidney stone, bladder, prostate, penile/foreskin/testicular issues), 303 First Floor (Psychiatry - anxiety, depression, panic attacks, stress, insomnia, mental health).',
       },
     },
