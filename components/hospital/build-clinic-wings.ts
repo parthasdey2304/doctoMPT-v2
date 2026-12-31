@@ -5,7 +5,7 @@ import {
   type Collider, type HospitalRoom,
 } from './hospital-layout';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { addMedicalCupboard, addMonitor, addOfficeChair, addVisitorChair } from './furniture';
+import { addMedicalCupboard, addMonitor, addOfficeChair, addOfficeChairBase, addVisitorChair, buildOfficeChairUpper } from './furniture';
 import { buildGynecologyStation } from './gynecology-chair';
 import { RoomCurtain } from './RoomCurtain';
 import { StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
@@ -151,7 +151,7 @@ export function addGlassFront(batch: StaticBatch, m: HospitalMaterials, safetyBa
   batch.box(m.aluminium, 0.13, 0.05, depth, x, y0 + GLASS_TOP, door.z, flat);
 }
 
-export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMaterials, room: HospitalRoom): void {
+export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMaterials, room: HospitalRoom): THREE.Group | null {
   const { desk, center, couch, side, facing, bounds, officeChair, floorY: y0 } = room;
   // Desk with a modesty panel towards the patient.
   batch.box(m.oakPlain, 0.8, 0.04, 1.9, desk.x, y0 + 0.72, desk.z);
@@ -161,10 +161,18 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
   batch.box(m.white, 0.3, 0.015, 0.21, desk.x, y0 + 0.76, desk.z + 0.5, { rotY: 0.15 });
   // Place furniture directly using a local group when on the first floor (furniture helpers assume y=0)
   const roomFurn = y0 === 0 ? batch : new StaticBatch();
-  addOfficeChair(
-    roomFurn, m, officeChair.x, officeChair.z,
-    room.doctorSeated ? (facing * Math.PI) / 2 : (facing * Math.PI) / 2 + facing * 0.35,
-  );
+  const chairRestYaw = room.doctorSeated ? (facing * Math.PI) / 2 : (facing * Math.PI) / 2 + facing * 0.35;
+  let swivelChair: THREE.Group | null = null;
+  if (room.doctorSeated) {
+    // Fixed 5-star base on the floor + rotatable upper seat/back/armrests that swivel with the doctor.
+    addOfficeChairBase(roomFurn, m, officeChair.x, officeChair.z, chairRestYaw);
+    swivelChair = buildOfficeChairUpper(m);
+    swivelChair.position.set(officeChair.x, y0, officeChair.z);
+    swivelChair.rotation.y = chairRestYaw;
+    parent.add(swivelChair);
+  } else {
+    addOfficeChair(roomFurn, m, officeChair.x, officeChair.z, chairRestYaw);
+  }
   room.chairs.forEach((chair, idx) => {
     // Extra side consultation chair (Room 302 idx 2) faces the seated doctor directly instead of the back wall.
     const rotY =
@@ -212,6 +220,7 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
   title.position.set(side * 14.48, y0 + 2.3, center.z);
   title.rotation.y = (facing * Math.PI) / 2;
   parent.add(title);
+  return swivelChair;
 }
 
 /** Coloured floor line from the corridor spine to each room door, ending in chevrons. */
@@ -256,7 +265,7 @@ function addCorridorShell(batch: StaticBatch, m: HospitalMaterials): void {
 export function buildClinicWings(
   parent: THREE.Object3D,
   m: HospitalMaterials,
-): { doors: RoomDoor[]; curtains: RoomCurtain[]; doctors: DoctorRig3D[] } {
+): { doors: RoomDoor[]; curtains: RoomCurtain[]; doctors: DoctorRig3D[]; swivelChairs: Map<string, THREE.Group> } {
   const batch = new StaticBatch();
   addCorridorShell(batch, m);
   const safetyBand = new THREE.MeshStandardMaterial({
@@ -265,10 +274,12 @@ export function buildClinicWings(
   const doors: RoomDoor[] = [];
   const curtains: RoomCurtain[] = [];
   const doctors: DoctorRig3D[] = [];
+  const swivelChairs = new Map<string, THREE.Group>();
   GROUND_ROOMS.forEach((room, i) => {
     const accent = new THREE.MeshStandardMaterial({ color: room.doctor.accent, roughness: 0.6 });
     addGlassFront(batch, m, safetyBand, room);
-    addRoomInterior(parent, batch, m, room);
+    const swivel = addRoomInterior(parent, batch, m, room);
+    if (swivel) swivelChairs.set(room.code, swivel);
     addHangingSign(parent, batch, m, room);
     addWayfinding(batch, accent, room);
     doors.push(new RoomDoor(parent, m, room));
@@ -285,5 +296,5 @@ export function buildClinicWings(
     parent.add(doctor.object);
   });
   batch.flush(parent);
-  return { doors, curtains, doctors };
+  return { doors, curtains, doctors, swivelChairs };
 }

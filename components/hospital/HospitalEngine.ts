@@ -102,6 +102,7 @@ export class HospitalEngine {
   private readonly curtains: RoomCurtain[];
   private readonly curtainByCode = new Map<RoomCode, RoomCurtain>();
   private readonly roomByCode = new Map<RoomCode, HospitalRoom>();
+  private readonly swivelChairs = new Map<string, THREE.Group>();
   private readonly groundPeople: Vec2[] = [];
   private readonly doorPeople: FloorPerson[] = [];
   private readonly player3D: FloorPerson = { x: 0, z: 0, y: 0 };
@@ -186,6 +187,8 @@ export class HospitalEngine {
     for (const curtain of this.curtains) this.curtainByCode.set(curtain.roomCode, curtain);
     for (const room of ROOMS) this.roomByCode.set(room.code, room);
     this.nurses = new NurseCast(this.scene, this.curtains);
+    for (const [code, chair] of groundWing.swivelChairs) this.swivelChairs.set(code, chair);
+    for (const [code, chair] of firstFloor.swivelChairs) this.swivelChairs.set(code, chair);
     this.staff = new StaffCast(this.scene, receptionist, [...groundWing.doctors, ...firstFloor.doctors]);
     this.entrance = new SlidingGlassDoor(materials);
     this.scene.add(this.entrance.group);
@@ -296,6 +299,29 @@ export class HospitalEngine {
     return body;
   }
 
+  private showPlayerBodySeated(seat: SeatSpot): void {
+    const body = this.ensurePlayerBody(false, seat.floorY);
+    const yaw = Math.atan2(seat.lookAt.x - seat.eye.x, seat.lookAt.z - seat.eye.z);
+    body.root.rotation.order = 'YXZ';
+    body.root.position.set(seat.eye.x - Math.sin(yaw) * 0.06, seat.floorY, seat.eye.z - Math.cos(yaw) * 0.06);
+    body.root.rotation.set(0, yaw, 0);
+    body.pelvis.rotation.set(0, 0, 0);
+    body.chest.rotation.set(0, 0, 0);
+    const sitBend = Math.PI / 2 - 0.08;
+    for (const i of [0, 1] as const) {
+      const side = i === 0 ? -1 : 1;
+      body.thighs[i].rotation.order = 'XYZ';
+      body.thighs[i].rotation.set(-sitBend, 0, 0);
+      body.shins[i].rotation.set(sitBend, 0, 0);
+      body.feet[i].rotation.set(0, 0, 0);
+      body.arms[i].rotation.set(-0.32, 0, side * 0.14);
+      body.forearms[i].rotation.set(-0.72, 0, 0);
+    }
+    body.plantFeet();
+    body.pelvis.position.x = 0;
+    body.root.visible = true;
+  }
+
   private showPlayerBodyOnBed(seat: SeatSpot): void {
     const room = seat.roomCode ? ROOMS.find((r) => r.code === seat.roomCode) : null;
     if (!room) return;
@@ -373,9 +399,13 @@ export class HospitalEngine {
     );
     if (seat.kind === 'bed') {
       this.showPlayerBodyOnBed(seat);
-    } else if (seat.kind === 'chair' && seat.roomCode) {
-      // Smoothly turn the seated doctor to face the player on the consultation chair.
-      this.faceRoomDoctor(seat.roomCode, 1.2);
+    } else {
+      // Show the player's own clothed body on every chair, sofa, and armchair (Ground & First Floor).
+      this.showPlayerBodySeated(seat);
+      if (seat.kind === 'chair' && seat.roomCode) {
+        // Smoothly turn the seated doctor to face the player on the consultation chair.
+        this.faceRoomDoctor(seat.roomCode, 1.2);
+      }
     }
     this.callbacks.onSeatPrompt?.(null);
     this.callbacks.onPlayerSeatChange?.(seat);
@@ -624,6 +654,11 @@ export class HospitalEngine {
     this.updateHover();
     this.updateGazeCallout(dt);
     this.staff.update(dt, time / 1000, this.camera.position, busyTargets);
+    // Keep every seated doctor's swivel chair upper body (seat, backrest, armrests) locked to their facing angle.
+    for (const [code, chair] of this.swivelChairs) {
+      const rig = this.staff.doctorRig(code as RoomCode);
+      if (rig) chair.rotation.y = rig.object.rotation.y;
+    }
     this.renderer.render(this.scene, this.camera);
     this.callbacks.onFrame({
       player,
