@@ -165,7 +165,14 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
     roomFurn, m, officeChair.x, officeChair.z,
     room.doctorSeated ? (facing * Math.PI) / 2 : (facing * Math.PI) / 2 + facing * 0.35,
   );
-  for (const chair of room.chairs) addVisitorChair(roomFurn, m, chair.x, chair.z, (-facing * Math.PI) / 2);
+  room.chairs.forEach((chair, idx) => {
+    // Extra side consultation chair (Room 302 idx 2) faces the seated doctor directly instead of the back wall.
+    const rotY =
+      room.code === '302' && idx === 2
+        ? Math.atan2(room.doctorSpot.x - chair.x, room.doctorSpot.z - chair.z)
+        : (-facing * Math.PI) / 2;
+    addVisitorChair(roomFurn, m, chair.x, chair.z, rotY);
+  });
   if (roomFurn !== batch) {
     const furnGroup = new THREE.Group();
     furnGroup.position.y = y0;
