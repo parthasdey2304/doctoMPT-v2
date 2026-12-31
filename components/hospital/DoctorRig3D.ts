@@ -504,6 +504,16 @@ export class DoctorRig3D {
     return this.examining;
   }
 
+  /** True when the doctor is actually seated at her desk chair (not walking back from the bed). */
+  get isSeatedAtDesk(): boolean {
+    return this.startSeated && !this.examining && this.sitBlend > 0.45 && this.distanceToRest() < 0.12;
+  }
+
+  private distanceToRest(): number {
+    if (!this.restPos) return 0;
+    return Math.hypot(this.restPos.x - this.object.position.x, this.restPos.z - this.object.position.z);
+  }
+
   /** Used by room nurses while walking across the chamber (`speedScale` slows steps while pulling curtains). */
   setWalking(walking: boolean, speedScale = 1): void {
     this.walking = walking;
@@ -568,43 +578,91 @@ export class DoctorRig3D {
   }
 
   private updateActivity(dt: number, holdYaw = false): void {
-    const targetSit = this.examining && this.examTarget?.seated
-      ? 1
-      : this.startSeated && !this.examining
+    const restDist = this.distanceToRest();
+    const walkingToExam = Boolean(
+      this.examining &&
+        this.examTarget &&
+        Math.hypot(this.examTarget.standX - this.object.position.x, this.examTarget.standZ - this.object.position.z) > 0.08,
+    );
+    const returningToChair = Boolean(!this.examining && this.restPos && restDist > 0.08);
+    const yawToRest = Math.atan2(
+      Math.sin(this.restYaw - this.object.rotation.y),
+      Math.cos(this.restYaw - this.object.rotation.y),
+    );
+    const alignedForSeat = !returningToChair && Math.abs(yawToRest) < 0.32;
+
+    // Never sit mid-air while walking to/from the bed! Only sit once standing at the chair
+    // with hips rotated back toward the chair seat.
+    const targetSit =
+      this.examining && this.examTarget?.seated && !walkingToExam
         ? 1
-        : 0;
-    this.sitBlend += (targetSit - this.sitBlend) * damp(dt, 6);
+        : this.startSeated && !this.examining && alignedForSeat
+          ? 1
+          : 0;
+    this.sitBlend += (targetSit - this.sitBlend) * damp(dt, targetSit === 0 ? 8 : 5.2);
     const seatedNow = this.sitBlend > 0.45;
     this.upperBody.position.y = -this.sitDrop * this.sitBlend;
     this.seatedLegs.visible = seatedNow;
     this.standingLegs.visible = !seatedNow;
     if (this.clipboard) this.clipboard.visible = !this.examining;
+
     if (this.examining && this.examTarget) {
-      const move = damp(dt, 2.4);
-      this.object.position.x += (this.examTarget.standX - this.object.position.x) * move;
-      this.object.position.z += (this.examTarget.standZ - this.object.position.z) * move;
-      // The stool faces the chair's centreline (+Z), independent of the room's bed marker.
-      const goalYaw = this.examTarget.seated ? 0 : Math.atan2(
-        this.examTarget.x - this.object.position.x,
-        this.examTarget.z - this.object.position.z,
-      );
-      const diff = Math.atan2(Math.sin(goalYaw - this.object.rotation.y), Math.cos(goalYaw - this.object.rotation.y));
-      this.object.rotation.y += diff * damp(dt, 5);
-    } else if (this.restPos) {
-      const dist = Math.hypot(this.restPos.x - this.object.position.x, this.restPos.z - this.object.position.z);
-      if (dist > 0.01) {
-        const move = damp(dt, 2.6);
-        this.object.position.x += (this.restPos.x - this.object.position.x) * move;
-        this.object.position.z += (this.restPos.z - this.object.position.z) * move;
+      const dx = this.examTarget.standX - this.object.position.x;
+      const dz = this.examTarget.standZ - this.object.position.z;
+      const examDist = Math.hypot(dx, dz);
+      // Wait briefly until stood up before walking out of the desk chair
+      if (examDist > 0.08 && this.sitBlend < 0.35) {
+        const step = Math.min(examDist, dt * 1.25);
+        this.object.position.x += (dx / examDist) * step;
+        this.object.position.z += (dz / examDist) * step;
+        this.walking = true;
+        const walkYaw = Math.atan2(dx, dz);
+        const wDiff = Math.atan2(Math.sin(walkYaw - this.object.rotation.y), Math.cos(walkYaw - this.object.rotation.y));
+        this.object.rotation.y += wDiff * damp(dt, 6);
+      } else if (examDist <= 0.08) {
+        this.object.position.x = this.examTarget.standX;
+        this.object.position.z = this.examTarget.standZ;
+        this.walking = false;
+        // The stool faces the chair's centreline (+Z), independent of the room's bed marker.
+        const goalYaw = this.examTarget.seated ? 0 : Math.atan2(
+          this.examTarget.x - this.object.position.x,
+          this.examTarget.z - this.object.position.z,
+        );
+        const diff = Math.atan2(Math.sin(goalYaw - this.object.rotation.y), Math.cos(goalYaw - this.object.rotation.y));
+        this.object.rotation.y += diff * damp(dt, 5);
+      } else {
+        this.walking = false;
       }
-      const diff = Math.atan2(Math.sin(this.restYaw - this.object.rotation.y), Math.cos(this.restYaw - this.object.rotation.y));
-      if (Math.abs(diff) > 0.01 && !this.examining && !holdYaw) {
-        this.object.rotation.y += diff * damp(dt, 3.2);
+    } else if (this.restPos) {
+      if (restDist > 0.08) {
+        // Phase 1 & 2: Stand upright, turn toward the desk chair, and walk across the floor (no flying!).
+        const dx = this.restPos.x - this.object.position.x;
+        const dz = this.restPos.z - this.object.position.z;
+        if (this.sitBlend < 0.35) {
+          const step = Math.min(restDist, dt * 1.15);
+          this.object.position.x += (dx / restDist) * step;
+          this.object.position.z += (dz / restDist) * step;
+          this.walking = true;
+          const walkYaw = Math.atan2(dx, dz);
+          const wDiff = Math.atan2(Math.sin(walkYaw - this.object.rotation.y), Math.cos(walkYaw - this.object.rotation.y));
+          this.object.rotation.y += wDiff * damp(dt, 6);
+        } else {
+          this.walking = false;
+        }
+      } else {
+        // Phase 3 & 4: Arrived in front of the chair -> snap cleanly onto chair spot, stop walking,
+        // turn back/hips toward the chair seat (`restYaw`), and then smoothly sit down.
+        this.object.position.x = this.restPos.x;
+        this.object.position.z = this.restPos.z;
+        this.walking = false;
+        if (Math.abs(yawToRest) > 0.01 && !holdYaw) {
+          this.object.rotation.y += yawToRest * damp(dt, 4.8);
+        }
       }
     }
 
     const onStool = Boolean(this.stoolWaist && this.examining && this.examTarget?.seated && seatedNow &&
-      Math.hypot(this.examTarget.standX - this.object.position.x, this.examTarget.standZ - this.object.position.z) < 0.025);
+      Math.hypot(this.examTarget.standX - this.object.position.x, this.examTarget.standZ - this.object.position.z) < 0.08);
     if (this.onStool !== onStool) {
       this.onStool = onStool;
       this.torch.visible = onStool;
@@ -614,10 +672,15 @@ export class DoctorRig3D {
         exam.visible = onStool;
       }
       for (const thigh of this.seatedThighs) {
-        // Shorten from the rear only, leaving the front of the capsule at the knee.
-        const { height, radius } = thigh.geometry.parameters;
-        thigh.position.z = (onStool ? 0.24 : 0.21) - 0.03;
-        thigh.scale.y = onStool ? 1 - 0.03 / (height / 2 + radius) : 1;
+        // Shorten from the rear only, leaving the front of the thigh aligned at the knee.
+        const params = thigh.geometry.parameters as unknown as {
+          height?: number;
+          radius?: number;
+          radiusTop?: number;
+        };
+        const halfLen = (params.height ?? 0.34) / 2 + (params.radius ?? params.radiusTop ?? 0.064);
+        thigh.position.z = onStool ? 0.21 : 0.18;
+        thigh.scale.y = onStool ? Math.max(0.75, 1 - 0.03 / halfLen) : 1;
       }
       for (const { side, group } of this.seatedLegGroups) {
         // Splay legs outward (~32 deg) on the exam stool to clear both sides of the chair column.
