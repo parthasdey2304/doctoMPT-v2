@@ -344,13 +344,11 @@ export class DoctorRig3D {
 
       const legMesh = new THREE.Mesh(sharedLegGeo, clothMat);
 
-      // Reuse the exact sculpted realistic shoe + sole geometry used by nurses and visitors (no boxy bricks!).
+      // Reuse the exact sculpted realistic shoe geometry used by nurses and visitors (one clean shoe, no blocky bricks or duplicate mesh).
       const shoe = new THREE.Mesh(footwear(look.gender, side, false), shoeMat);
-      shoe.position.set(-lx, 0, kneeLocalZ + 0.028);
-      const sole = new THREE.Mesh(footwear(look.gender, side, true), soleMat);
-      sole.position.set(-lx, 0, kneeLocalZ + 0.028);
+      shoe.position.set(-side * body.legX, 0, kneeLocalZ + 0.028);
 
-      legGroup.add(legMesh, shoe, sole);
+      legGroup.add(legMesh, shoe);
       this.seatedLegGroups.push({ side, group: legGroup });
       this.seatedLegs.add(legGroup);
     }
