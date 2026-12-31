@@ -345,6 +345,21 @@ export class HospitalEngine {
   }
 
   /** Sits the player on a lobby sofa/armchair, consultation chair, or exam bed (closes curtains if on a bed!). */
+  private faceRoomDoctor(roomCode: RoomCode, duration: number): void {
+    const room = ROOMS.find((r) => r.code === roomCode);
+    if (!room) return;
+    this.staff.facePlayer(
+      {
+        id: room.doctor.id,
+        kind: 'doctor',
+        name: room.doctor.name,
+        gender: room.doctor.gender,
+        roomCode: room.code,
+      },
+      duration,
+    );
+  }
+
   sitOn(seat: SeatSpot): void {
     if (!this.isIdle || this.activeSeat) return;
     this.activeSeat = seat;
@@ -360,7 +375,7 @@ export class HospitalEngine {
       this.showPlayerBodyOnBed(seat);
     } else if (seat.kind === 'chair' && seat.roomCode) {
       // Smoothly turn the seated doctor to face the player on the consultation chair.
-      this.staff.facePlayer({ kind: 'doctor', roomCode: seat.roomCode }, 1.2);
+      this.faceRoomDoctor(seat.roomCode, 1.2);
     }
     this.callbacks.onSeatPrompt?.(null);
     this.callbacks.onPlayerSeatChange?.(seat);
@@ -533,7 +548,7 @@ export class HospitalEngine {
       this.camera.rotation.order = 'YXZ';
       this.camera.rotation.y = this.controls.yaw;
       if (this.activeSeat.kind === 'chair' && this.activeSeat.roomCode) {
-        this.staff.facePlayer({ kind: 'doctor', roomCode: this.activeSeat.roomCode }, 0.35);
+        this.faceRoomDoctor(this.activeSeat.roomCode, 0.35);
       }
       this.camera.rotation.x = this.controls.pitch;
     } else if (!this.consultingRoom) {
