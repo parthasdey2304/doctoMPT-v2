@@ -12,7 +12,7 @@ import { JAW_DROP, LID_OPEN, LID_SHUT, MOUTH_Y, buildHead, type HeadParts } from
 import { addLegs, buildArm, type ArmParts } from './rig-limbs';
 import { createRigMaterials, type RigMaterials } from './rig-materials';
 import { NURSE_HEM_Y, NURSE_WAIST_Y, addTorso } from './rig-outfit';
-import { SculptBatch, smoothstep } from './rig-sculpt';
+import { Profile, SculptBatch, loftProfile, smoothstep } from './rig-sculpt';
 import { footwear, stocking, trousers } from './visitor-builds';
 import type { Vec2 } from './hospital-layout';
 
@@ -264,11 +264,23 @@ export class DoctorRig3D {
     // Extend knee past the front edge of the 0.46m office chair cushion (z ≈ 0.24) before curving down.
     const kneeLocalZ = 0.34;
 
-    // Seamless seated pelvis & hips tucked neatly on top of the seat cushion & under the coat/blouse.
-    const pelvisWidth = isFemale ? 0.156 : 0.142;
-    const seatedPelvis = new THREE.Mesh(new THREE.SphereGeometry(1, 22, 16), clothMat);
-    seatedPelvis.scale.set(pelvisWidth, 0.072, 0.105);
-    seatedPelvis.position.set(0, thighY + 0.004, 0.01);
+    // Seamless clothed seated trouser pelvis & waistband that rises inside the shirt/blouse hem
+    // (1.008 - sitDrop) so there is never an empty gap between the top and the seated thighs.
+    const waistBottomY = thighY - 0.072;
+    const waistTopY = 1.035 - this.sitDrop;
+    const hipW = isFemale ? 0.168 : 0.152;
+    const waistW = isFemale ? 0.146 : 0.142;
+    const seatedPelvisProfile = new Profile([
+      [waistBottomY, hipW * 0.9, -0.108, 0.086],
+      [thighY, hipW, -0.116, 0.104],
+      [thighY + 0.055, hipW * 0.97, -0.11, 0.098],
+      [waistTopY - 0.035, waistW * 1.02, -0.092, 0.086],
+      [waistTopY, waistW, -0.084, 0.08],
+    ], 2.3);
+    const seatedPelvis = new THREE.Mesh(
+      loftProfile(seatedPelvisProfile, waistBottomY, waistTopY, 32, 14),
+      clothMat,
+    );
     this.seatedLegs.add(seatedPelvis);
 
     // Single continuous organic trouser leg loft (hip -> thick thigh -> smooth knee bend -> calf -> ankle).
