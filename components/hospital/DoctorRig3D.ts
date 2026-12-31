@@ -589,7 +589,8 @@ export class DoctorRig3D {
       Math.sin(this.restYaw - this.object.rotation.y),
       Math.cos(this.restYaw - this.object.rotation.y),
     );
-    const alignedForSeat = !returningToChair && Math.abs(yawToRest) < 0.32;
+    const wasAlreadySeated = this.sitBlend > 0.45 && !returningToChair;
+    const alignedForSeat = !returningToChair && (wasAlreadySeated || Math.abs(yawToRest) < 0.32);
 
     // Never sit mid-air while walking to/from the bed! Only sit once standing at the chair
     // with hips rotated back toward the chair seat.
