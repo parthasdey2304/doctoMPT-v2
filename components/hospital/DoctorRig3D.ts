@@ -596,7 +596,8 @@ export class DoctorRig3D {
     this.upperBody.rotation.z =
       Math.sin(this.walkPhase) * 0.02 * this.walkBlend +
       Math.sin(elapsed * 0.42 + this.phase) * 0.004 * (1 - this.walkBlend);
-    this.upperBody.rotation.x = this.onStool ? STOOL_LEAN : 0.03 * this.walkBlend;
+    const examBend = this.onStool ? 0 : 0.16 * this.examArmBlend;
+    this.upperBody.rotation.x = this.onStool ? STOOL_LEAN : 0.03 * this.walkBlend + examBend;
     this.upperBody.position.z = 0;
     if (this.onStool) {
       // Lean around the seated hips, keeping the coat over the stool and thighs.
@@ -618,8 +619,9 @@ export class DoctorRig3D {
         this.walkLegs.knees[i].rotation.x = knee;
         this.walkLegs.feet[i].rotation.x = foot;
       }
-    } else if (this.walkBlend > 0.001) {
-      // Pivot doctor's walking lean around the waist (y = 0.98) so the coat skirt never tilts forward into the glutes.
+    } else if (this.walkBlend > 0.001 || this.examArmBlend > 0.001) {
+      // Pivot doctor's walking lean and bedside exam bend around the waist (y = 0.98)
+      // so the coat skirt stays behind the glutes and never clips.
       const waistY = 0.98;
       this.upperBody.position.set(0, -waistY, 0).applyQuaternion(this.upperBody.quaternion);
       this.upperBody.position.y += waistY - this.sitDrop * this.sitBlend;
@@ -816,21 +818,27 @@ export class DoctorRig3D {
       }
     }
     const turn = damp(dt, 4.5);
+    const examDownPitch = this.onStool ? 0 : 0.34 * this.examArmBlend;
+    const maxPitchDown = Math.max(MAX_HEAD_PITCH, examDownPitch);
+    const targetPitch = this.examArmBlend > 0.01 && !this.onStool ? Math.max(pitch, examDownPitch) : pitch;
     this.headYaw += (clamp(yaw, -MAX_HEAD_YAW, MAX_HEAD_YAW) - this.headYaw) * turn;
-    this.headPitch += (clamp(pitch, -MAX_HEAD_PITCH, MAX_HEAD_PITCH) - this.headPitch) * turn;
+    this.headPitch += (clamp(targetPitch, -MAX_HEAD_PITCH, maxPitchDown) - this.headPitch) * turn;
 
     const { emphasis, phase } = this;
     const nod = emphasis * (0.028 * Math.sin(elapsed * 5.1 + phase) + 0.018 * Math.sin(elapsed * 2.3));
     const { group, gazes } = this.head;
     group.rotation.set(
-      clamp(this.headPitch + nod, -MAX_HEAD_PITCH, MAX_HEAD_PITCH),
+      clamp(this.headPitch + nod, -MAX_HEAD_PITCH, maxPitchDown + 0.04),
       clamp(this.headYaw + Math.sin(elapsed * 0.5 + phase) * 0.015, -MAX_HEAD_YAW, MAX_HEAD_YAW),
       emphasis * 0.022 * Math.sin(elapsed * 1.7 + phase),
     );
     // The eyes cover whatever the neck has not, so eye contact lands before the head does.
     const eyeTurn = damp(dt, 14);
     const eyeYaw = clamp(yaw - this.headYaw, -MAX_EYE_YAW, MAX_EYE_YAW);
-    const eyePitch = clamp(pitch - this.headPitch, -MAX_EYE_PITCH, MAX_EYE_PITCH);
+    const eyePitchTarget = this.examArmBlend > 0.01 && !this.onStool
+      ? Math.max(pitch - this.headPitch, 0.12 * this.examArmBlend)
+      : pitch - this.headPitch;
+    const eyePitch = clamp(eyePitchTarget, -MAX_EYE_PITCH, MAX_EYE_PITCH);
     for (const gaze of gazes) {
       gaze.rotation.y += (eyeYaw - gaze.rotation.y) * eyeTurn;
       gaze.rotation.x += (eyePitch - gaze.rotation.x) * eyeTurn;

@@ -6,7 +6,7 @@ import type { ReactNode, Ref } from 'react';
 import type { HospitalDoctor } from './doctors-config';
 import type { AutoWalkMode, MoveKey } from './FirstPersonControls';
 import type { LockedDoorPrompt } from './HospitalEngine';
-import { EXAM_SCENARIOS, type SeatSpot, type TriggerZone } from './hospital-layout';
+import { type SeatSpot, type TriggerZone } from './hospital-layout';
 import { MovementPad } from './MovementPad';
 import { MobileJoystick } from './MobileJoystick';
 import type { StaffTarget } from './StaffCast';
@@ -160,15 +160,7 @@ export function HospitalHud({
       )}
 
       {playerSeat && onStandUp && (
-        <div className="pointer-events-none absolute inset-x-3 top-24 z-30 flex flex-col items-center gap-2 sm:top-20 md:inset-x-auto md:top-20 md:right-5 md:items-end">
-          {playerSeat.kind === 'bed' && playerSeat.roomCode && (
-            <div className="hidden w-full max-w-[224px] rounded-2xl border border-teal-400/40 bg-slate-950/90 px-3.5 py-4 text-center text-xs leading-relaxed text-teal-50 shadow-xl backdrop-blur-md md:block">
-              <span className="mb-1.5 block font-bold tracking-wide text-teal-300 uppercase">
-                Privacy Curtains Closed · {EXAM_SCENARIOS[playerSeat.roomCode].title}
-              </span>
-              {EXAM_SCENARIOS[playerSeat.roomCode].detail}
-            </div>
-          )}
+        <div className="pointer-events-none absolute inset-x-3 top-24 z-30 flex flex-col items-center gap-2 sm:top-20 md:inset-x-auto md:top-28 md:right-5 md:items-end">
           <button
             type="button"
             onClick={onStandUp}
