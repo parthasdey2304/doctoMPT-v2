@@ -654,10 +654,11 @@ export class HospitalEngine {
     this.updateHover();
     this.updateGazeCallout(dt);
     this.staff.update(dt, time / 1000, this.camera.position, busyTargets);
-    // Keep every seated doctor's swivel chair upper body (seat, backrest, armrests) locked to their facing angle.
+    // Keep every seated doctor's swivel chair upper body (seat, backrest, armrests) locked to their facing angle
+    // ONLY while the doctor is actually seated in the chair (stays neatly at the desk while walking to/from the bed).
     for (const [code, chair] of this.swivelChairs) {
       const rig = this.staff.doctorRig(code as RoomCode);
-      if (rig) chair.rotation.y = rig.object.rotation.y;
+      if (rig && rig.isSeatedAtDesk) chair.rotation.y = rig.object.rotation.y;
     }
     this.renderer.render(this.scene, this.camera);
     this.callbacks.onFrame({
