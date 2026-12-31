@@ -212,6 +212,8 @@ function makeRoom(doctor: HospitalDoctor): HospitalRoom {
     chairs: [
       { x: deskX + facing * 1.15, z: z - 0.5 },
       { x: deskX + facing * 1.15, z: z + 0.5 },
+      // Extra private exam/consultation chair right beside the Urologist (Room 302)
+      ...(doctor.roomCode === '302' ? [{ x: deskX - facing * 1.35, z: z + 1.5 }] : []),
     ],
     couch: { x: side * 13.95, z },
     cupboard,
