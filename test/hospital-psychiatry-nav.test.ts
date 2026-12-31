@@ -5,9 +5,11 @@ import { FIRST_FLOOR_ROOMS, ROOMS } from '../components/hospital/hospital-layout
 import { triage } from '../components/hospital/triage';
 
 describe('Hospital First-Floor Psychiatry (Room 303) & Yellow Arrow Navigation', () => {
-  test('registers Dr. Aarav Sen (Psychiatry) in Room 303 beside Room 301 Nutrition on 1F', () => {
+  test('registers Dr. Riya Sen (female Psychiatrist) in Room 303 beside Room 301 Nutrition on 1F', () => {
     const psychDoc = HOSPITAL_DOCTORS.find((d) => d.roomCode === '303');
     expect(psychDoc).toBeDefined();
+    expect(psychDoc?.name).toBe('Dr. Riya Sen');
+    expect(psychDoc?.gender).toBe('female');
     expect(psychDoc?.department).toBe('Psychiatry');
     expect(psychDoc?.specialty).toBe('Psychiatrist');
     expect(psychDoc?.floor).toBe(1);
