@@ -106,10 +106,10 @@ export const HOSPITAL_DOCTORS: readonly HospitalDoctor[] = [
   },
   {
     id: 'doc-psychiatry',
-    name: 'Dr. Aarav Sen',
+    name: 'Dr. Riya Sen',
     specialty: 'Psychiatrist',
     department: 'Psychiatry',
-    gender: 'male',
+    gender: 'female',
     avatarUrl: '/hospital/doctors/doc-neurology.png',
     roomCode: '303',
     floor: 1,

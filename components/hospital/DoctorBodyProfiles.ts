@@ -180,11 +180,11 @@ export const CHARACTER_LOOKS: Record<StaffId, CharacterLook> = {
       eyeSpacing: 0.99, eyeTilt: 0.0007, lipFullness: 1.08 },
   },
   '303': {
-    gender: 'male', role: 'doctor', skin: '#b8825a', lips: '#8f5246', eyes: '#2e1d13',
-    hair: '#161210', hairStyle: 'sidePart', glasses: true, top: 'shirtTie', topColor: '#c7d2fe',
-    tieColor: '#3730a3', trousers: '#1e2433', pose: 'attentive',
-    face: { width: 0.99, jaw: 0.96, chin: 1.02, cheek: 1.05, nose: 0.95, brow: 0.85,
-      eyeSpacing: 1.0, eyeTilt: 0.0005, lipFullness: 0.94 },
+    gender: 'female', role: 'doctor', skin: '#c48f6a', lips: '#9f5552', eyes: '#352218',
+    hair: '#171210', hairStyle: 'layered', glasses: true, top: 'blouse', topColor: '#4f46e5',
+    trousers: '#1e2433', pose: 'attentive',
+    face: { width: 0.96, jaw: 0.9, chin: 0.9, cheek: 1.1, nose: 0.87, brow: 0.4,
+      eyeSpacing: 1.0, eyeTilt: 0.001, lipFullness: 1.06 },
   },
   reception: {
     gender: 'female', role: 'receptionist', skin: '#c8946d', lips: '#b05a57', eyes: '#352014',
