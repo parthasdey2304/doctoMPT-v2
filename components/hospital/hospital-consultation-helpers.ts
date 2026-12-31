@@ -37,7 +37,8 @@ export const ROUTE_PATIENT_TO_DOCTOR_TOOL = {
       room_code: {
         type: Type.STRING,
         description:
-          'Target room code: 101 (General Medicine - fever, cold, cough, throat, stomach, rash, routine), 102 (Pediatrics - child, baby, kid), 103 (Gynecology - pregnancy, periods, PCOS, vulvar/vaginal/labia health), 201 (Cardiology - chest pain, heart, BP, palpitations), 202 (Orthopedics - knee, bone, fracture, joint, back pain, fall, sprain), 203 (Neurology - headache, migraine, dizziness, nerves, numbness, seizure), 301 First Floor (Nutrition - diet, weight loss/gain, meal plan, vitamins, cholesterol), 302 First Floor (Urology - urinary tract, UTI, burning urination, kidney stone, bladder, prostate, penile/foreskin/testicular issues).',
+        description:
+          'Target room code: 101 (General Medicine - fever, cold, cough, throat, stomach, rash, routine), 102 (Pediatrics - child, baby, kid), 103 (Gynecology - pregnancy, periods, PCOS, vulvar/vaginal/labia health), 201 (Cardiology - chest pain, heart, BP, palpitations), 202 (Orthopedics - knee, bone, fracture, joint, back pain, fall, sprain), 203 (Neurology - headache, migraine, dizziness, nerves, numbness, seizure), 301 First Floor (Nutrition - diet, weight loss/gain, meal plan, vitamins, cholesterol), 302 First Floor (Urology - urinary tract, UTI, burning urination, kidney stone, bladder, prostate, penile/foreskin/testicular issues), 303 First Floor (Psychiatry - anxiety, depression, panic attacks, stress, insomnia, mental health).',
       },
     },
     required: ['patient_name', 'symptoms', 'room_code'],
@@ -63,7 +64,8 @@ STRICT RECEPTION WORKFLOW:
    - \`203\` (Ground Floor): Neurology (Dr. Meera Deshmukh) — headache, migraine, dizziness, numbness, nerves, seizure, tremor
    - \`301\` (First Floor, up the stairs): Nutrition (Dr. Siddharth Verma) — diet, weight loss/gain, meal plans, vitamins, cholesterol, protein
    - \`302\` (First Floor, up the stairs): Urology (Dr. Nandini Kulkarni) — urinary issues, UTI, burning urination, kidney stones, bladder, prostate, penile/foreskin/testicular symptoms
-4. After calling \`route_patient_to_doctor\`, warmly tell them their floor, room number, department, and doctor's name, and tell them to follow the yellow directional arrow at the top of the screen (including taking the stairs up to the First Floor for Rooms 301 and 302).
+   - \`303\` (First Floor, up the stairs, beside Nutrition): Psychiatry (Dr. Aarav Sen) — anxiety, depression, panic attacks, stress, insomnia, burnout, OCD, PTSD, mood & mental health
+4. After calling \`route_patient_to_doctor\`, warmly tell them their floor, room number, department, and doctor's name, and tell them to follow the yellow directional arrow at the top of the screen (including taking the stairs up to the First Floor for Rooms 301, 302, and 303).
 5. If the patient turns on their camera to show you a visible symptom, injury, swelling, skin mark, or paper report, look closely at what they show you and use that visual cue to route them to the most accurate specialist room.
 6. Multilingual adaptability: naturally mirror English, Hindi/Hinglish, or Bengali/Benglish.
 7. Do NOT diagnose, prescribe medicines, or play the role of the doctor — your job is warm check-in, glancing at what they show if helpful for triage, and routing to the right specialist.`;

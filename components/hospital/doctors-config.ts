@@ -1,5 +1,5 @@
 export type DoctorGender = 'male' | 'female';
-export type RoomCode = '101' | '102' | '103' | '201' | '202' | '203' | '301' | '302';
+export type RoomCode = '101' | '102' | '103' | '201' | '202' | '203' | '301' | '302' | '303';
 
 export interface HospitalDoctor {
   id: string;
@@ -14,7 +14,7 @@ export interface HospitalDoctor {
   accent: string;
 }
 
-/** Ground floor (3 male / 3 female) + First floor (1 male Nutritionist / 1 female Urologist). */
+/** Ground floor (3 male / 3 female) + First floor (Nutrition, Urology, Psychiatry). */
 export const HOSPITAL_DOCTORS: readonly HospitalDoctor[] = [
   {
     id: 'doc-general',
@@ -103,6 +103,17 @@ export const HOSPITAL_DOCTORS: readonly HospitalDoctor[] = [
     roomCode: '302',
     floor: 1,
     accent: '#0891b2',
+  },
+  {
+    id: 'doc-psychiatry',
+    name: 'Dr. Aarav Sen',
+    specialty: 'Psychiatrist',
+    department: 'Psychiatry',
+    gender: 'male',
+    avatarUrl: '/hospital/doctors/doc-neurology.png',
+    roomCode: '303',
+    floor: 1,
+    accent: '#6366f1',
   },
 ];
 

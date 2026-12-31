@@ -25,7 +25,8 @@ import {
   buildReceptionistInstruction,
   resolveHospitalDoctorVoice,
 } from './hospital-consultation-helpers';
-import { RECEPTION, ROOMS, STAIRCASE, type SeatSpot, type TriggerZone, type Vec2 } from './hospital-layout';
+import { computeNavGuidance } from './FloorGuidePath';
+import { RECEPTION, ROOMS, type SeatSpot, type TriggerZone, type Vec2 } from './hospital-layout';
 import { pickGazeCalloutLine, pickTouchCalloutLine, type GazeTarget, type GazeZone } from './gaze-callout';
 import { InRoomLiveBar } from './InRoomLiveBar';
 import { MobileTutorial, MOBILE_TUTORIAL_STORAGE_KEY } from './MobileTutorial';
@@ -753,38 +754,11 @@ export default function HospitalExperience() {
     if (activeWp && slotEl && rotEl) {
       const targetRoom = ROOMS.find((r) => r.code === activeWp);
       if (targetRoom) {
-        // When on a different floor than the destination, guide via the central staircase first!
-        const crossFloor = targetRoom.floor !== floor;
-        const aimX = crossFloor ? 0 : targetRoom.door.x;
-        const aimZ = crossFloor
-          ? floor === 0
-            ? STAIRCASE.startZ
-            : STAIRCASE.endZ
-          : targetRoom.door.z;
-        const fx = -Math.sin(yaw);
-        const fz = -Math.cos(yaw);
-        const rx = Math.cos(yaw);
-        const rz = -Math.sin(yaw);
-        const dx = aimX - player.x;
-        const dz = aimZ - player.z;
-        const dist = Math.hypot(dx, dz);
-        const fwd = dx * fx + dz * fz;
-        const right = dx * rx + dz * rz;
-        // 0 = straight ahead, -PI/2 = left, +PI/2 = right, ±PI = behind / opposite direction
-        const relAngle = Math.atan2(right, fwd);
-        const deg = (relAngle * 180) / Math.PI;
-        // Shift left/center/right across the top track so turning right shifts the arrow left (and vice versa)
-        const lateral =
-          Math.abs(relAngle) > (2 * Math.PI) / 3
-            ? Math.sign(relAngle || 1) * 0.28
-            : Math.sin(relAngle);
-        slotEl.style.left = `${(50 + lateral * 38).toFixed(1)}%`;
-        rotEl.style.transform = `rotate(${deg.toFixed(1)}deg)`;
+        const nav = computeNavGuidance(player, floor, yaw, targetRoom);
+        slotEl.style.left = `${(50 + nav.lateral * 40).toFixed(1)}%`;
+        rotEl.style.transform = `rotate(${((nav.relAngle * 180) / Math.PI).toFixed(1)}deg)`;
         if (arrowDistRef.current) {
-          const rounded = Math.max(0, Math.round(dist));
-          arrowDistRef.current.textContent = crossFloor
-            ? `Stairs ${targetRoom.floor === 1 ? '↑ 1F' : '↓ G'} · ${rounded}m`
-            : `${rounded}m`;
+          arrowDistRef.current.textContent = nav.label;
         }
       }
     }
