@@ -184,6 +184,7 @@ export class DoctorRig3D {
       color: look.gender === 'male' ? '#271c19' : '#191d24',
       roughness: 0.38,
     });
+    const sockMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.9 });
     const soleMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.9 });
 
     if (look.role === 'nurse') {
@@ -231,7 +232,6 @@ export class DoctorRig3D {
       pantsMesh.boundingSphere = legBounds;
       this.standingLegs.add(pantsMesh);
 
-      const sockMat = new THREE.MeshStandardMaterial({ color: '#24272e', roughness: 0.9 });
       ([0, 1] as const).forEach((idx) => {
         const sockMesh = new THREE.SkinnedMesh(sharedLegs.socks[idx], sockMat);
         sockMesh.bind(skeleton, new THREE.Matrix4());
@@ -359,10 +359,12 @@ export class DoctorRig3D {
       const legMesh = new THREE.Mesh(sharedLegGeo, clothMat);
 
       // Reuse the exact sculpted realistic shoe geometry used by nurses and visitors (one clean shoe, no blocky bricks or duplicate mesh).
+      const sock = new THREE.Mesh(stocking(look.gender, side), sockMat);
+      sock.position.set(-side * body.legX, 0, kneeLocalZ + 0.028);
       const shoe = new THREE.Mesh(footwear(look.gender, side, false), shoeMat);
       shoe.position.set(-side * body.legX, 0, kneeLocalZ + 0.028);
 
-      legGroup.add(legMesh, shoe);
+      legGroup.add(legMesh, sock, shoe);
       this.seatedLegGroups.push({ side, group: legGroup });
       this.seatedLegs.add(legGroup);
     }

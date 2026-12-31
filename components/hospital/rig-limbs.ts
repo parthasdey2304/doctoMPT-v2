@@ -41,7 +41,7 @@ export function addLegs(batch: SculptBatch, m: RigMaterials, look: CharacterLook
   }
   const leather = new THREE.Color(look.gender === 'male' ? '#271c19' : '#191d24');
   for (const side of [-1, 1]) {
-    batch.add(m.cloth, stocking(look.gender, side), new THREE.Color('#24272e'));
+    batch.add(m.cloth, stocking(look.gender, side), new THREE.Color('#f1f5f9'));
     batch.add(m.gloss, footwear(look.gender, side, false),
       (_x, y) => y < 0.018 || y > 0.093 ? DARK : leather);
   }
