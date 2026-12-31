@@ -253,56 +253,103 @@ export class DoctorRig3D {
     }
     figure.add(this.standingLegs);
     const thighY = SEATED_HIP_Y - this.sitDrop;
-    const shinH = Math.max(0.32, thighY - 0.055);
     const isFemale = look.gender === 'female';
-    const thighTopR = isFemale ? 0.088 : 0.082;
-    const kneeR = isFemale ? 0.064 : 0.066;
-    const ankleR = isFemale ? 0.046 : 0.05;
-    const thighLen = 0.34;
+    const thighTopR = isFemale ? 0.082 : 0.078;
+    const kneeR = isFemale ? 0.062 : 0.064;
+    const calfR = isFemale ? 0.056 : 0.058;
+    const ankleR = isFemale ? 0.044 : 0.048;
     const legPivotZ = 0.02;
-    const kneeZ = legPivotZ + thighLen - 0.02;
+    const kneeLocalZ = 0.31;
 
-    // Seamless seated pelvis & hip bridge closing the hollow gap under the coat/waistband for ALL seated doctors.
-    const pelvisWidth = isFemale ? 0.165 : 0.15;
-    const seatedPelvis = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), clothMat);
-    seatedPelvis.scale.set(pelvisWidth, 0.115, 0.125);
-    seatedPelvis.position.set(0, thighY + 0.038, 0.015);
+    // Compact seated pelvis tucked cleanly BELOW the teal blouse & INSIDE the open white coat skirt
+    // so zero dark trouser geometry ever pokes out through the front of the shirt or coat.
+    const pelvisWidth = isFemale ? 0.145 : 0.135;
+    const seatedPelvis = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), clothMat);
+    seatedPelvis.scale.set(pelvisWidth, 0.068, 0.095);
+    seatedPelvis.position.set(0, thighY + 0.002, 0.015);
     this.seatedLegs.add(seatedPelvis);
-    const waistBridge = new THREE.Mesh(new THREE.CylinderGeometry(pelvisWidth * 0.78, pelvisWidth * 0.94, 0.14, 20), clothMat);
-    waistBridge.position.set(0, thighY + 0.11, 0.005);
-    this.seatedLegs.add(waistBridge);
 
+    // Single continuous organic trouser leg loft (hip -> thick thigh -> smooth knee bend -> calf -> ankle).
+    // Zero separate cylinder ends or protruding knee-cap seams!
+    const buildSeatedLegGeo = (): THREE.BufferGeometry => {
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, thighY, -0.02),
+        new THREE.Vector3(0, thighY, kneeLocalZ * 0.5),
+        new THREE.Vector3(0, thighY - 0.01, kneeLocalZ - 0.02),
+        new THREE.Vector3(0, thighY - 0.055, kneeLocalZ + 0.022),
+        new THREE.Vector3(0, thighY - 0.16, kneeLocalZ + 0.028),
+        new THREE.Vector3(0, 0.048, kneeLocalZ + 0.022),
+      ]);
+      const radiusAt = (t: number): { rx: number; rz: number } => {
+        if (t < 0.42) {
+          const k = t / 0.42;
+          const r = THREE.MathUtils.lerp(thighTopR, kneeR, smoothstep(k, 0, 1));
+          return { rx: r * (isFemale ? 1.04 : 1.0), rz: r * 0.96 };
+        }
+        if (t < 0.62) {
+          const k = (t - 0.42) / 0.2;
+          const r = THREE.MathUtils.lerp(kneeR, calfR, smoothstep(k, 0, 1));
+          return { rx: r * 0.98, rz: r * 1.02 };
+        }
+        const k = (t - 0.62) / 0.38;
+        const r = THREE.MathUtils.lerp(calfR, ankleR, smoothstep(k, 0, 1));
+        return { rx: r * 0.96, rz: r };
+      };
+      const segs = 28;
+      const radial = 18;
+      const frames = curve.computeFrenetFrames(segs, false);
+      const positions: number[] = [];
+      const indices: number[] = [];
+      const sideAxis = new THREE.Vector3(1, 0, 0);
+      const upAxis = new THREE.Vector3();
+      for (let i = 0; i <= segs; i += 1) {
+        const t = i / segs;
+        const pt = curve.getPointAt(t);
+        const tangent = frames.tangents[i];
+        upAxis.crossVectors(tangent, sideAxis).normalize();
+        const { rx, rz } = radiusAt(t);
+        for (let j = 0; j <= radial; j += 1) {
+          const theta = (j / radial) * Math.PI * 2;
+          const cx = Math.cos(theta) * rx;
+          const cy = Math.sin(theta) * rz;
+          positions.push(
+            pt.x + sideAxis.x * cx + upAxis.x * cy,
+            pt.y + sideAxis.y * cx + upAxis.y * cy,
+            pt.z + sideAxis.z * cx + upAxis.z * cy,
+          );
+        }
+      }
+      const stride = radial + 1;
+      for (let i = 0; i < segs; i += 1) {
+        for (let j = 0; j < radial; j += 1) {
+          const a = i * stride + j;
+          const b = a + stride;
+          const c = b + 1;
+          const d = a + 1;
+          indices.push(a, b, d, b, c, d);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return geo;
+    };
+
+    const sharedLegGeo = buildSeatedLegGeo();
     for (const side of [-1, 1] as const) {
-      const lx = side * (isFemale ? body.legX * 1.06 : body.legX);
-      // Pivot each seated leg at the hip socket so the Room 103 clinician can spread her knees
-      // cleanly around the chair's narrow hydraulic column when seated on the exam stool.
+      const lx = side * (isFemale ? body.legX * 1.04 : body.legX);
       const legGroup = new THREE.Group();
       legGroup.position.set(lx, 0, legPivotZ);
 
-      // Rounded hip cap merging smoothly into the seated pelvis
-      const hipCap = new THREE.Mesh(new THREE.SphereGeometry(thighTopR * 0.98, 16, 12), clothMat);
-      hipCap.position.set(0, thighY, 0.01);
-
-      // Tapered anatomical thigh (fuller at hip/thigh, tapering smoothly into the knee)
-      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(kneeR, thighTopR, thighLen, 16), clothMat);
-      thigh.rotation.x = Math.PI / 2;
-      thigh.position.set(0, thighY, thighLen / 2 + 0.01);
-      this.seatedThighs.push(thigh as unknown as THREE.Mesh<THREE.CapsuleGeometry>);
-
-      // Smooth rounded knee joint sphere eliminating any harsh flat cylinder crease
-      const knee = new THREE.Mesh(new THREE.SphereGeometry(kneeR * 1.01, 16, 12), clothMat);
-      knee.position.set(0, thighY - 0.004, kneeZ - legPivotZ + 0.02);
-
-      // Tapered calf/shin down cleanly into the shoe
-      const shin = new THREE.Mesh(new THREE.CylinderGeometry(kneeR * 0.96, ankleR, shinH, 16), clothMat);
-      shin.position.set(0, 0.055 + shinH / 2, kneeZ - legPivotZ + 0.02);
+      const legMesh = new THREE.Mesh(sharedLegGeo, clothMat);
 
       const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.055, 0.21), shoeMat);
-      shoe.position.set(0, 0.032, kneeZ - legPivotZ + 0.08);
+      shoe.position.set(0, 0.032, kneeLocalZ + 0.085);
       const sole = new THREE.Mesh(new THREE.BoxGeometry(0.092, 0.016, 0.22), soleMat);
-      sole.position.set(0, 0.008, kneeZ - legPivotZ + 0.08);
+      sole.position.set(0, 0.008, kneeLocalZ + 0.085);
 
-      legGroup.add(hipCap, thigh, knee, shin, shoe, sole);
+      legGroup.add(legMesh, shoe, sole);
       this.seatedLegGroups.push({ side, group: legGroup });
       this.seatedLegs.add(legGroup);
     }
