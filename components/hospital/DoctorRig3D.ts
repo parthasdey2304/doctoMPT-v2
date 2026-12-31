@@ -150,6 +150,8 @@ export class DoctorRig3D {
   private walkBlend = 0;
   private curtainPulling = false;
   private sitBlend = 0;
+  /** Smooth 0->1 blend that raises arms into bedside exam pose only after arriving & facing the patient. */
+  private examArmBlend = 0;
   /** Offsets breathing, blinking and gestures so the staff never move in unison. */
   private readonly phase: number;
   private readonly target: MouthPose = { open: 0, round: 0, energy: 0 };
@@ -600,9 +602,7 @@ export class DoctorRig3D {
       // Lean around the seated hips, keeping the coat over the stool and thighs.
       this.upperBody.position.set(0, -SEATED_HIP_Y, 0).applyQuaternion(this.upperBody.quaternion);
       this.upperBody.position.y += SEATED_HIP_Y - this.sitDrop * this.sitBlend;
-    }
-
-    if (this.walkLegs) {
+    } else if (this.walkLegs) {
       // Pivot the nurse's lean at the waist so it doesn't push the whole waistband forward.
       this.upperBody.position.set(0, -NURSE_WAIST_Y, 0).applyQuaternion(this.upperBody.quaternion);
       this.upperBody.position.y += NURSE_WAIST_Y - this.sitDrop * this.sitBlend;
@@ -618,6 +618,11 @@ export class DoctorRig3D {
         this.walkLegs.knees[i].rotation.x = knee;
         this.walkLegs.feet[i].rotation.x = foot;
       }
+    } else if (this.walkBlend > 0.001) {
+      // Pivot doctor's walking lean around the waist (y = 0.98) so the coat skirt never tilts forward into the glutes.
+      const waistY = 0.98;
+      this.upperBody.position.set(0, -waistY, 0).applyQuaternion(this.upperBody.quaternion);
+      this.upperBody.position.y += waistY - this.sitDrop * this.sitBlend;
     }
 
     this.applyArms(elapsed, breath);
@@ -653,12 +658,13 @@ export class DoctorRig3D {
     this.standingLegs.visible = !seatedNow;
     if (this.clipboard) this.clipboard.visible = !this.examining;
 
+    let targetExamArm = 0;
     if (this.examining && this.examTarget) {
       const dx = this.examTarget.standX - this.object.position.x;
       const dz = this.examTarget.standZ - this.object.position.z;
       const examDist = Math.hypot(dx, dz);
-      // Wait briefly until stood up before walking out of the desk chair
-      if (examDist > 0.08 && this.sitBlend < 0.35) {
+      // Finish standing upright from the desk chair before walking to the exam bed.
+      if (examDist > 0.08 && this.sitBlend < 0.2) {
         const step = Math.min(examDist, dt * 1.25);
         this.object.position.x += (dx / examDist) * step;
         this.object.position.z += (dz / examDist) * step;
@@ -677,6 +683,10 @@ export class DoctorRig3D {
         );
         const diff = Math.atan2(Math.sin(goalYaw - this.object.rotation.y), Math.cos(goalYaw - this.object.rotation.y));
         this.object.rotation.y += diff * damp(dt, 5);
+        // Raise hands smoothly only after arriving upright and turning to face the patient.
+        if (!this.examTarget.seated && this.sitBlend < 0.15 && Math.abs(diff) < 0.35) {
+          targetExamArm = 1;
+        }
       } else {
         this.walking = false;
       }
@@ -685,7 +695,7 @@ export class DoctorRig3D {
         // Phase 1 & 2: Stand upright, turn toward the desk chair, and walk across the floor (no flying!).
         const dx = this.restPos.x - this.object.position.x;
         const dz = this.restPos.z - this.object.position.z;
-        if (this.sitBlend < 0.35) {
+        if (this.sitBlend < 0.2) {
           const step = Math.min(restDist, dt * 1.15);
           this.object.position.x += (dx / restDist) * step;
           this.object.position.z += (dz / restDist) * step;
@@ -707,6 +717,7 @@ export class DoctorRig3D {
         }
       }
     }
+    this.examArmBlend += (targetExamArm - this.examArmBlend) * damp(dt, targetExamArm > this.examArmBlend ? 3.8 : 7.0);
 
     const onStool = Boolean(this.stoolWaist && this.examining && this.examTarget?.seated && seatedNow &&
       Math.hypot(this.examTarget.standX - this.object.position.x, this.examTarget.standZ - this.object.position.z) < 0.08);
@@ -845,45 +856,62 @@ export class DoctorRig3D {
         hand.rotation.set(0, 0, 0);
         continue;
       }
-      if (examining) {
-        if (this.onStool) {
-          if (side === 1) {
-            // Keep arm position still; gently move the left wrist left/right and flex fingers slightly.
-            shoulder.rotation.set(-0.76, 0, 0.08);
-            elbow.rotation.set(-1.22, -0.42, 0);
-            const sway = Math.sin(elapsed * 2.1 + phase);
-            hand.rotation.set(
-              0.22 + Math.sin(elapsed * 3.4 + phase) * 0.04,
-              sway * 0.22,
-              sway * 0.14,
-            );
-            const flex = this.leftGloveFlex;
-            if (flex) {
-              const pos = flex.geom.getAttribute('position') as THREE.BufferAttribute;
-              const { base, indices, weights, phases } = flex;
-              for (let k = 0; k < indices.length; k++) {
-                const i3 = indices[k] * 3;
-                const w = weights[k];
-                const wave = Math.sin(elapsed * 3.1 + phase + phases[k]);
-                pos.array[i3] = base[i3] - 0.009 * w * wave;
-                pos.array[i3 + 1] = base[i3 + 1] + 0.004 * w * Math.max(0, wave);
-                pos.array[i3 + 2] = base[i3 + 2] + 0.003 * w * Math.cos(elapsed * 2.3 + phases[k]);
-              }
-              pos.needsUpdate = true;
+      if (examining && this.onStool) {
+        if (side === 1) {
+          // Keep arm position still; gently move the left wrist left/right and flex fingers slightly.
+          shoulder.rotation.set(-0.76, 0, 0.08);
+          elbow.rotation.set(-1.22, -0.42, 0);
+          const sway = Math.sin(elapsed * 2.1 + phase);
+          hand.rotation.set(
+            0.22 + Math.sin(elapsed * 3.4 + phase) * 0.04,
+            sway * 0.22,
+            sway * 0.14,
+          );
+          const flex = this.leftGloveFlex;
+          if (flex) {
+            const pos = flex.geom.getAttribute('position') as THREE.BufferAttribute;
+            const { base, indices, weights, phases } = flex;
+            for (let k = 0; k < indices.length; k++) {
+              const i3 = indices[k] * 3;
+              const w = weights[k];
+              const wave = Math.sin(elapsed * 3.1 + phase + phases[k]);
+              pos.array[i3] = base[i3] - 0.009 * w * wave;
+              pos.array[i3 + 1] = base[i3 + 1] + 0.004 * w * Math.max(0, wave);
+              pos.array[i3 + 2] = base[i3 + 2] + 0.003 * w * Math.cos(elapsed * 2.3 + phases[k]);
             }
-          } else {
-            // Keep exact hand position, completely still, holding the exam torch.
-            shoulder.rotation.set(-0.52, 0, -0.12);
-            elbow.rotation.set(-1.33, 0.55, 0);
-            hand.rotation.set(0.07, -0.1, -0.05);
+            pos.needsUpdate = true;
           }
-          continue;
+        } else {
+          // Keep exact hand position, completely still, holding the exam torch.
+          shoulder.rotation.set(-0.52, 0, -0.12);
+          elbow.rotation.set(-1.33, 0.55, 0);
+          hand.rotation.set(0.07, -0.1, -0.05);
         }
-        // Gentle clinical bedside examination gesture facing the patient on the bed
+        continue;
+      }
+      if (this.examArmBlend > 0.005) {
+        // Smoothly lift hands from natural resting stance into the gentle bedside exam gesture.
+        const e = this.examArmBlend;
         const examWave = Math.sin(elapsed * 2.1 + phase + side) * 0.12;
-        shoulder.rotation.set(-0.36 + examWave * 0.6, 0, side * (0.16 + breath * 0.004));
-        elbow.rotation.set(-(0.92 + examWave * 0.5), -side * 0.28, 0);
-        hand.rotation.set(-0.14, side * 0.12, 0);
+        const basePitch = pitch - sitBlend * 0.22;
+        const baseTilt = side * (tilt + breath * 0.004);
+        const baseElbowX = -(bend - sitBlend * 0.18);
+        const baseElbowY = -side * inward;
+        shoulder.rotation.set(
+          THREE.MathUtils.lerp(basePitch, -0.36 + examWave * 0.6, e),
+          0,
+          THREE.MathUtils.lerp(baseTilt, side * (0.16 + breath * 0.004), e),
+        );
+        elbow.rotation.set(
+          THREE.MathUtils.lerp(baseElbowX, -(0.92 + examWave * 0.5), e),
+          THREE.MathUtils.lerp(baseElbowY, -side * 0.28, e),
+          0,
+        );
+        hand.rotation.set(
+          THREE.MathUtils.lerp(0, -0.14, e),
+          THREE.MathUtils.lerp(0, side * 0.12, e),
+          0,
+        );
         continue;
       }
       if (clipboard && side === 1) {
