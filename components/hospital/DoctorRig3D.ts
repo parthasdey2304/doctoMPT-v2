@@ -142,6 +142,7 @@ export class DoctorRig3D {
   private readonly startSeated: boolean;
   private restPos: { x: number; z: number } | null = null;
   private restYaw = 0;
+  private externalControl = false;
   private examTarget: { x: number; z: number; standX: number; standZ: number; seated?: boolean } | null = null;
   private examining = false;
   private walking = false;
@@ -581,10 +582,15 @@ export class DoctorRig3D {
     return Math.hypot(this.restPos.x - this.object.position.x, this.restPos.z - this.object.position.z);
   }
 
-  /** Used by room nurses while walking across the chamber (`speedScale` slows steps while pulling curtains). */
+  /** Used by room nurses and patrolling pharmacists while walking (`speedScale` scales gait frequency to match ground speed). */
   setWalking(walking: boolean, speedScale = 1): void {
     this.walking = walking;
     this.walkSpeedScale = speedScale;
+  }
+
+  /** When true, external controllers drive position/yaw/walking directly without `restPos` pulling the rig back. */
+  setExternalControl(active: boolean): void {
+    this.externalControl = active;
   }
 
   /** Raises the arm toward the curtain track while physically pulling the privacy curtain. */
@@ -603,37 +609,41 @@ export class DoctorRig3D {
     const walkTarget = this.walking ? 1 : 0;
     this.walkBlend += (walkTarget - this.walkBlend) * damp(dt, 7.5);
     if (this.walkBlend > 0.01) {
-      this.walkPhase += dt * 4.8 * this.walkSpeedScale;
+      this.walkPhase += dt * 4.4 * this.walkSpeedScale;
     }
 
     const breath = Math.sin(elapsed * 1.45 + this.phase);
+    const twist = Math.sin(this.walkPhase) * this.walkBlend;
+    const sway = Math.cos(this.walkPhase) * this.walkBlend;
     // Bounce the entire figure together during walking so the upper torso never detaches from the pants waistband.
-    const walkBob = Math.abs(Math.sin(this.walkPhase)) * 0.012 * this.walkBlend;
+    const walkBob = Math.abs(Math.sin(this.walkPhase)) * 0.014 * this.walkBlend;
     this.figure.position.y = walkBob;
     this.upperBody.position.y = -this.sitDrop * this.sitBlend;
     this.chest.scale.set(1 + breath * 0.003, 1 + breath * 0.0012, 1 + breath * 0.012);
     this.upperBody.rotation.z =
-      Math.sin(this.walkPhase) * 0.02 * this.walkBlend +
+      -0.022 * sway +
       Math.sin(elapsed * 0.42 + this.phase) * 0.004 * (1 - this.walkBlend);
+    this.upperBody.rotation.y = this.walkLegs ? -0.14 * twist : 0;
     const examBend = this.onStool ? 0 : 0.16 * this.examArmBlend;
-    this.upperBody.rotation.x = this.onStool ? STOOL_LEAN : 0.03 * this.walkBlend + examBend;
+    this.upperBody.rotation.x = this.onStool ? STOOL_LEAN : 0.025 * this.walkBlend + examBend;
     this.upperBody.position.z = 0;
     if (this.onStool) {
       // Lean around the seated hips, keeping the coat over the stool and thighs.
       this.upperBody.position.set(0, -SEATED_HIP_Y, 0).applyQuaternion(this.upperBody.quaternion);
       this.upperBody.position.y += SEATED_HIP_Y - this.sitDrop * this.sitBlend;
     } else if (this.walkLegs) {
-      // Pivot the nurse's lean at the waist so it doesn't push the whole waistband forward.
+      // Pivot the lean at the waist and match the dummy-patient (VisitorCrowd) gait cycle.
       this.upperBody.position.set(0, -NURSE_WAIST_Y, 0).applyQuaternion(this.upperBody.quaternion);
       this.upperBody.position.y += NURSE_WAIST_Y - this.sitDrop * this.sitBlend;
-      this.walkLegs.pelvis.rotation.y = Math.sin(this.walkPhase) * 0.045 * this.walkBlend;
+      this.walkLegs.pelvis.rotation.y = 0.05 * twist;
+      this.walkLegs.pelvis.position.x = 0.01 * sway;
       for (const i of [0, 1] as const) {
         const cycle = this.walkPhase + i * Math.PI;
         const swing = Math.sin(cycle);
         const lift = Math.max(0, Math.cos(cycle + 0.35)) ** 2;
-        const hip = -(0.03 + 0.34 * swing + 0.11 * lift) * this.walkBlend;
-        const knee = (0.05 + 0.76 * lift) * this.walkBlend;
-        const foot = -(hip + knee) * 0.8;
+        const hip = -(0.04 + 0.36 * swing + 0.14 * lift) * this.walkBlend;
+        const knee = (0.08 + 0.92 * lift) * this.walkBlend;
+        const foot = (0.42 * Math.max(0, -Math.sin(cycle - 0.25)) ** 4 - 0.2 * Math.max(0, swing) ** 4) * this.walkBlend - hip - knee;
         this.walkLegs.hips[i].rotation.x = hip;
         this.walkLegs.knees[i].rotation.x = knee;
         this.walkLegs.feet[i].rotation.x = foot;
@@ -677,7 +687,12 @@ export class DoctorRig3D {
     this.upperBody.position.y = -this.sitDrop * this.sitBlend;
     this.seatedLegs.visible = seatedNow;
     this.standingLegs.visible = !seatedNow;
-    if (this.clipboard) this.clipboard.visible = !this.examining;
+    if (this.clipboard) this.clipboard.visible = !this.examining && (!this.externalControl || this.walkBlend < 0.25);
+
+    if (this.externalControl) {
+      this.examArmBlend += (0 - this.examArmBlend) * damp(dt, 7.0);
+      return;
+    }
 
     let targetExamArm = 0;
     if (this.examining && this.examTarget) {
@@ -865,7 +880,7 @@ export class DoctorRig3D {
   }
 
   private applyArms(elapsed: number, breath: number): void {
-    const { emphasis, phase, sitBlend, examining, clipboard, walking, curtainPulling } = this;
+    const { emphasis, phase, sitBlend, examining, clipboard, curtainPulling } = this;
     for (const { side, shoulder, elbow, hand, rest } of this.arms) {
       const [pitch, tilt, bend, inward] = rest;
       if (curtainPulling && side === -1) {
@@ -876,10 +891,12 @@ export class DoctorRig3D {
         hand.rotation.set(-0.2, 0, 0);
         continue;
       }
-      if (walking && !curtainPulling) {
-        const swing = Math.sin(this.walkPhase) * side * 0.28 * this.walkBlend;
-        shoulder.rotation.set(swing, 0, side * (0.14 + breath * 0.004));
-        elbow.rotation.set(-(0.26 + Math.max(0, -swing) * 0.28), -side * 0.12, 0);
+      if (this.walkBlend > 0.01 && !curtainPulling && !this.examining && this.examArmBlend < 0.01) {
+        const swing = Math.sin(this.walkPhase) * side;
+        const armPitch = (0.36 * swing + 0.02) * this.walkBlend;
+        const forePitch = -(0.16 + (0.2 + 0.2 * Math.max(0, -swing)) * this.walkBlend);
+        shoulder.rotation.set(armPitch, 0, side * (0.11 + breath * 0.004));
+        elbow.rotation.set(forePitch, -side * 0.1, 0);
         hand.rotation.set(0, 0, 0);
         continue;
       }
