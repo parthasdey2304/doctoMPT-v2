@@ -97,6 +97,7 @@ export default function HospitalExperience() {
   const [isLookActive, setIsLookActive] = useState(false);
   const [staffTarget, setStaffTarget] = useState<StaffTarget | null>(null);
   const [seatPrompt, setSeatPrompt] = useState<SeatSpot | null>(null);
+  const [hangerPrompt, setHangerPrompt] = useState<string | null>(null);
   const [lockedDoorPrompt, setLockedDoorPrompt] = useState<LockedDoorPrompt | null>(null);
   const [playerSeat, setPlayerSeat] = useState<SeatSpot | null>(null);
   const [overlay, setOverlay] = useState<'reception' | 'chatModal' | 'rxModal' | null>(null);
@@ -427,6 +428,7 @@ export default function HospitalExperience() {
           },
           onStaffTarget: setStaffTarget,
           onSeatPrompt: setSeatPrompt,
+          onHangerPrompt: setHangerPrompt,
           onLockedDoorPrompt: setLockedDoorPrompt,
           onPlayerSeatChange: setPlayerSeat,
           onOpenReception: () => wakeReceptionRef.current(),
@@ -522,6 +524,10 @@ export default function HospitalExperience() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isTyping(event.target)) return;
       const lower = event.key.toLowerCase();
+      if (lower === 'k' && !event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (engineRef.current?.interactHanger()) event.preventDefault();
+        return;
+      }
       if (lower === 'q' && !event.repeat && lockedDoorRef.current) {
         event.preventDefault();
         setNurseToast((prev) =>
@@ -616,6 +622,8 @@ export default function HospitalExperience() {
               : staffTarget
           }
           seatPrompt={modalOpen ? null : seatPrompt}
+          hangerPrompt={modalOpen ? null : hangerPrompt}
+          onHanger={() => engineRef.current?.interactHanger()}
           lockedDoorPrompt={modalOpen ? null : lockedDoorPrompt}
           playerSeat={modalOpen ? null : playerSeat}
           onSit={(seat) => engineRef.current?.sitOn(seat)}

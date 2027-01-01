@@ -27,6 +27,8 @@ interface HospitalHudProps {
   isLookActive?: boolean;
   /** Nearest unoccupied sofa, chair, or exam bed within reach. */
   seatPrompt?: SeatSpot | null;
+  hangerPrompt?: string | null;
+  onHanger?: () => void;
   /** Locked room door in front of the player. */
   lockedDoorPrompt?: LockedDoorPrompt | null;
   /** Currently occupied seat or exam bed (shows Stand Up pill & exam status). */
@@ -51,6 +53,7 @@ interface HospitalHudProps {
 
 export function HospitalHud({
   zone, destination, staffTarget, seatPrompt = null, lockedDoorPrompt = null,
+  hangerPrompt, onHanger,
   playerSeat = null,
   onSit, onStandUp, isLookActive = false, hasLiveBar = false, onOpenTutorial,
   arrowSlotRef, arrowRotRef, arrowDistRef,
@@ -185,7 +188,7 @@ export function HospitalHud({
         </div>
       )}
 
-      {!playerSeat && !lockedDoorPrompt && seatPrompt && onSit && (
+      {!playerSeat && !lockedDoorPrompt && (hangerPrompt || (seatPrompt && onSit)) && (
         <div
           className={`pointer-events-none fixed inset-x-3 z-40 flex justify-center ${
             hasLiveBar ? 'bottom-28 md:bottom-24' : 'bottom-24 md:bottom-6'
@@ -193,10 +196,10 @@ export function HospitalHud({
         >
           <button
             type="button"
-            onClick={() => onSit(seatPrompt)}
+            onClick={() => hangerPrompt ? onHanger?.() : seatPrompt && onSit?.(seatPrompt)}
             className="pointer-events-auto my-1 flex min-h-10 cursor-pointer items-center gap-2 rounded-full bg-teal-700/95 px-4 py-2 text-xs font-semibold text-white shadow-xl ring-1 ring-white/25 backdrop-blur-sm hover:bg-teal-600"
           >
-            {seatPrompt.label} [E]
+            {hangerPrompt ? `${hangerPrompt} [K]` : `${seatPrompt?.label} [E]`}
           </button>
         </div>
       )}
