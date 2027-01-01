@@ -193,9 +193,12 @@ export function seatGynPatient(body: VisitorBody, gender: VisitorGender, skin: n
     shin.quaternion.premultiply(channel).premultiply(thighRotation.invert());
     body.feet[i].rotation.set(-0.06, 0, 0);
   }
-  const restore = gender === 'female' ? fitExamShorts(body, skin, scale) : undefined;
+  // Keep the patient's original trousers and shoes on consistently throughout the exam (no popping outfit swap).
+  void fitExamShorts;
+  void skin;
+  void scale;
+  void gender;
   return () => {
-    restore?.();
     pelvis.rotation.set(0, 0, 0);
   };
 }
