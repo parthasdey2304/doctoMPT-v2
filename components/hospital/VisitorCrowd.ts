@@ -285,6 +285,17 @@ type StartSpec =
 
 /** Clear path walking around the non-cupboard end of the room desk to the front side of the exam bed. */
 function roomBedPath(room: HospitalRoom): Vec2[] {
+  if (room.code === '103') {
+    const clearZ = room.center.z - 1.45;
+    // Route clearly east (x = -11.75) of the rolling Mayo instrument trolley at (-12.58, -11.06)
+    // so patients entering or leaving the Gynecology exam chair never walk through the tool table.
+    return [
+      { x: room.desk.x + room.facing * 1.0, z: clearZ },
+      { x: -11.75, z: clearZ },
+      { x: -11.75, z: GYN_STATION.chair.z },
+      { x: -12.55, z: GYN_STATION.chair.z },
+    ];
+  }
   const clearZ = room.side === -1 ? room.center.z - 1.45 : room.center.z + 1.45;
   return [
     { x: room.desk.x + room.facing * 1.0, z: clearZ },

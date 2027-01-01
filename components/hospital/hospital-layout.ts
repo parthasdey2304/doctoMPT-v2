@@ -532,7 +532,7 @@ export const FURNITURE_COLLIDERS: readonly Collider[] = [
     around(`${r.code}-doctor`, r.doctorSpot, 0.5, 0.6, 1.7),
     ...(r.doctorSeated ? [] : [around(`${r.code}-office-chair`, r.officeChair, 0.6, 0.6, 1.1)]),
     around(`${r.code}-couch`, r.code === '103' ? { x: -13.45, z: -10.35 } : r.couch, r.code === '103' ? 0.9 : 0.75, r.code === '103' ? 1.35 : 1.95, 0.7),
-    ...(r.code === '103' ? [around('103-trolley', { x: -12.58, z: -11.34 }, 0.6, 0.44, 0.88)] : []),
+    ...(r.code === '103' ? [around('103-trolley', { x: -12.58, z: -11.06 }, 0.6, 0.44, 0.88)] : []),
     around(`${r.code}-cupboard`, r.cupboard, 1.08, 0.42, 1.95),
     ...r.chairs.map((c, i) => around(`${r.code}-chair-${i}`, c, 0.5, 0.5, 0.85)),
   ]),
