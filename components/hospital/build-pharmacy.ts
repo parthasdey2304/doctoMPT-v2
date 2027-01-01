@@ -283,29 +283,47 @@ export function buildPharmacy(
     parent.add(medMesh);
   }
 
+  // Realistic translucent white plastic pharmacy carry bag with medicine boxes inside & loop handles
+  const buildPlasticBag = (): THREE.Group => {
+    const bag = new THREE.Group();
+    const plasticMat = new THREE.MeshStandardMaterial({
+      color: '#f8fafc',
+      roughness: 0.35,
+      metalness: 0.04,
+      transparent: true,
+      opacity: 0.92,
+    });
+    const pouch = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.135, 0.25, 16), plasticMat);
+    pouch.scale.set(1.05, 1, 0.62);
+    pouch.position.y = -0.17;
+    const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.125, 0.055, 16), greenMat);
+    stripe.scale.set(1.07, 1, 0.64);
+    stripe.position.y = -0.17;
+    // Tiny colorful medicine boxes visible inside top opening of the plastic bag
+    const innerA = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.05), new THREE.MeshStandardMaterial({ color: '#0d9488', roughness: 0.5 }));
+    innerA.position.set(-0.04, -0.06, 0);
+    const innerB = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.05), new THREE.MeshStandardMaterial({ color: '#ea580c', roughness: 0.5 }));
+    innerB.position.set(0.04, -0.055, 0.01);
+    // Two thin curved plastic loop handles rising cleanly to the grip point at y = 0
+    for (const side of [-1, 1]) {
+      const handle = new THREE.Mesh(
+        new THREE.TorusGeometry(0.065, 0.009, 8, 18, Math.PI),
+        plasticMat,
+      );
+      handle.position.set(0, -0.05, side * 0.038);
+      bag.add(handle);
+    }
+    bag.add(pouch, stripe, innerA, innerB);
+    return bag;
+  };
+
   // 3D medicine packet placed on the counter when the pharmacist packs a prescription
-  const packet = new THREE.Group();
-  const bagBody = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, 0.28, 0.14),
-    new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.7 }),
-  );
-  bagBody.position.y = 0.14;
-  const bagStripe = new THREE.Mesh(
-    new THREE.BoxGeometry(0.246, 0.08, 0.146),
-    greenMat,
-  );
-  bagStripe.position.y = 0.14;
-  const bagFold = new THREE.Mesh(
-    new THREE.BoxGeometry(0.25, 0.04, 0.15),
-    greenMat,
-  );
-  bagFold.position.y = 0.28;
-  packet.add(bagBody, bagStripe, bagFold);
-  packet.position.set(12.25, y0 + 1.0, -10.8);
+  const packet = buildPlasticBag();
+  packet.position.set(12.25, y0 + 1.3, -10.8);
   packet.visible = false;
   parent.add(packet);
 
-  // Female pharmacist intern wearing a green dress/scrubs standing behind the checkout counter
+  // Female pharmacist intern wearing light blue dress/scrubs standing behind the checkout counter
   const pharmacist = new DoctorRig3D('reception', 99, {
     startSeated: false,
     hasClipboard: true,
@@ -316,67 +334,117 @@ export function buildPharmacy(
   pharmacist.captureRestPose();
   parent.add(pharmacist.object);
 
-  // Ambient customer who walks into the Pharmacy, waits at the counter, and leaves carrying a plastic bag of medicines
-  const customerLook: CharacterLook = {
-    gender: 'male',
-    role: 'nurse',
-    skin: '#b57d52',
-    lips: '#8f5446',
-    eyes: '#382214',
-    hair: '#17120f',
-    hairStyle: 'sidePart',
-    top: 'scrubs',
-    topColor: '#3b82f6',
-    trousers: '#334155',
-    pose: 'relaxed',
-    face: { width: 1, jaw: 1, chin: 1, cheek: 1, nose: 1, brow: 1 },
-  };
-  const customer = new DoctorRig3D('reception', 101, {
-    startSeated: false,
-    hasClipboard: false,
-    lookOverride: customerLook,
-  });
-  const carryBag = packet.clone();
-  carryBag.scale.setScalar(1.05);
-  carryBag.position.set(0.24, 0.72, 0.16);
-  carryBag.visible = false;
-  customer.object.add(carryBag);
-  parent.add(customer.object);
+  // 3 distinct ambient customers walking continuously from the First Floor gallery into the Pharmacy,
+  // waiting at the counter, and leaving carrying the plastic medicine bag cleanly in their right hand.
+  const customerSpecs: { look: CharacterLook; laneZ: number; offset: number }[] = [
+    {
+      laneZ: -10.1,
+      offset: 0,
+      look: {
+        gender: 'male', role: 'nurse', skin: '#b57d52', lips: '#8f5446', eyes: '#382214',
+        hair: '#17120f', hairStyle: 'sidePart', top: 'scrubs', topColor: '#3b82f6', trousers: '#334155',
+        pose: 'relaxed', face: { width: 1, jaw: 1, chin: 1, cheek: 1, nose: 1, brow: 1 },
+      },
+    },
+    {
+      laneZ: -11.95,
+      offset: 10,
+      look: {
+        gender: 'female', role: 'nurse', skin: '#c8946e', lips: '#a85a5e', eyes: '#3b2416',
+        hair: '#1a120f', hairStyle: 'layered', top: 'scrubs', topColor: '#a855f7', trousers: '#1e293b',
+        pose: 'relaxed', face: { width: 0.95, jaw: 0.89, chin: 0.88, cheek: 1.12, nose: 0.84, brow: 0.35 },
+      },
+    },
+    {
+      laneZ: -11.5,
+      offset: 20,
+      look: {
+        gender: 'male', role: 'nurse', skin: '#a87450', lips: '#875044', eyes: '#2a1810',
+        hair: '#15110f', hairStyle: 'fade', top: 'scrubs', topColor: '#f59e0b', trousers: '#272c34',
+        pose: 'relaxed', face: { width: 1.01, jaw: 1.04, chin: 1.05, cheek: 1, nose: 1, brow: 1 },
+      },
+    },
+  ];
 
-  const cycle = 22; // 0-6 walk in, 6-10 wait at counter, 10-16 leave with plastic bag, 16-22 pause outside
+  const customers = customerSpecs.map((spec, idx) => {
+    const rig = new DoctorRig3D('reception', 101 + idx, {
+      startSeated: false,
+      hasClipboard: false,
+      lookOverride: spec.look,
+    });
+    const bag = buildPlasticBag();
+    // Hang cleanly downward from the palm/finger grip along local -Y (zero hand clipping between boxes!)
+    bag.position.set(0.015, -0.075, 0.01);
+    bag.visible = false;
+    rig.attachRightHandProp(bag);
+    parent.add(rig.object);
+    return { rig, bag, laneZ: spec.laneZ, offset: spec.offset };
+  });
+
+  // Continuous 30s loop per customer:
+  // 0-5s: walk from far gallery north/south toward Pharmacy door
+  // 5-10s: enter Pharmacy & walk to counter
+  // 10-14.5s: wait at counter; pharmacist hands plastic bag at 12.8s
+  // 14.5-19.5s: walk out of Pharmacy holding the plastic medicine bag in right hand
+  // 19.5-25s: walk away down the gallery toward the stairs/other rooms
+  const cycle = 30;
   const updateCustomer = (dt: number, elapsed: number) => {
-    const t = elapsed % cycle;
-    if (t < 6) {
-      const k = t / 6;
-      customer.object.visible = true;
-      carryBag.visible = false;
-      customer.object.position.set(5.4 + k * 5.9, y0, -9.85);
-      customer.object.rotation.y = Math.PI / 2;
-      customer.setWalking(true);
-    } else if (t < 10) {
-      customer.object.visible = true;
-      carryBag.visible = t > 8.6;
-      customer.object.position.set(11.3, y0, -9.85);
-      customer.object.rotation.y = Math.PI / 2;
-      customer.setWalking(false);
-    } else if (t < 16) {
-      const k = (t - 10) / 6;
-      customer.object.visible = true;
-      carryBag.visible = true;
-      customer.object.position.set(11.3 - k * 5.9, y0, -9.85);
-      customer.object.rotation.y = -Math.PI / 2;
-      customer.setWalking(true);
-    } else {
-      customer.object.visible = false;
-      carryBag.visible = false;
-      customer.setWalking(false);
-    }
-    if (customer.object.visible) {
-      customer.update(dt, elapsed);
+    for (const c of customers) {
+      const t = (elapsed + c.offset) % cycle;
+      let px = 4.4;
+      let pz = -13.0;
+      let yaw = 0;
+      let walking = false;
+      let hasBag = false;
+
+      if (t < 5) {
+        const k = t / 5;
+        px = 4.4;
+        pz = -13.4 + k * (c.laneZ - -13.4);
+        yaw = 0;
+        walking = true;
+      } else if (t < 10) {
+        const k = (t - 5) / 5;
+        px = 4.4 + k * (11.25 - 4.4);
+        pz = c.laneZ;
+        yaw = Math.PI / 2;
+        walking = true;
+      } else if (t < 14.5) {
+        px = 11.25;
+        pz = c.laneZ;
+        yaw = Math.PI / 2;
+        walking = false;
+        hasBag = t > 12.8;
+      } else if (t < 19.5) {
+        const k = (t - 14.5) / 5;
+        px = 11.25 - k * (11.25 - 4.4);
+        pz = c.laneZ;
+        yaw = -Math.PI / 2;
+        walking = true;
+        hasBag = true;
+      } else if (t < 25) {
+        const k = (t - 19.5) / 5.5;
+        px = 4.4;
+        pz = c.laneZ + k * (-13.4 - c.laneZ);
+        yaw = Math.PI;
+        walking = true;
+        hasBag = true;
+      } else {
+        c.rig.object.visible = false;
+        c.bag.visible = false;
+        continue;
+      }
+
+      c.rig.object.visible = true;
+      c.bag.visible = hasBag;
+      c.rig.object.position.set(px, y0, pz);
+      c.rig.object.rotation.y = yaw;
+      c.rig.setWalking(walking);
+      c.rig.update(dt, elapsed);
     }
   };
   const disposeCustomer = () => {
-    customer.dispose();
+    for (const c of customers) c.rig.dispose();
   };
 
   // Unused import guard for collider sync verification

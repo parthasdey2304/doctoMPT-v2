@@ -532,6 +532,11 @@ export class DoctorRig3D {
     this.poseAge = 0;
   }
 
+  /** Attaches a handheld prop (e.g. plastic medicine carry bag) directly to the right hand grip. */
+  attachRightHandProp(prop: THREE.Object3D): void {
+    this.arms[1].hand.add(prop);
+  }
+
   /** World position of the face, for framing the consultation camera. */
   facePosition(out = new THREE.Vector3()): THREE.Vector3 {
     const { position, rotation } = this.object;
