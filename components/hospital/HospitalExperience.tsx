@@ -19,6 +19,7 @@ import { HospitalLoadingScreen } from './HospitalLoadingScreen';
 import { HospitalMinimap, clampToRadar } from './HospitalMinimap';
 import {
   ROUTE_PATIENT_TO_DOCTOR_TOOL,
+  type PriorDepartmentVisit,
   buildHospitalDoctorInstruction,
   buildHospitalGreetingPrompt,
   buildReceptionistGreetingPrompt,
@@ -50,7 +51,7 @@ const LivePrescriptionCard = dynamic(
 
 type ActiveSpeaker = 'none' | 'reception' | HospitalDoctor;
 
-const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203', '301', '302'];
+const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203', '301', '302', '303'];
 
 const WALK_IN: PatientIntake = {
   name: 'Guest Patient',
@@ -168,6 +169,8 @@ export default function HospitalExperience() {
   const [rxError, setRxError] = useState<string | null>(null);
   const [prescription, setPrescription] = useState<PrescriptionData | null>(null);
   const [isSavingRxToDb, setIsSavingRxToDb] = useState(false);
+  const [completedVisits, setCompletedVisits] = useState<PriorDepartmentVisit[]>([]);
+  const completedVisitsRef = useRef<PriorDepartmentVisit[]>([]);
   const [gazeToast, setGazeToast] = useState<{ doctorName: string; line: string } | null>(null);
   const [nurseToast, setNurseToast] = useState<{ roomCode: RoomCode; line: string } | null>(null);
   const gazeToastTimerRef = useRef<number | null>(null);
@@ -196,6 +199,9 @@ export default function HospitalExperience() {
   useEffect(() => {
     lockedDoorRef.current = lockedDoorPrompt;
   }, [lockedDoorPrompt]);
+  useEffect(() => {
+    completedVisitsRef.current = completedVisits;
+  }, [completedVisits]);
 
   const effectiveIntake = patientIntake ?? WALK_IN;
   const activeDoctor =
@@ -211,31 +217,38 @@ export default function HospitalExperience() {
     () =>
       sessionPersona === 'reception'
         ? buildReceptionistInstruction()
-        : buildHospitalDoctorInstruction(sessionPersona, effectiveIntake),
-    [sessionPersona, effectiveIntake]
+        : buildHospitalDoctorInstruction(sessionPersona, effectiveIntake, completedVisits),
+    [sessionPersona, effectiveIntake, completedVisits]
   );
 
   const initialGreetingPrompt = useMemo(
     () =>
       sessionPersona === 'reception'
         ? buildReceptionistGreetingPrompt(patientIntake)
-        : buildHospitalGreetingPrompt(sessionPersona, effectiveIntake),
-    [sessionPersona, patientIntake, effectiveIntake]
+        : buildHospitalGreetingPrompt(sessionPersona, effectiveIntake, completedVisits),
+    [sessionPersona, patientIntake, effectiveIntake, completedVisits]
   );
 
   const externalPatientContext = useMemo(() => {
     if (sessionPersona === 'reception') {
-      return 'Role: Hospital Front-Desk Receptionist (Indian female). Collect Name, Age, and Symptoms, then call route_patient_to_doctor.';
+      return 'Role: Hospital Front-Desk Receptionist (Indian female). Ask ONE question per turn to collect Name, Age, and Symptoms, then call route_patient_to_doctor.';
     }
+    const priorRx = completedVisits
+      .filter((v) => v.roomCode !== sessionPersona.roomCode && v.hasPrescription)
+      .map((v) => v.department);
     return [
       `Active Specialist Room: ${sessionPersona.roomCode} — ${sessionPersona.department} (${sessionPersona.name})`,
       effectiveIntake.name ? `Patient Name: ${effectiveIntake.name}` : '',
       effectiveIntake.age ? `Patient Age: ${effectiveIntake.age}` : '',
-      effectiveIntake.symptoms ? `Symptoms shared at Reception: ${effectiveIntake.symptoms}` : '',
+      priorRx.length > 0
+        ? `ALREADY prescribed in earlier visit(s): ${priorRx.join(', ')}. Do NOT issue a duplicate prescription or call generate_prescription unless the patient describes a NEW ${sessionPersona.department} issue.`
+        : effectiveIntake.symptoms
+        ? `Symptoms shared at Reception: ${effectiveIntake.symptoms}`
+        : '',
     ]
       .filter(Boolean)
       .join('\n');
-  }, [sessionPersona, effectiveIntake]);
+  }, [sessionPersona, effectiveIntake, completedVisits]);
 
   const extraTools = useMemo(() => [ROUTE_PATIENT_TO_DOCTOR_TOOL], []);
 
@@ -575,7 +588,7 @@ export default function HospitalExperience() {
         return;
       }
       const intake = patientIntakeRef.current ?? WALK_IN;
-      const prompt = buildHospitalGreetingPrompt(doctor, intake);
+      const prompt = buildHospitalGreetingPrompt(doctor, intake, completedVisitsRef.current);
 
       // Keep existing transcript on manual reconnect to the same doctor; reset when switching rooms.
       if (!sameActiveDoctor) {
@@ -642,6 +655,13 @@ export default function HospitalExperience() {
         ? activeSpeakerRef.current
         : null;
     if (!doc || isGeneratingRx || messages.length === 0) return;
+
+    // Never issue an unsolicited prescription in a room before the patient has actually spoken here.
+    const hasPatientMessage = messages.some((m) => m.role === 'patient' && m.text.trim().length > 0);
+    if (!hasPatientMessage) {
+      setRxStatus(`No new ${doc.department} issue has been discussed yet — no prescription generated.`);
+      return;
+    }
     setIsGeneratingRx(true);
     setRxError(null);
     setRxStatus('Generating official prescription...');
@@ -667,6 +687,10 @@ export default function HospitalExperience() {
       if (!res.ok) throw new Error(data.error || 'Failed to generate prescription.');
 
       setPrescription(data);
+      setCompletedVisits((prev) => {
+        const rest = prev.filter((v) => v.roomCode !== doc.roomCode);
+        return [...rest, { roomCode: doc.roomCode, department: doc.department, hasPrescription: true }];
+      });
       // Download exact same A4 portrait PDF as the / route
       const { generatePrescriptionPdf } = await import('@/lib/prescription-pdf');
       generatePrescriptionPdf(data, true);
