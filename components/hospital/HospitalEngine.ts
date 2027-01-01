@@ -112,6 +112,8 @@ export class HospitalEngine {
   private readonly staff: StaffCast;
   private readonly pharmacist: DoctorRig3D;
   private readonly pharmacyPacket: THREE.Group;
+  private readonly updatePharmacyCustomer: (dt: number, elapsed: number) => void;
+  private readonly disposePharmacyCustomer: () => void;
   private readonly guide = new FloorGuidePath(this.scene);
   private readonly environment: THREE.WebGLRenderTarget;
   private readonly raycaster = new THREE.Raycaster();
@@ -206,6 +208,8 @@ export class HospitalEngine {
     const firstFloor = buildFirstFloor(this.scene, materials);
     this.pharmacist = firstFloor.pharmacist;
     this.pharmacyPacket = firstFloor.pharmacyPacket;
+    this.updatePharmacyCustomer = firstFloor.updatePharmacyCustomer;
+    this.disposePharmacyCustomer = firstFloor.disposePharmacyCustomer;
     this.roomDoors = [...groundWing.doors, ...firstFloor.doors];
     this.curtains = [...groundWing.curtains, ...firstFloor.curtains];
     for (const curtain of this.curtains) this.curtainByCode.set(curtain.roomCode, curtain);
@@ -569,6 +573,7 @@ export class HospitalEngine {
     this.guide.clear();
     this.staff.dispose();
     this.pharmacist.dispose();
+    this.disposePharmacyCustomer();
     this.nurses.dispose();
     this.playerBodyExtraCleanup?.();
     this.playerBodyExtraCleanup = null;
@@ -713,6 +718,7 @@ export class HospitalEngine {
     this.updateGazeCallout(dt);
     this.staff.update(dt, time / 1000, this.camera.position, busyTargets);
     this.pharmacist.update(dt, time / 1000, this.camera.position);
+    this.updatePharmacyCustomer(dt, time / 1000);
     // Keep every seated doctor's swivel chair upper body (seat, backrest, armrests) locked to their facing angle
     // ONLY while the doctor is actually seated in the chair (stays neatly at the desk while walking to/from the bed).
     for (const [code, chair] of this.swivelChairs) {
