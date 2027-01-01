@@ -103,7 +103,7 @@ function fitExamShorts(body: VisitorBody, skin: number, scale: number): () => vo
       (z + (z + 0.0155) * fit - 0.049 * fold) * scale);
   }
   geometry.computeVertexNormals();
-  const cloth = new THREE.MeshStandardMaterial({ color: 0x194455, roughness: 0.88 });
+  const cloth = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.88 });
   const bare = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.78 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95 });
   pants.geometry = geometry;
