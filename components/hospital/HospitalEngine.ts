@@ -111,6 +111,7 @@ export class HospitalEngine {
   private readonly crowd: VisitorCrowd;
   private readonly staff: StaffCast;
   private readonly pharmacist: DoctorRig3D;
+  private readonly pharmacyPacket: THREE.Group;
   private readonly guide = new FloorGuidePath(this.scene);
   private readonly environment: THREE.WebGLRenderTarget;
   private readonly raycaster = new THREE.Raycaster();
@@ -204,6 +205,7 @@ export class HospitalEngine {
     const groundWing = buildClinicWings(this.scene, materials);
     const firstFloor = buildFirstFloor(this.scene, materials);
     this.pharmacist = firstFloor.pharmacist;
+    this.pharmacyPacket = firstFloor.pharmacyPacket;
     this.roomDoors = [...groundWing.doors, ...firstFloor.doors];
     this.curtains = [...groundWing.curtains, ...firstFloor.curtains];
     for (const curtain of this.curtains) this.curtainByCode.set(curtain.roomCode, curtain);
@@ -282,6 +284,11 @@ export class HospitalEngine {
     this.syncControls();
     this.entrance.trigger(ENTER_SECONDS);
     this.setPhase('entering');
+  }
+
+  /** Shows the packed white-and-green medicine packet on the pharmacy counter. */
+  showPharmacyPacket(visible = true): void {
+    this.pharmacyPacket.visible = visible;
   }
 
   /** Suspends movement and look while a form or modal is open. */

@@ -272,7 +272,7 @@ function addFirstFloorShell(parent: THREE.Object3D, batch: StaticBatch, m: Hospi
 export function buildFirstFloor(
   parent: THREE.Object3D,
   m: HospitalMaterials,
-): { doors: RoomDoor[]; curtains: RoomCurtain[]; doctors: DoctorRig3D[]; swivelChairs: Map<string, THREE.Group>; pharmacist: DoctorRig3D } {
+): { doors: RoomDoor[]; curtains: RoomCurtain[]; doctors: DoctorRig3D[]; swivelChairs: Map<string, THREE.Group>; pharmacist: DoctorRig3D; pharmacyPacket: THREE.Group } {
   const batch = new StaticBatch();
   addStaircase(parent, batch, m);
   addFirstFloorSlab(batch, m);
@@ -316,7 +316,7 @@ export function buildFirstFloor(
   upperFurniture.flush(upperGroup);
   parent.add(upperGroup);
 
-  const { pharmacist } = buildPharmacy(parent, m);
+  const { pharmacist, packet: pharmacyPacket } = buildPharmacy(parent, m);
 
-  return { doors, curtains, doctors, swivelChairs, pharmacist };
+  return { doors, curtains, doctors, swivelChairs, pharmacist, pharmacyPacket };
 }

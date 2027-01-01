@@ -502,9 +502,6 @@ export const PHARMACY_FURNITURE_COLLIDERS: readonly Collider[] = [
   rect('pharmacy-rack-e', 'furniture', 13.78, 14.32, -12.6, -9.0, 2.05, 1),
   rect('pharmacy-island', 'furniture', 8.9, 11.1, -11.16, -10.44, 1.0, 1),
   rect('pharmacy-counter', 'furniture', 12.1, 13.1, -11.8, -9.8, 1.05, 1),
-  around('pharmacy-trolley-1', { x: 7.65, z: -9.75 }, 0.84, 0.52, 0.96, 1),
-  around('pharmacy-trolley-2', { x: 7.65, z: -11.75 }, 0.84, 0.52, 0.96, 1),
-  around('pharmacy-trolley-3', { x: 10.6, z: -9.65 }, 0.84, 0.52, 0.96, 1),
 ];
 
 function firstFloorWingWalls(s: -1 | 1): Collider[] {

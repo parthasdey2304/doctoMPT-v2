@@ -37,6 +37,10 @@ const LiveOcrModal = dynamic(
   () => import('@/components/LiveOcrModal').then((m) => m.LiveOcrModal),
   { ssr: false }
 );
+const PharmacyModal = dynamic(
+  () => import('./PharmacyModal').then((m) => m.PharmacyModal),
+  { ssr: false }
+);
 
 const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203', '301', '302', '303'];
 
@@ -97,6 +101,7 @@ export default function HospitalExperience() {
   const [playerSeat, setPlayerSeat] = useState<SeatSpot | null>(null);
   const [overlay, setOverlay] = useState<'reception' | 'chatModal' | 'rxModal' | null>(null);
   const [ocrModalOpen, setOcrModalOpen] = useState(false);
+  const [pharmacyOpen, setPharmacyOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const tutorialCheckedRef = useRef(false);
   const [mapExpanded, setMapExpanded] = useState(false);
@@ -771,6 +776,33 @@ export default function HospitalExperience() {
           }}
           onSaveToDb={() => void session.handleSaveEncounter()}
           onClose={() => setOverlay(null)}
+        />
+      )}
+
+      {zone?.id === 'pharmacy' && !pharmacyOpen && !overlay && (
+        <div className="pointer-events-none fixed inset-x-3 bottom-24 z-40 flex justify-center md:bottom-8">
+          <button
+            type="button"
+            onClick={() => {
+              setPharmacyOpen(true);
+              engineRef.current?.setInputLocked(true);
+            }}
+            className="pointer-events-auto cursor-pointer rounded-full bg-emerald-700/95 px-5 py-2.5 text-xs font-semibold text-white shadow-xl ring-1 ring-white/25 backdrop-blur-sm hover:bg-emerald-600"
+          >
+            Talk to Pharmacist / Give Prescription
+          </button>
+        </div>
+      )}
+
+      {pharmacyOpen && (
+        <PharmacyModal
+          open={pharmacyOpen}
+          prescription={session.prescription}
+          onPacketReady={() => engineRef.current?.showPharmacyPacket(true)}
+          onClose={() => {
+            setPharmacyOpen(false);
+            engineRef.current?.setInputLocked(false);
+          }}
         />
       )}
 

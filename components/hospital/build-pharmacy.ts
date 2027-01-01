@@ -182,7 +182,7 @@ function addMedicineTrayRack(
 export function buildPharmacy(
   parent: THREE.Object3D,
   m: HospitalMaterials,
-): { pharmacist: DoctorRig3D } {
+): { pharmacist: DoctorRig3D; packet: THREE.Group } {
   const batch = new StaticBatch();
   const y0 = FIRST_FLOOR_Y;
   const { minX, maxX, minZ, maxZ } = PHARMACY_BOUNDS;
@@ -219,7 +219,7 @@ export function buildPharmacy(
       ctx.textAlign = 'center';
       fitText(ctx, '✚  PHARMACY · MEDICINE STORE', w / 2, h * 0.48, w * 0.92, h * 0.38, 700);
       ctx.fillStyle = '#bbf7d0';
-      fitText(ctx, 'Big Medicine Trays · Trolleys · First Floor', w / 2, h * 0.8, w * 0.9, h * 0.24, 500);
+      fitText(ctx, 'Prescription Pickup · First Floor', w / 2, h * 0.8, w * 0.9, h * 0.24, 500);
     });
     sign.position.set(ROOM_GLASS_X - 0.05 + face * 0.045, y0 + 2.94, signZ);
     sign.rotation.y = face === 1 ? Math.PI / 2 : -Math.PI / 2;
@@ -278,10 +278,27 @@ export function buildPharmacy(
     parent.add(medMesh);
   }
 
-  // Three supermarket-style shopping trolleys parked neatly near the entrance and aisle
-  addShoppingTrolley(parent, steelMat, greenMat, wheelMat, 7.65, y0, -9.75, Math.PI / 2, true);
-  addShoppingTrolley(parent, steelMat, greenMat, wheelMat, 7.65, y0, -11.75, Math.PI / 2, false);
-  addShoppingTrolley(parent, steelMat, greenMat, wheelMat, 10.6, y0, -9.65, -Math.PI / 2, true);
+  // 3D medicine packet placed on the counter when the pharmacist packs a prescription
+  const packet = new THREE.Group();
+  const bagBody = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.28, 0.14),
+    new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.7 }),
+  );
+  bagBody.position.y = 0.14;
+  const bagStripe = new THREE.Mesh(
+    new THREE.BoxGeometry(0.246, 0.08, 0.146),
+    greenMat,
+  );
+  bagStripe.position.y = 0.14;
+  const bagFold = new THREE.Mesh(
+    new THREE.BoxGeometry(0.25, 0.04, 0.15),
+    greenMat,
+  );
+  bagFold.position.y = 0.28;
+  packet.add(bagBody, bagStripe, bagFold);
+  packet.position.set(12.25, y0 + 1.0, -10.8);
+  packet.visible = false;
+  parent.add(packet);
 
   // Female pharmacist intern wearing a green dress/scrubs standing behind the checkout counter
   const pharmacist = new DoctorRig3D('reception', 99, {
@@ -296,6 +313,7 @@ export function buildPharmacy(
 
   // Unused import guard for collider sync verification
   void PHARMACY_FURNITURE_COLLIDERS;
+  void addShoppingTrolley;
 
-  return { pharmacist };
+  return { pharmacist, packet };
 }
