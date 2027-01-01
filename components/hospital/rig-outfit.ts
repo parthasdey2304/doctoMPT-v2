@@ -328,11 +328,6 @@ function addLanyard(batch: SculptBatch, m: RigMaterials, jacket: Profile, look: 
 export function addTorso(batch: SculptBatch, m: RigMaterials, look: CharacterLook, body: BodyShape): void {
   const doctor = look.role === 'doctor';
   const nurse = look.role === 'nurse';
-  const skin = new THREE.Color(look.skin);
-  const shade = mix(skin, new THREE.Color('#3a1c14'), 0.22);
-  // Darkens under the chin, where the baked lights cannot cast a shadow.
-  batch.add(m.skin, loftProfile(new Profile(body.neck, 2.1), 1.46, 1.6, 28, 10),
-    (_x, y) => mix(skin, shade, smoothstep(y, 1.5, 1.56)));
   const shirt = torsoSurface(body, look);
   addTop(batch, m, look, shirt, body.neck[1][1]);
   if (nurse) {

@@ -386,10 +386,10 @@ function armMatrix(gender: VisitorGender, side: number): THREE.Matrix4 {
   return new THREE.Matrix4().makeRotationZ(side * armTilt).setPosition(side * (shoulder.x + shoulderOut), shoulder.y, -0.006);
 }
 
-function addLegs(batch: BodyBatch, gender: VisitorGender): void {
+function addLegs(batch: BodyBatch, gender: VisitorGender, player: boolean): void {
   const { legX } = BODY_SHAPES[gender];
   const cuffY = CUFF_RINGS[0][0];
-  batch.add('bottom', trousers(gender, VISITOR_BUILDS[gender].hem + 0.055), (x, y, z) => {
+  batch.add('bottom', trousers(gender, VISITOR_BUILDS[gender].hem + 0.055, player), (x, y, z) => {
     const index = x < 0 ? 0 : 1;
     if (y < 0.58) return [SHIN + index, THIGH + index, smoothstep(y, KNEE_Y - 0.065, KNEE_Y + 0.065)];
     const front = smoothstep(z, -0.08, 0.09);
@@ -435,7 +435,7 @@ function visitorTemplate(gender: VisitorGender, isChild: boolean, player: boolea
   const joins = [new ShoulderJoin(bodyGender, SIDES[0], trunk), new ShoulderJoin(bodyGender, SIDES[1], trunk)] as const;
   addTrunk(batch, bodyGender, trunk, joins);
   if (!player) addHead(batch, gender);
-  addLegs(batch, bodyGender);
+  addLegs(batch, bodyGender, player && !isChild);
   SIDES.forEach((side, index) => addArm(batch, bodyGender, side, index, joins[index]));
 
   const scale = VISITOR_BUILDS[bodyGender].height / SCULPT_HEIGHT;
@@ -645,8 +645,8 @@ export class VisitorBody {
       this.shins[i].rotation.set(bend, 0, 0);
       this.feet[i].rotation.set(0.32, 0, 0);
     }
-    // Measured from the hip pivot to the lower thigh surface in this pose.
-    this.pelvis.position.y = top + 0.19 * this.scale + 0.008;
+    // Both player builds extend 197–200 mm below the pivot in this pose.
+    this.pelvis.position.y = top + 0.203;
   }
 
   /** Raises or lowers the pelvis so the lowest sole of the current leg pose rests exactly on the floor. */

@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import * as THREE from 'three';
-import { EXAM_HOOKS, fitExamShorts } from '../components/hospital/gynecology-chair';
-import { FIRST_FLOOR_Y } from '../components/hospital/hospital-layout';
+import { EXAM_HOOKS, examView, fitExamShorts, seatGynPatient } from '../components/hospital/gynecology-chair';
+import { FIRST_FLOOR_Y, ROOMS, SEAT_SPOTS } from '../components/hospital/hospital-layout';
 import { VisitorBody } from '../components/hospital/VisitorBodyRig';
 
 const colors = { skin: 0xb9825c, hair: 0x191919, top: 0x345678, bottom: 0x171717, shoe: 0xeeeeee };
@@ -74,6 +74,44 @@ test('seated thighs rest on the cushion in both outfits', () => {
         outfit?.restore();
       }
     }
+    body.dispose();
+  }
+});
+
+test('looking down in either private exam pose leaves both landmarks unobstructed', () => {
+  for (const code of ['103', '302']) {
+    const scene = new THREE.Scene();
+    const body = new VisitorBody('female', colors, false, 0, true);
+    scene.add(body.root);
+    const room = ROOMS.find(r => r.code === code)!;
+    const seat = SEAT_SPOTS.find(s => s.kind === 'bed' && s.roomCode === code)!;
+    const hook = EXAM_HOOKS.find(h => h.player && h.room === code)!;
+    const outfit = fitExamShorts(body, colors.skin, scene, room.floorY, 'female', hook);
+    if (code === '103') seatGynPatient(body, 'female', room.floorY);
+    else {
+      body.root.position.set(room.couch.x, room.floorY + 0.81, room.couch.z + 0.8);
+      body.root.rotation.x = -Math.PI / 2;
+      body.thighs.forEach((thigh, i) => { thigh.rotation.z = i ? 0.14 : -0.14; });
+      body.plantFeet();
+    }
+    outfit.setExamVisible(true, false);
+    scene.updateMatrixWorld(true);
+    const surface = body.pelvis.getObjectByName('vestibule') as THREE.Mesh;
+    const camera = new THREE.PerspectiveCamera(64, 1, 0.08, 260);
+    const pitch = examView(seat, -1.15, camera.position);
+    camera.rotation.set(pitch, code === '103' ? 0 : Math.PI, 0, 'YXZ');
+    camera.updateMatrixWorld();
+    for (const y of [0.009, -0.012]) {
+      const ray = new THREE.Raycaster(surface.localToWorld(new THREE.Vector3(0, y, 0.1)),
+        new THREE.Vector3(0, 0, -1).transformDirection(surface.matrixWorld));
+      const point = ray.intersectObject(surface, false)[0].point;
+      expect(Math.abs(point.clone().project(camera).y)).toBeLessThan(1);
+      ray.set(camera.position, point.clone().sub(camera.position).normalize());
+      expect(ray.intersectObject(body.root, true)[0].object === surface).toBe(true);
+    }
+    outfit.setExamVisible(false, false);
+    expect(surface.parent?.visible).toBe(false);
+    outfit.restore();
     body.dispose();
   }
 });

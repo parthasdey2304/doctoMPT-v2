@@ -169,7 +169,7 @@ export function chestRelief(depth: number): (x: number, y: number) => number {
  * start sharing their centre edge, as do the back panels. Weld before assigning weights
  * so even the split vertex has a single normal and follows both legs in a stride.
  */
-export function trousers(gender: VisitorGender, waist: number): THREE.BufferGeometry {
+export function trousers(gender: VisitorGender, waist: number, player = false): THREE.BufferGeometry {
   const { leg, legX, shoeScale } = BODY_SHAPES[gender];
   const { hips, crotchY, peakY, glute } = VISITOR_BUILDS[gender].pelvis;
   const seat = new Profile(hips, 2.3);
@@ -217,8 +217,20 @@ export function trousers(gender: VisitorGender, waist: number): THREE.BufferGeom
         const fullness = glute.depth * bump(x - glute.out, glute.breadth) * bump(y - glute.y, glute.rise);
         const reach = lerp(p.z - mid, Math.sin(a) * (front - back) / 2, blend)
           + (depth - Math.sin(a)) * (front - back) / 2;
-        const z = centre + facing * reach * (row === 0 ? 0.44 : 1) - (facing < 0 ? fullness * depth : 0);
-        return new THREE.Vector3(side * x, y, z);
+        let z = centre + facing * reach * (row === 0 ? 0.44 : 1) - (facing < 0 ? fullness * depth : 0);
+        let width = x;
+        if (player && y > 0.62) {
+          // The clothed and exam meshes share this contour. Fade before the
+          // shirt hem and keep the inseam and lateral panel seams together.
+          const female = gender === 'female';
+          const seat = bump(y - 0.823, 0.072) * (1 - smoothstep(y, 0.856, VISITOR_BUILDS[gender].hem - 0.008));
+          width += (female ? 0.016 : 0.008) * seat * smoothstep(x, 0.078, 0.19);
+          if (facing < 0) {
+            const round = bump(x - glute.out, 0.056) * smoothstep(x, 0, 0.05);
+            z -= (female ? 0.035 : 0.019) * seat * round * depth;
+          }
+        }
+        return new THREE.Vector3(side * width, y, z);
       }, 18, heights.length - 1));
     }
   }

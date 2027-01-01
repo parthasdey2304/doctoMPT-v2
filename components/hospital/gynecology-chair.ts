@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
-import { ROOM_BACK_X } from './hospital-layout';
+import { ROOM_BACK_X, type SeatSpot } from './hospital-layout';
 import type { HospitalMaterials } from './scene-kit';
 import { footwear, VISITOR_BUILDS, type VisitorGender } from './visitor-builds';
 import { buildPelvicModel } from './pelvic-model';
@@ -53,6 +53,15 @@ export const EXAM_HOOKS = [
 
 export type ExamHook = typeof EXAM_HOOKS[number];
 
+/** Lean over the shirt hem only while the seated player looks down. */
+export function examView(seat: SeatSpot, pitch: number, eye: THREE.Vector3) {
+  const lean = THREE.MathUtils.smoothstep(-pitch, 0.48, 1.08);
+  const reclined = seat.roomCode === '103';
+  eye.set(seat.eye.x, seat.eye.y + (reclined ? 0 : 0.28) * lean,
+    seat.eye.z + (reclined ? -0.37 : 0.18) * lean);
+  return pitch + (reclined ? -0.31 : 0.19) * lean;
+}
+
 export function buildExamHook(m: HospitalMaterials, hook: ExamHook, floorY: number) {
   const chrome = m.steel;
   const chassisWhite = m.white;
@@ -87,6 +96,36 @@ export function buildExamHook(m: HospitalMaterials, hook: ExamHook, floorY: numb
 export interface GynecologyStationResult {
   group: THREE.Group;
   dispose: () => void;
+}
+
+/** Prevent opposite thighs from pulling the inseam across the open exam pose. */
+export function fitExamTrousers(body: VisitorBody, gender: VisitorGender): () => void {
+  const pants = body.root.children.filter((object): object is THREE.SkinnedMesh => object instanceof THREE.SkinnedMesh)[3];
+  const original = pants.geometry;
+  const geometry = original.clone();
+  const position = geometry.getAttribute('position');
+  const indices = geometry.getAttribute('skinIndex');
+  const weights = geometry.getAttribute('skinWeight');
+  const thighs = body.thighs.map(thigh => pants.skeleton.bones.indexOf(thigh));
+  const scale = VISITOR_BUILDS[gender].height / SCULPT_HEIGHT;
+  const crotch = VISITOR_BUILDS[gender].pelvis.crotchY;
+  for (let i = 0; i < position.count; i++) {
+    const y = position.getY(i) / scale;
+    if (y <= 0.57 || y >= crotch) continue;
+    const side = position.getX(i) < 0 ? 0 : 1;
+    for (let c = 0; c < 4; c++) {
+      if (indices.getComponent(i, c) !== thighs[1 - side]) continue;
+      const transfer = weights.getComponent(i, c) * (1 - THREE.MathUtils.smoothstep(y, 0.67, crotch));
+      for (let k = 0; k < 4; k++) {
+        if (indices.getComponent(i, k) !== thighs[side]) continue;
+        weights.setComponent(i, k, weights.getComponent(i, k) + transfer);
+        weights.setComponent(i, c, weights.getComponent(i, c) - transfer);
+        break;
+      }
+    }
+  }
+  pants.geometry = geometry;
+  return () => { pants.geometry = original; geometry.dispose(); };
 }
 
 /** Keep the rig's welded trouser seat and skin weights. Separate the fabric and
@@ -164,14 +203,11 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
     const band = smoothstep(y, 0.88, 0.94) * (1 - smoothstep(y, 0.94, 0.998));
     const radius = ((Math.abs(x) / 0.182) ** 2.3 + (Math.abs(z + 0.0155) / 0.118) ** 2.3) ** (1 / 2.3);
     const fit = band > 0 ? band * (1 / radius - 1) : 0;
-    // Round the lateral hip contour without spreading the inner thigh seam.
-    const hip = smoothstep(Math.abs(x), 0.085, 0.17) * Math.exp(-(((y - 0.87) / 0.081) ** 2));
-    const contour = hip * (gender === 'female' ? 0.052 : 0.028);
-    position.setXYZ(i, x * (1 + fit + contour) * scale, (y - 0.038 * fold) * scale,
+    position.setXYZ(i, x * (1 + fit) * scale, (y - 0.038 * fold) * scale,
       (z + (z + 0.0155) * fit - 0.049 * fold) * scale);
   }
   geometry.computeVertexNormals();
-  const cloth = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.88 });
+  const cloth = new THREE.MeshStandardMaterial({ color: GYN_SHORTS_COLOR, roughness: 0.88 });
   const bare = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.78 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95 });
   pants.geometry = geometry;
@@ -265,10 +301,11 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
   function setExamVisible(visible: boolean, circumcised: boolean, dt = 0) {
     if (!playerGender || !station) return;
     if (visible && !model) {
-      model = buildPelvicModel(body, playerGender, skin, station.room === '103', circumcised);
+      model = buildPelvicModel(body, pants, playerGender, skin, station.room === '103', circumcised);
     }
     if (model && station.room === '302') model.update(visible, dt);
     if (model && model.group.visible !== visible) {
+      if (visible) model.alignToSurface();
       model.group.visible = visible;
       cloth.color.setHex(visible ? skin : GYN_SHORTS_COLOR);
     }

@@ -8,7 +8,7 @@ import {
   BODY_SHAPES, CHARACTER_LOOKS, HEAD_PIVOT_Y, REST_POSES, SCULPT_HEIGHT,
   type CharacterLook, type StaffId,
 } from './DoctorBodyProfiles';
-import { JAW_DROP, LID_OPEN, LID_SHUT, MOUTH_Y, buildHead, type HeadParts } from './rig-head';
+import { JAW_DROP, LID_OPEN, LID_SHUT, MOUTH_Y, STAFF_HEAD_OFFSET_Z, buildHead, type HeadParts } from './rig-head';
 import { addLegs, buildArm, type ArmParts } from './rig-limbs';
 import { createRigMaterials, type RigMaterials } from './rig-materials';
 import { NURSE_HEM_Y, NURSE_WAIST_Y, addTorso } from './rig-outfit';
@@ -500,8 +500,8 @@ export class DoctorRig3D {
     this.torch.visible = false;
     this.arms[1].hand.add(this.torch);
 
-    this.head = buildHead(look, m);
-    this.head.group.position.set(0, HEAD_PIVOT_Y, 0.004);
+    this.head = buildHead(look, m, body.neck);
+    this.head.group.position.set(0, HEAD_PIVOT_Y, STAFF_HEAD_OFFSET_Z);
     this.head.group.rotation.order = 'YXZ';
     this.upperBody.add(this.head.group);
     figure.add(this.upperBody);
@@ -870,6 +870,7 @@ export class DoctorRig3D {
       clamp(this.headYaw + Math.sin(elapsed * 0.5 + phase) * 0.015, -maxYaw, maxYaw),
       emphasis * 0.022 * Math.sin(elapsed * 1.7 + phase),
     );
+    this.head.neckAnchor?.quaternion.copy(group.quaternion).invert();
     // The eyes cover whatever the neck has not, so eye contact lands before the head does.
     const eyeTurn = damp(dt, 14);
     const eyeYaw = clamp(yaw - this.headYaw, -MAX_EYE_YAW, MAX_EYE_YAW);

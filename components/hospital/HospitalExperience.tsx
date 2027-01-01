@@ -494,8 +494,10 @@ export default function HospitalExperience() {
   }, [hasCheckedIn]);
 
   useEffect(() => {
-    const age = Number(session.patientIntake?.age);
-    engineRef.current?.setAdultPlayer(Number.isInteger(age) && age >= 18 && age <= 130);
+    const ageText = session.patientIntake?.age?.trim();
+    const age = Number(ageText);
+    // The default guest avatar is an adult. Respect any age supplied at intake.
+    engineRef.current?.setAdultPlayer(!ageText || (Number.isInteger(age) && age >= 18 && age <= 130));
     if (!session.patientIntake?.gender) return;
     engineRef.current?.setPatientGender(
       session.patientIntake?.gender === 'female' ? 'female' : 'male'

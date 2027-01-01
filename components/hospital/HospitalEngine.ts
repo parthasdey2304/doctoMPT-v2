@@ -14,7 +14,7 @@ import type { HospitalDoctor, RoomCode } from './doctors-config';
 import { FirstPersonControls, type AutoWalkMode, type MoveKey } from './FirstPersonControls';
 import { FloorGuidePath } from './FloorGuidePath';
 import { GazeCalloutTracker, RECEPTIONIST_GAZE_TARGET, type GazeTarget, type GazeZone } from './gaze-callout';
-import { EXAM_HOOKS, fitExamShorts, GYN_FORCEPS, seatGynPatient, type ExamHook } from './gynecology-chair';
+import { EXAM_HOOKS, examView, fitExamShorts, fitExamTrousers, GYN_FORCEPS, seatGynPatient, type ExamHook } from './gynecology-chair';
 import type { DoctorRig3D } from './DoctorRig3D';
 import { readHospitalView, saveHospitalView } from './hospital-dev-view';
 import { PlayerPortrait } from './PlayerPortrait';
@@ -173,6 +173,7 @@ export class HospitalEngine {
   private playerBodyBuiltKey: string | null = null;
   private hangerPrompt: string | null = null;
   private playerOutfit?: ReturnType<typeof fitExamShorts>;
+  private restoreExamTrousers?: () => void;
   private disposed = false;
   private lastTime = 0;
   private tickCount = 0;
@@ -380,6 +381,12 @@ export class HospitalEngine {
     this.adultPlayer = adult;
   }
 
+  private isPrivateExam(): boolean {
+    const hook = this.playerOutfit?.station;
+    return !!hook && this.adultPlayer && this.activeSeat?.kind === 'bed' &&
+      this.activeSeat.roomCode === hook.room && (this.curtainByCode.get(hook.room)?.currentProgress ?? 0) >= 0.99;
+  }
+
   private nearHanger(): ExamHook | undefined {
     if (!this.isIdle || this.activeSeat || this.phase !== 'inside') return;
     const { x, z } = this.controls.position;
@@ -435,6 +442,8 @@ export class HospitalEngine {
     }
     const hung = this.playerOutfit?.station;
     if (this.playerBody) {
+      this.restoreExamTrousers?.();
+      this.restoreExamTrousers = undefined;
       this.putPantsOn();
       this.playerBody.dispose();
       this.playerBody = null;
@@ -483,6 +492,9 @@ export class HospitalEngine {
     const isGyn = room.code === '103';
     const body = this.ensurePlayerBody(isGyn, room.floorY);
     if (isGyn) {
+      if (!this.playerOutfit && !this.restoreExamTrousers) {
+        this.restoreExamTrousers = fitExamTrousers(body, this.playerBodyGender);
+      }
       body.root.visible = true;
       return;
     }
@@ -572,6 +584,8 @@ export class HospitalEngine {
     if (!this.activeSeat) return;
     const standPos = this.activeSeat.standPos;
     this.activeSeat = null;
+    this.restoreExamTrousers?.();
+    this.restoreExamTrousers = undefined;
     this.playerOutfit?.setExamVisible(false, this.circumcised);
     if (this.playerBody) this.playerBody.root.visible = false;
     this.controls.position.x = standPos.x;
@@ -696,6 +710,8 @@ export class HospitalEngine {
     this.nurses.dispose();
     this.crowd.dispose();
     this.putPantsOn();
+    this.restoreExamTrousers?.();
+    this.restoreExamTrousers = undefined;
     this.playerBody?.dispose();
     this.playerBody = null;
     this.portrait.dispose();
@@ -753,7 +769,11 @@ export class HospitalEngine {
     if (this.walk) this.advanceWalk(this.walk, dt);
     else if (this.glide) this.advanceGlide(this.glide, dt);
     else if (this.activeSeat) {
-      if (this.playerBody && this.activeSeat.kind !== 'bed') {
+      let pitch = this.controls.pitch;
+      if (this.activeSeat.kind === 'bed') {
+        if (this.isPrivateExam()) pitch = examView(this.activeSeat, pitch, this.seatEyeVec);
+        else this.seatEyeVec.copy(this.activeSeat.eye);
+      } else if (this.playerBody) {
         // Orbit the neck as the seated player looks around. Looking down should
         // reveal the lap, never the inside of the shirt or the back of the neck.
         this.playerBody.head.getWorldPosition(this.seatEyeVec);
@@ -768,7 +788,7 @@ export class HospitalEngine {
       if (this.activeSeat.kind === 'chair' && this.activeSeat.roomCode) {
         this.faceRoomDoctor(this.activeSeat.roomCode, 0.35);
       }
-      this.camera.rotation.x = this.controls.pitch;
+      this.camera.rotation.x = pitch;
     } else if (!this.consultingRoom) {
       this.controls.update(dt, this.activeColliders());
       this.updateElevation(this.controls.position);
@@ -823,6 +843,9 @@ export class HospitalEngine {
 
     // Nurses physically walk to the curtain track & pull curtains closed/open; doctors stand at bedside during exams.
     const examRooms = this.crowd.getExamRooms();
+    // An outfit on either exam-room hook means the patient is still changing
+    // or awaiting an exam. Keep that room screened until they retrieve it.
+    if (this.playerOutfit?.station) examRooms.add(this.playerOutfit.station.room);
     if (this.activeSeat?.kind === 'bed' && this.activeSeat.roomCode) {
       examRooms.add(this.activeSeat.roomCode);
     }
@@ -847,12 +870,7 @@ export class HospitalEngine {
     this.updateHangerPrompt();
     this.updateHover();
     this.updateGazeCallout(dt);
-    const hook = this.playerOutfit?.station;
-    if (hook) {
-      const privateExam = this.adultPlayer && this.activeSeat?.kind === 'bed' &&
-        this.activeSeat.roomCode === hook.room && (this.curtainByCode.get(hook.room)?.currentProgress ?? 0) >= 0.99;
-      this.playerOutfit?.setExamVisible(privateExam, this.circumcised, dt);
-    }
+    this.playerOutfit?.setExamVisible(this.isPrivateExam(), this.circumcised, dt);
     const urologist = this.staff.doctorRig('302');
     if (urologist) {
       urologist.bedsideFocus = this.activeSeat?.kind === 'bed' && this.activeSeat.roomCode === '302'
@@ -1265,7 +1283,6 @@ export class HospitalEngine {
     const room = ROOMS.find(({ code }) => code === zone?.id) ?? null;
     if (room === this.activeRoom) return;
     const left = this.activeRoom;
-    if (left && this.playerOutfit) this.putPantsOn();
     this.activeRoom = room;
     // Keep whichever room the player is physically inside strictly exclusive to the player
     this.crowd.setPlayerRoom(room?.code ?? null);

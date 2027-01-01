@@ -1,6 +1,6 @@
 /** Sculpted head with a mouth that really opens: the skin is split along the lip line and morphed. */
 import * as THREE from 'three';
-import type { CharacterLook, FaceShape } from './DoctorBodyProfiles';
+import { HEAD_PIVOT_Y, type CharacterLook, type FaceShape } from './DoctorBodyProfiles';
 import { addHair } from './rig-hair';
 import type { RigMaterials } from './rig-materials';
 import {
@@ -15,7 +15,10 @@ export interface HeadParts {
   jaw: THREE.Group;
   upperLids: THREE.Group[];
   gazes: THREE.Group[];
+  neckAnchor?: THREE.Bone;
 }
+
+export const STAFF_HEAD_OFFSET_Z = 0.004;
 
 /** Upper-lid rotation with the eye open and shut. */
 export const LID_OPEN = -0.4;
@@ -86,7 +89,7 @@ function beardMask(x: number, y: number, z: number): number {
 type LipSide = 'auto' | 'lower' | 'upper';
 
 /** Adds the open / rounded / spread targets that `setMouthPose` drives, then relaxes the corners into a faint smile. */
-function addMouthMorphs(geometry: THREE.BufferGeometry, part: LipSide): THREE.BufferGeometry {
+function addMouthMorphs(geometry: THREE.BufferGeometry, part: LipSide, hasNeck = false): THREE.BufferGeometry {
   const position = geometry.getAttribute('position');
   const open: number[] = [];
   const round: number[] = [];
@@ -101,7 +104,8 @@ function addMouthMorphs(geometry: THREE.BufferGeometry, part: LipSide): THREE.Bu
     const depth = MOUTH_Y - y;
     if (part === 'lower' || (part === 'auto' && depth > SLIT / 2)) {
       const weight = lens + (1 - lens) * smoothstep(depth, 0, 0.022);
-      const angle = JAW_DROP * weight * front;
+      const jawWeight = hasNeck ? smoothstep(y, 0.004, 0.038) : 1;
+      const angle = JAW_DROP * weight * front * jawWeight;
       const dy = y - HINGE.y;
       const dz = z - HINGE.z;
       open.push(0, (Math.cos(angle) - 1) * dy - Math.sin(angle) * dz, Math.sin(angle) * dy + (Math.cos(angle) - 1) * dz);
@@ -133,14 +137,16 @@ function addMouthMorphs(geometry: THREE.BufferGeometry, part: LipSide): THREE.Bu
   return geometry;
 }
 
-function addFaceSkin(batch: SculptBatch, m: RigMaterials, look: CharacterLook, surface: Profile): void {
+function addFaceSkin(batch: SculptBatch, m: RigMaterials, look: CharacterLook, surface: Profile, neck?: readonly Ring[]): void {
   // Columns bunch up towards the front, where the features are.
   const angleAt = (u: number) => {
     const turn = (u * 2 - 1) * Math.PI;
     return turn - 0.77 * Math.sin(turn);
   };
+  const jawHeight = (angle: number) => lerp(0.052, 0.025, 0.5 + 0.5 * Math.cos(angle));
   const lower = loft((u, v) => {
-    const p = surface.point(angleAt(u), lerp(0.006, MOUTH_Y, v));
+    const angle = angleAt(u);
+    const p = surface.point(angle, lerp(neck ? jawHeight(angle) : 0.006, MOUTH_Y, v));
     if (v === 1 && p.z > 0 && Math.abs(p.x) < MOUTH_HALF) p.y -= SLIT;
     return p;
   }, FACE_COLUMNS, 24);
@@ -153,7 +159,39 @@ function addFaceSkin(batch: SculptBatch, m: RigMaterials, look: CharacterLook, s
   const shade = mix(skin, new THREE.Color('#3a1c14'), 0.4);
   const hair = new THREE.Color(look.hair);
   const stubble = mix(skin, look.greyTemples ? mix(hair, new THREE.Color('#77726d'), 0.19) : hair, 0.92);
-  const geometry = addMouthMorphs(weldAll([lower, middle, crown]), 'auto');
+  const surfaces = [lower, middle, crown];
+  if (neck) {
+    const profile = new Profile(neck, 2.1);
+    const neckPoint = (angle: number, y: number) => profile.point(angle, y + HEAD_PIVOT_Y)
+      .sub(new THREE.Vector3(0, HEAD_PIVOT_Y, STAFF_HEAD_OFFSET_Z));
+    const baseY = neck[0][0] - HEAD_PIVOT_Y;
+    // Carry the throat up behind the chin before turning out along the jaw.
+    // The nape needs a much longer transition to the back of the skull.
+    const throat = (angle: number) => smoothstep(Math.cos(angle), -0.32, 0.76);
+    const joinHeight = (angle: number) => lerp(-0.027, -0.003, throat(angle));
+    surfaces.unshift(loft((u, v) => {
+      const angle = angleAt(u);
+      return neckPoint(angle, lerp(baseY, joinHeight(angle), v));
+    }, FACE_COLUMNS, 12));
+    surfaces.unshift(loft((u, t) => {
+      const angle = angleAt(u);
+      const joinY = joinHeight(angle);
+      const endY = jawHeight(angle);
+      const start = neckPoint(angle, joinY);
+      const end = surface.point(angle, endY);
+      const span = endY - joinY;
+      const startTangent = neckPoint(angle, joinY + 0.001).sub(start).multiplyScalar(span / 0.001);
+      const endTangent = end.clone().sub(surface.point(angle, endY - 0.001)).multiplyScalar(span / 0.001);
+      const point = start.clone().multiplyScalar((1 + 2 * t) * (1 - t) ** 2)
+        .addScaledVector(startTangent, t * (1 - t) ** 2)
+        .addScaledVector(end, t ** 2 * (3 - 2 * t))
+        .addScaledVector(endTangent, t ** 2 * (t - 1));
+      // Flatten the underside in profile while keeping both endpoint slopes.
+      point.y += throat(angle) * t ** 2 * (1 - t) ** 2 * (0.21 - 0.35 * t);
+      return point;
+    }, FACE_COLUMNS, 16));
+  }
+  const geometry = addMouthMorphs(weldAll(surfaces), 'auto', !!neck);
   batch.add(m.skin, geometry, (x, y, z) => {
     const side = Math.abs(x);
     const front = smoothstep(z, 0.02, 0.06);
@@ -367,14 +405,41 @@ function addGlasses(batch: SculptBatch, m: RigMaterials, look: CharacterLook, su
   }
 }
 
-export function buildHead(look: CharacterLook, m: RigMaterials): HeadParts {
+export function buildHead(look: CharacterLook, m: RigMaterials, neck?: readonly Ring[]): HeadParts {
   const rings = shapedRings(look.face);
   const surface = new Profile(rings, 2.3, faceRelief(look.face));
   const group = new THREE.Group();
 
   const skin = new SculptBatch();
-  addFaceSkin(skin, m, look, surface);
-  const [face] = skin.flush(group);
+  addFaceSkin(skin, m, look, surface, neck);
+  let [face] = skin.flush(group);
+  let neckAnchor: THREE.Bone | undefined;
+  if (neck) {
+    const geometry = face.geometry;
+    const position = geometry.getAttribute('position');
+    const indices = new Uint16Array(position.count * 4);
+    const weights = new Float32Array(position.count * 4);
+    for (let i = 0; i < position.count; i++) {
+      const y = position.getY(i);
+      const z = position.getZ(i);
+      // The chin follows the face even where its underside is level with the throat.
+      const headWeight = Math.max(smoothstep(y, -0.031, 0.024), smoothstep(z, 0.04, 0.072));
+      indices[4 * i + 1] = 1;
+      weights[4 * i] = 1 - headWeight;
+      weights[4 * i + 1] = headWeight;
+    }
+    geometry.setAttribute('skinIndex', new THREE.BufferAttribute(indices, 4));
+    geometry.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4));
+    neckAnchor = new THREE.Bone();
+    const skullBone = new THREE.Bone();
+    face.removeFromParent();
+    const skinned = new THREE.SkinnedMesh(geometry, m.skin);
+    skinned.castShadow = true;
+    skinned.add(neckAnchor, skullBone);
+    skinned.bind(new THREE.Skeleton([neckAnchor, skullBone]));
+    group.add(skinned);
+    face = skinned;
+  }
 
   const skull = new SculptBatch();
   const jawParts = new SculptBatch();
@@ -390,5 +455,5 @@ export function buildHead(look: CharacterLook, m: RigMaterials): HeadParts {
   group.add(jaw);
 
   const eyes = [-1, 1].map((side) => addEye(group, m, look, surface, side));
-  return { group, face, jaw, upperLids: eyes.map(({ lid }) => lid), gazes: eyes.map(({ gaze }) => gaze) };
+  return { group, face, jaw, upperLids: eyes.map(({ lid }) => lid), gazes: eyes.map(({ gaze }) => gaze), neckAnchor };
 }
