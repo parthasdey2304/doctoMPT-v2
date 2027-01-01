@@ -86,11 +86,11 @@ function addSecondFloorStaircase(parent: THREE.Object3D, batch: StaticBatch, m: 
   sign.rotation.y = Math.PI / 2;
   parent.add(sign);
 
-  // Enclose the 1F->2F stairwell sides & west back landing (keeping the 2F north walkway at x < -13.0 wide open!)
+  // Enclose the 1F->2F stairwell north/right side and west back wall, while stopping the south/left wall at 2F floor
+  // height (FIRST_FLOOR_Y) so the wide 2.9m left walkway opens straight from the top of the stairs to Pharmacy #2.
   const encH = FIRST_FLOOR_Y + WING_CEILING;
-  batch.box(m.wall, startX - endX, encH, 0.22, (startX + endX) / 2, FIRST_FLOOR_Y, minZ - 0.14, flat);
-  batch.box(m.wall, 1.8, FIRST_FLOOR_Y, 0.22, endX - 0.9, FIRST_FLOOR_Y, minZ - 0.14, flat);
-  batch.box(m.wall, startX - endX + 1.8, encH, 0.22, (startX + endX) / 2 - 0.8, FIRST_FLOOR_Y, maxZ + 0.14, flat);
+  batch.box(m.wall, run + 1.8, encH, 0.22, midX - 0.8, FIRST_FLOOR_Y, minZ - 0.14, flat);
+  batch.box(m.wall, run, FIRST_FLOOR_Y, 0.22, midX, FIRST_FLOOR_Y, maxZ + 0.14, flat);
   batch.box(m.wall, 0.22, encH, maxZ - minZ + 0.5, endX - 1.65, FIRST_FLOOR_Y, midZ, flat);
 
   // Subtle green guide strip inviting visitors to the 1F->2F stairs
@@ -111,11 +111,12 @@ export function buildSecondFloor(
 
   // Main gallery slab (x: -6.5..6.5, z: -14.3..2.8)
   batch.box(m.terrazzo, ROOM_GLASS_X * 2, h, 17.1, 0, y0 - h, -5.75, flat);
-  // West landing slab at top of 1F->2F staircase + north walkway connecting cleanly around the stairwell opening
-  batch.box(m.terrazzo, 1.7, h, 5.2, -13.8, y0 - h, -10.8, flat);
-  batch.box(m.terrazzo, 8.2, h, 1.9, -10.5, y0 - h, -13.3, flat);
+  // West landing slab at top of 1F->2F staircase + wide left (south) walkway connecting straight to Pharmacy #2
+  const leftWalkD = -8.2 - STAIRCASE_2F.maxZ;
+  batch.box(m.terrazzo, 1.7, h, 5.9, -13.8, y0 - h, -11.15, flat);
+  batch.box(m.terrazzo, 8.25, h, leftWalkD, -10.525, y0 - h, STAIRCASE_2F.maxZ + leftWalkD / 2, flat);
 
-  // Safety glass balustrades overlooking the atrium & 2F stairwell opening
+  // Safety glass balustrades overlooking the atrium & 2F stairwell opening (north, south, and east drop-off edge)
   const railH = 1.08;
   const span = (x1: number, x2: number, z1: number, z2: number) => {
     const w = Math.max(0.025, Math.abs(x2 - x1));
@@ -129,6 +130,7 @@ export function buildSecondFloor(
   span(-ROOM_GLASS_X, ROOM_GLASS_X, 2.78, 2.82);
   span(STAIRCASE_2F.endX, STAIRCASE_2F.startX, STAIRCASE_2F.minZ, STAIRCASE_2F.minZ);
   span(STAIRCASE_2F.endX, STAIRCASE_2F.startX, STAIRCASE_2F.maxZ, STAIRCASE_2F.maxZ);
+  span(STAIRCASE_2F.startX, STAIRCASE_2F.startX, STAIRCASE_2F.minZ, STAIRCASE_2F.maxZ);
 
   // Ceiling + recessed LEDs
   batch.box(m.ceiling, 30.2, 0.22, 17.3, 0, SECOND_FLOOR_CEILING, -5.65, flat);

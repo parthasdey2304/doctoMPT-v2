@@ -38,13 +38,14 @@ export const FIRST_FLOOR_CEILING = FIRST_FLOOR_Y + WING_CEILING;
 export const SECOND_FLOOR_Y = FIRST_FLOOR_Y * 2;
 export const SECOND_FLOOR_CEILING = SECOND_FLOOR_Y + WING_CEILING;
 
-/** Second staircase climbing West (-X) from First Floor (x=-6.5, Y=3.65) to Second Floor (x=-13.0, Y=7.30). */
+/** Second staircase climbing West (-X) from First Floor (x=-6.5, Y=3.65) to Second Floor (x=-13.0, Y=7.30).
+ * Positioned along the north (right when looking west) wall so the south/left side stays wide open (2.9m) for Pharmacy #2 access. */
 export const STAIRCASE_2F = {
   startX: -6.5,
   endX: -13.0,
-  minZ: -12.3,
-  maxZ: -9.3,
-  width: 3.0,
+  minZ: -13.9,
+  maxZ: -11.3,
+  width: 2.6,
   steps: 18,
 } as const;
 
@@ -569,8 +570,8 @@ function firstFloorWingWalls(s: -1 | 1): Collider[] {
       rect(`${tag}-north`, 'wall', front, back, -8.0, -7.6, WING_CEILING, 1),
       rect(`${tag}-partition-1`, 'wall', front, back, -2.8, -2.0, WING_CEILING, 1),
       rect(`${tag}-south`, 'wall', front, back, 2.8, 3.0, WING_CEILING, 1),
-      rect(`${tag}-stair-north-trim`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -14.3, -12.3, WING_CEILING, 1),
-      rect(`${tag}-stair-south-trim`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -9.3, -7.6, WING_CEILING, 1),
+      rect(`${tag}-stair-north-trim`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -14.3, STAIRCASE_2F.minZ, WING_CEILING, 1),
+      rect(`${tag}-stair-south-trim`, 'wall', front, s * (ROOM_GLASS_X + 0.14), STAIRCASE_2F.maxZ, -7.6, WING_CEILING, 1),
     ];
   }
   return [
@@ -633,12 +634,13 @@ export const SECOND_FLOOR_WALL_COLLIDERS: readonly Collider[] = [
   rect('2f-north-end', 'wall', -ROOM_GLASS_X, ROOM_GLASS_X, -14.3, -14.1, WING_CEILING, 2),
   rect('2f-south-rail', 'glass', -ROOM_GLASS_X, ROOM_GLASS_X, 2.74, 2.9, 1.15, 2),
   rect('2f-west-outer', 'wall', -ROOM_BACK_X - 0.2, -ROOM_BACK_X, -14.3, -7.6, WING_CEILING, 2),
-  rect('2f-west-north', 'wall', -ROOM_BACK_X, -ROOM_GLASS_X, -14.3, -13.2, WING_CEILING, 2),
+  rect('2f-west-north', 'wall', -ROOM_BACK_X, -ROOM_GLASS_X, -14.3, STAIRCASE_2F.minZ, WING_CEILING, 2),
   rect('2f-west-south', 'wall', -ROOM_BACK_X, -ROOM_GLASS_X, -8.4, -7.6, WING_CEILING, 2),
   rect('2f-west-gallery-s', 'wall', -ROOM_GLASS_X - 0.14, -ROOM_GLASS_X, -7.6, 3.0, WING_CEILING, 2),
-  // Stairwell glass rails around opening from 1F
+  // Stairwell glass rails around opening from 1F (north, south, and east drop-off edge; wide open south/left walkway!)
   rect('2f-stair-rail-n', 'glass', STAIRCASE_2F.endX, STAIRCASE_2F.startX, STAIRCASE_2F.minZ - 0.08, STAIRCASE_2F.minZ + 0.04, 1.15, 2),
   rect('2f-stair-rail-s', 'glass', STAIRCASE_2F.endX, STAIRCASE_2F.startX, STAIRCASE_2F.maxZ - 0.04, STAIRCASE_2F.maxZ + 0.08, 1.15, 2),
+  rect('2f-stair-rail-e', 'glass', STAIRCASE_2F.startX - 0.06, STAIRCASE_2F.startX + 0.06, STAIRCASE_2F.minZ, STAIRCASE_2F.maxZ, 1.15, 2),
   // East side Pharmacy #2 walls (exact same position as Pharmacy #1!)
   rect('2f-east-outer', 'wall', ROOM_BACK_X, ROOM_BACK_X + 0.6, -13.4, -8.2, WING_CEILING, 2),
   rect('2f-pharmacy-north', 'wall', ROOM_GLASS_X - GLASS_HALF, ROOM_BACK_X, -14.3, -13.2, WING_CEILING, 2),

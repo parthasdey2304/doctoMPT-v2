@@ -47,12 +47,12 @@ const SEEDS: Seed[] = [
   ['1f-lounge-w', -2.2, -12.35, 'lounge', ['1f-hall-w'], { x: -2.2, z: -8 }, 1],
   ['1f-lounge-e', 4.85, 0.25, 'lounge', ['1f-hall-e'], { x: 0, z: 0.25 }, 1],
   ['north-lounge', 0, -12.1, 'lounge', ['hall-3-w', 'hall-3-e'], { x: 0, z: -8.0 }, 0],
-  // Second-floor staircase & Pharmacy #2 (exact same east-north bay on 2F)
-  ['1f-stair2-bot', -6.1, -10.8, 'stair', ['1f-hall-w', '2f-stair-mid'], undefined, 1],
-  ['2f-stair-mid', -9.75, -10.8, 'stair', ['1f-stair2-bot', '2f-stair-top'], undefined, 1],
-  ['2f-stair-top', -13.5, -10.8, 'stair', ['2f-stair-mid', '2f-walk-w'], undefined, 2],
-  ['2f-walk-w', -13.5, -13.0, 'transit', ['2f-stair-top', '2f-walk-e'], undefined, 2],
-  ['2f-walk-e', -5.6, -13.0, 'transit', ['2f-walk-w', '2f-landing'], undefined, 2],
+  // Second-floor staircase (shifted north/right) & wide left/south walkway straight to Pharmacy #2
+  ['1f-stair2-bot', -6.1, -12.6, 'stair', ['1f-hall-w', '2f-stair-mid'], undefined, 1],
+  ['2f-stair-mid', -9.75, -12.6, 'stair', ['1f-stair2-bot', '2f-stair-top'], undefined, 1],
+  ['2f-stair-top', -13.5, -12.6, 'stair', ['2f-stair-mid', '2f-walk-w'], undefined, 2],
+  ['2f-walk-w', -13.5, -9.8, 'transit', ['2f-stair-top', '2f-walk-e'], undefined, 2],
+  ['2f-walk-e', -5.6, -9.8, 'transit', ['2f-walk-w', '2f-landing'], undefined, 2],
   ['2f-landing', -4.3, -10.8, 'transit', ['2f-walk-e', '2f-hall-e'], undefined, 2],
   ['2f-hall-e', 4.3, -10.8, 'transit', ['2f-landing', '2f-pharmacy-door'], undefined, 2],
   ['2f-pharmacy-door', 6.5, -10.8, 'transit', ['2f-hall-e', '2f-pharmacy-s', '2f-pharmacy-n'], undefined, 2],

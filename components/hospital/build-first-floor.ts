@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DoctorRig3D } from './DoctorRig3D';
 import {
   FIRST_FLOOR_CEILING, FIRST_FLOOR_FURNITURE, FIRST_FLOOR_ROOMS, FIRST_FLOOR_SLAB, FIRST_FLOOR_WALL_COLLIDERS, FIRST_FLOOR_Y,
-  ROOM_GLASS_X, STAIRCASE, STAIRWELL, WING_CEILING,
+  ROOM_GLASS_X, STAIRCASE, STAIRCASE_2F, STAIRWELL, WING_CEILING,
 } from './hospital-layout';
 import { RoomDoor, addGlassFront, addHangingSign, addRoomInterior } from './build-clinic-wings';
 import { buildPharmacy } from './build-pharmacy';
@@ -216,12 +216,18 @@ function addBalustrades(batch: StaticBatch, m: HospitalMaterials): void {
 
 /** First-floor ceiling, recessed LEDs, bright stairwell skylight, and upper north window. */
 function addFirstFloorShell(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMaterials): void {
-  // First-floor ceiling split cleanly around the 1F->2F stairwell opening (x: -13.0..-6.5, z: -12.3..-9.3)
-  // so looking up the stairs shows the bright Second Floor instead of a solid ceiling slab!
-  batch.box(m.ceiling, 21.6, 0.22, 17.3, 4.3, FIRST_FLOOR_CEILING, -5.65, flat);   // east + gallery (x: -6.5..15.1)
-  batch.box(m.ceiling, 2.1, 0.22, 17.3, -14.05, FIRST_FLOOR_CEILING, -5.65, flat); // west edge past stairs (x: -15.1..-13.0)
-  batch.box(m.ceiling, 6.5, 0.22, 2.0, -9.75, FIRST_FLOOR_CEILING, -13.3, flat);   // north of stair opening (z: -14.3..-12.3)
-  batch.box(m.ceiling, 6.5, 0.22, 12.3, -9.75, FIRST_FLOOR_CEILING, -3.15, flat);  // south of stair opening (z: -9.3..3.0)
+  // First-floor ceiling split cleanly around STAIRCASE_2F opening so looking up reveals the Second Floor.
+  const { startX: s2Start, endX: s2End, minZ: s2MinZ, maxZ: s2MaxZ } = STAIRCASE_2F;
+  const s2Run = s2Start - s2End;
+  const s2MidX = (s2Start + s2End) / 2;
+  const eastW = 15.1 - s2Start;
+  const westW = s2End - -15.1;
+  const northD = s2MinZ - -14.3;
+  const southD = 3.0 - s2MaxZ;
+  batch.box(m.ceiling, eastW, 0.22, 17.3, s2Start + eastW / 2, FIRST_FLOOR_CEILING, -5.65, flat);
+  batch.box(m.ceiling, westW, 0.22, 17.3, -15.1 + westW / 2, FIRST_FLOOR_CEILING, -5.65, flat);
+  batch.box(m.ceiling, s2Run, 0.22, northD, s2MidX, FIRST_FLOOR_CEILING, -14.3 + northD / 2, flat);
+  batch.box(m.ceiling, s2Run, 0.22, southD, s2MidX, FIRST_FLOOR_CEILING, s2MaxZ + southD / 2, flat);
 
   // Recessed LED strips flanking the gallery + luminous skylight directly over the stairwell
   for (const z of [-11.5, -5.2, 0.2]) {
