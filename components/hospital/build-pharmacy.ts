@@ -197,10 +197,10 @@ export function buildPharmacy(
   const counterMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.4 });
   const frameMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.65 });
 
-  // Terrazzo floor slab + green pharmacy floor runner connecting to the first-floor gallery
+  // Terrazzo floor slab + non-overlapping green pharmacy runner and raised mint floor pad (zero z-fighting)
   batch.box(m.terrazzo, width + 0.1, FIRST_FLOOR_SLAB, depth + 0.2, (minX + maxX) / 2, y0 - FIRST_FLOOR_SLAB, (minZ + maxZ) / 2, flat);
-  batch.box(greenMat, 2.2, 0.014, 0.36, 5.4, y0 + 0.005, -10.8, flat);
-  batch.box(mintMat, width - 0.5, 0.01, depth - 0.5, (minX + maxX) / 2, y0 + 0.003, (minZ + maxZ) / 2, flat);
+  batch.box(greenMat, 2.0, 0.008, 0.36, 5.5, y0 + 0.012, -10.8, flat);
+  batch.box(mintMat, width - 0.5, 0.008, depth - 0.5, (minX + maxX) / 2, y0 + 0.016, (minZ + maxZ) / 2, flat);
 
   // Subtle glass storefront flanks leaving a wide 2.8 m open walk-in entrance centered at z = -10.8
   batch.box(m.glass, 0.08, WING_CEILING - 0.1, 1.0, ROOM_GLASS_X, y0, -12.7, glassOpt);
@@ -236,7 +236,7 @@ export function buildPharmacy(
 
   // Checkout / Pharmacist counter on the east-south side with a green front accent & POS screen
   batch.box(counterMat, 1.0, 1.0, 2.0, 12.6, y0, -10.8, flat);
-  batch.box(greenMat, 0.04, 0.82, 1.92, 12.08, y0 + 0.06, -10.8, flat);
+  batch.box(greenMat, 0.04, 0.82, 1.92, 12.06, y0 + 0.06, -10.8, flat);
   batch.box(m.black, 0.04, 0.34, 0.48, 12.55, y0 + 1.05, -10.2, flat);
   batch.box(m.screen ?? m.daylight, 0.02, 0.28, 0.42, 12.52, y0 + 1.08, -10.2, flat);
   batch.box(steelMat, 0.08, 0.1, 0.12, 12.55, y0 + 1.0, -10.2, flat);
