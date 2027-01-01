@@ -380,6 +380,7 @@ export default function HospitalExperience() {
       timerId = window.setTimeout(() => {
         if (disposed) return;
         engine = createHospitalEngine(canvas, {
+          onResumeCheckIn: () => setReceptionCheckedIn(true),
           onReady: () => setStatus('ready'),
           onError: () => setStatus('error'),
           onPhase: setPhase,

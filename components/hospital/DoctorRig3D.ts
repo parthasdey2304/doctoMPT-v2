@@ -14,6 +14,7 @@ import { createRigMaterials, type RigMaterials } from './rig-materials';
 import { NURSE_HEM_Y, NURSE_WAIST_Y, addTorso } from './rig-outfit';
 import { Profile, SculptBatch, loftProfile, smoothstep } from './rig-sculpt';
 import { footwear, stocking, trousers } from './visitor-builds';
+import { GynExam } from './GynExam';
 import type { Vec2 } from './hospital-layout';
 
 export interface DoctorRigOptions {
@@ -119,13 +120,7 @@ export class DoctorRig3D {
   private readonly seatedThighs: THREE.Mesh<THREE.CapsuleGeometry>[] = [];
   private readonly stoolWaist: THREE.Mesh | null;
   private readonly stoolOutfit: { original: THREE.Mesh; exam: THREE.Mesh }[] = [];
-  private leftGloveFlex: {
-    geom: THREE.BufferGeometry;
-    base: Float32Array;
-    indices: number[];
-    weights: number[];
-    phases: number[];
-  } | null = null;
+  readonly gynExam?: GynExam;
   private onStool = false;
   private readonly walkLegs: {
     pelvis: THREE.Bone;
@@ -429,27 +424,21 @@ export class DoctorRig3D {
             const curl = side === -1 ? smoothstep(-y, 0.085, 0.145) * (1 - smoothstep(z, 0.004, 0.024)) : 0;
             p.setXYZ(i, x * taper + 0.021 * curl, y > 0 ? y * 0.45 : y + 0.009 * curl, z * taper + 0.006 * curl);
           }
+          if (side === 1) {
+            // Close the fingers around the forceps only while carrying them.
+            const pinch = p.clone();
+            for (let i = 0; i < p.count; i++) {
+              const curl = smoothstep(-p.getY(i), 0.075, 0.14);
+              pinch.setXYZ(i, p.getX(i) - 0.011 * curl, p.getY(i) + 0.013 * curl,
+                p.getZ(i) + (0.016 - p.getZ(i)) * curl * 0.42);
+            }
+            glove.geometry.morphAttributes.position = [pinch];
+            glove.updateMorphTargets();
+          }
           glove.geometry.computeVertexNormals();
           glove.visible = false;
           hand.add(glove);
           this.stoolOutfit.push({ original: mesh, exam: glove });
-          if (side === 1 && !this.leftGloveFlex) {
-            const base = new Float32Array(p.array as Float32Array);
-            const indices: number[] = [];
-            const weights: number[] = [];
-            const phases: number[] = [];
-            for (let i = 0; i < p.count; i++) {
-              const y = base[i * 3 + 1];
-              const z = base[i * 3 + 2];
-              const w = smoothstep(-y, 0.08, 0.15);
-              if (w > 0.005) {
-                indices.push(i);
-                weights.push(w);
-                phases.push(z * 28);
-              }
-            }
-            this.leftGloveFlex = { geom: glove.geometry, base, indices, weights, phases };
-          }
         }
       }
     }
@@ -504,7 +493,8 @@ export class DoctorRig3D {
     this.torch.add(torchBody, torchHead, torchLens);
     // The grip runs along hand-local -Y, between the right thumb and curled index finger.
     this.torch.position.set(0.034, -0.102, 0.028);
-    this.torch.rotation.set(1.7, 0.14, 0);
+    this.torch.rotation.x = Math.PI / 2;
+    if (this.stoolWaist) this.gynExam = new GynExam(this.torch);
     this.torch.visible = false;
     this.arms[1].hand.add(this.torch);
 
@@ -602,9 +592,6 @@ export class DoctorRig3D {
   update(dt: number, elapsed: number, lookAt?: Readonly<THREE.Vector3>, holdYaw = false): void {
     this.updateActivity(dt, holdYaw);
     this.updateMouth(dt);
-    // While examining a patient on the bed or pulling the curtain, keep head focused on the task.
-    this.updateHead(dt, elapsed, this.examining || this.curtainPulling ? undefined : lookAt);
-    this.updateBlink(dt);
 
     const walkTarget = this.walking ? 1 : 0;
     this.walkBlend += (walkTarget - this.walkBlend) * damp(dt, 7.5);
@@ -623,7 +610,9 @@ export class DoctorRig3D {
     this.upperBody.rotation.z =
       -0.022 * sway +
       Math.sin(elapsed * 0.42 + this.phase) * 0.004 * (1 - this.walkBlend);
-    this.upperBody.rotation.y = this.walkLegs ? -0.14 * twist : 0;
+    this.upperBody.rotation.y = this.onStool && this.gynExam
+      ? this.gynExam.trayReach * 0.42
+      : this.walkLegs ? -0.14 * twist : 0;
     const examBend = this.onStool ? 0 : 0.16 * this.examArmBlend;
     this.upperBody.rotation.x = this.onStool ? STOOL_LEAN : 0.025 * this.walkBlend + examBend;
     this.upperBody.position.z = 0;
@@ -657,6 +646,11 @@ export class DoctorRig3D {
     }
 
     this.applyArms(elapsed, breath);
+    const focus = this.onStool && this.gynExam
+      ? this.gynExam.update(dt, this.arms, this.upperBody, this.object.position.y)
+      : null;
+    this.updateHead(dt, elapsed, this.examining || this.curtainPulling ? undefined : lookAt, focus);
+    this.updateBlink(dt);
   }
 
   private updateActivity(dt: number, holdYaw = false): void {
@@ -760,6 +754,7 @@ export class DoctorRig3D {
     if (this.onStool !== onStool) {
       this.onStool = onStool;
       this.torch.visible = onStool;
+      if (!onStool) this.gynExam?.reset();
       if (this.stoolWaist) this.stoolWaist.visible = onStool;
       for (const { original, exam } of this.stoolOutfit) {
         original.visible = !onStool;
@@ -834,10 +829,14 @@ export class DoctorRig3D {
     for (const lid of this.head.upperLids) lid.rotation.x = open + (LID_SHUT - open) * shut;
   }
 
-  private updateHead(dt: number, elapsed: number, lookAt?: Readonly<THREE.Vector3>): void {
+  private updateHead(dt: number, elapsed: number, lookAt: Readonly<THREE.Vector3> | undefined, focus: THREE.Vector3 | null): void {
     let yaw = 0;
     let pitch = 0;
-    if (lookAt) {
+    if (focus) {
+      const target = this.upperBody.worldToLocal(focus).sub(this.head.group.position);
+      yaw = Math.atan2(target.x, target.z);
+      pitch = Math.atan2(0.127 - target.y, Math.hypot(target.x, target.z));
+    } else if (lookAt) {
       const { position, rotation } = this.object;
       const dx = lookAt.x - position.x;
       const dz = lookAt.z - position.z;
@@ -853,9 +852,10 @@ export class DoctorRig3D {
     }
     const turn = damp(dt, 4.5);
     const examDownPitch = this.onStool ? 0 : 0.34 * this.examArmBlend;
-    const maxPitchDown = Math.max(MAX_HEAD_PITCH, examDownPitch);
+    const maxYaw = focus ? 1.2 : MAX_HEAD_YAW;
+    const maxPitchDown = focus ? 0.58 : Math.max(MAX_HEAD_PITCH, examDownPitch);
     const targetPitch = this.examArmBlend > 0.01 && !this.onStool ? Math.max(pitch, examDownPitch) : pitch;
-    this.headYaw += (clamp(yaw, -MAX_HEAD_YAW, MAX_HEAD_YAW) - this.headYaw) * turn;
+    this.headYaw += (clamp(yaw, -maxYaw, maxYaw) - this.headYaw) * turn;
     this.headPitch += (clamp(targetPitch, -MAX_HEAD_PITCH, maxPitchDown) - this.headPitch) * turn;
 
     const { emphasis, phase } = this;
@@ -863,7 +863,7 @@ export class DoctorRig3D {
     const { group, gazes } = this.head;
     group.rotation.set(
       clamp(this.headPitch + nod, -MAX_HEAD_PITCH, maxPitchDown + 0.04),
-      clamp(this.headYaw + Math.sin(elapsed * 0.5 + phase) * 0.015, -MAX_HEAD_YAW, MAX_HEAD_YAW),
+      clamp(this.headYaw + Math.sin(elapsed * 0.5 + phase) * 0.015, -maxYaw, maxYaw),
       emphasis * 0.022 * Math.sin(elapsed * 1.7 + phase),
     );
     // The eyes cover whatever the neck has not, so eye contact lands before the head does.
@@ -900,39 +900,7 @@ export class DoctorRig3D {
         hand.rotation.set(0, 0, 0);
         continue;
       }
-      if (examining && this.onStool) {
-        if (side === 1) {
-          // Keep arm position still; gently move the left wrist left/right and flex fingers slightly.
-          shoulder.rotation.set(-0.76, 0, 0.08);
-          elbow.rotation.set(-1.22, -0.42, 0);
-          const sway = Math.sin(elapsed * 2.1 + phase);
-          hand.rotation.set(
-            0.22 + Math.sin(elapsed * 3.4 + phase) * 0.04,
-            sway * 0.22,
-            sway * 0.14,
-          );
-          const flex = this.leftGloveFlex;
-          if (flex) {
-            const pos = flex.geom.getAttribute('position') as THREE.BufferAttribute;
-            const { base, indices, weights, phases } = flex;
-            for (let k = 0; k < indices.length; k++) {
-              const i3 = indices[k] * 3;
-              const w = weights[k];
-              const wave = Math.sin(elapsed * 3.1 + phase + phases[k]);
-              pos.array[i3] = base[i3] - 0.009 * w * wave;
-              pos.array[i3 + 1] = base[i3 + 1] + 0.004 * w * Math.max(0, wave);
-              pos.array[i3 + 2] = base[i3 + 2] + 0.003 * w * Math.cos(elapsed * 2.3 + phases[k]);
-            }
-            pos.needsUpdate = true;
-          }
-        } else {
-          // Keep exact hand position, completely still, holding the exam torch.
-          shoulder.rotation.set(-0.52, 0, -0.12);
-          elbow.rotation.set(-1.33, 0.55, 0);
-          hand.rotation.set(0.07, -0.1, -0.05);
-        }
-        continue;
-      }
+      if (examining && this.onStool) continue;
       if (this.examArmBlend > 0.005) {
         // Smoothly lift hands from natural resting stance into the gentle bedside exam gesture.
         const e = this.examArmBlend;

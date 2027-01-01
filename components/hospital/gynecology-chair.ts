@@ -13,6 +13,7 @@ import type { HospitalMaterials } from './scene-kit';
 import { footwear, VISITOR_BUILDS, type VisitorGender } from './visitor-builds';
 import type { VisitorBody } from './VisitorBodyRig';
 
+export const GYN_FORCEPS = 'room-103-forceps';
 export const GYN_SHORTS_COLOR = 0x194455;
 const hookZ = -11.98;
 /** Shared world coordinates for Room 103's examination station (single source of truth). */
@@ -123,7 +124,7 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
       (z + (z + 0.0155) * fit - 0.049 * fold) * scale);
   }
   geometry.computeVertexNormals();
-  const cloth = new THREE.MeshStandardMaterial({ color: GYN_SHORTS_COLOR, roughness: 0.88 });
+  const cloth = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.88 });
   const bare = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.78 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95 });
   pants.geometry = geometry;
@@ -716,12 +717,21 @@ export function buildGynecologyStation(
     trolley.add(ring);
   }
 
-  const forcepsL = new THREE.Mesh(track(new THREE.BoxGeometry(0.006, 0.004, 0.16)), chrome);
-  forcepsL.position.set(-0.075, th + 0.022, 0.01);
-  forcepsL.rotation.y = -0.05;
-  const forcepsR = new THREE.Mesh(track(new THREE.BoxGeometry(0.006, 0.004, 0.16)), chrome);
-  forcepsR.position.set(-0.06, th + 0.022, 0.01);
-  forcepsR.rotation.y = 0.05;
+  // The grip is the animation pivot. Keep the cotton tip clear of the other instruments.
+  const forceps = new THREE.Group();
+  forceps.name = GYN_FORCEPS;
+  forceps.position.set(-0.21, th + 0.03, 0.12);
+  forceps.rotation.y = Math.PI / 2;
+  for (const side of [-1, 1]) {
+    const tine = new THREE.Mesh(track(new THREE.BoxGeometry(0.005, 0.009, 0.17)), chrome);
+    tine.position.set(side * 0.006, 0, 0.04);
+    tine.rotation.y = side * 0.05;
+    forceps.add(tine);
+  }
+  const cotton = new THREE.Mesh(track(new THREE.SphereGeometry(0.012, 12, 8)), gauzeMat);
+  cotton.position.z = 0.125;
+  forceps.add(cotton);
+  trolley.add(forceps);
 
   // Metal speculum / retractor silhouette
   const specLower = new THREE.Mesh(track(new THREE.BoxGeometry(0.028, 0.008, 0.1)), chrome);
@@ -731,7 +741,7 @@ export function buildGynecologyStation(
   specUpper.rotation.x = 0.18;
   const specHandle = new THREE.Mesh(track(new THREE.BoxGeometry(0.024, 0.065, 0.012)), chrome);
   specHandle.position.set(0.01, th + 0.05, -0.03);
-  trolley.add(scalpelHandle, scalpelBlade, scissorA, scissorB, forcepsL, forcepsR, specLower, specUpper, specHandle);
+  trolley.add(scalpelHandle, scalpelBlade, scissorA, scissorB, specLower, specUpper, specHandle);
 
   // Lower shelf spare sterile box + gauze rolls
   const spareBox = new THREE.Mesh(track(new RoundedBoxGeometry(0.24, 0.14, 0.18, 1, 0.01)), sterileMat);

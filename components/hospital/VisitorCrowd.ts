@@ -564,6 +564,10 @@ class Visitor implements Vec2 {
     );
   }
 
+  get seatedGynPatient() {
+    return !this.isChild && this.mode === 'lying-exam' && this.examRoom?.code === '103' ? this.root : null;
+  }
+
   get activeExamRoom(): RoomCode | null {
     if (this.gynOutfit) return '103';
     return this.mode === 'lying-exam' && this.examRoom ? this.examRoom.code : null;
@@ -1614,7 +1618,7 @@ export class VisitorCrowd {
   private readonly busyTargetPool = new Map<RoomCode, THREE.Vector3>();
   private readonly busyPriority = new Map<RoomCode, number>();
 
-  constructor(parent: THREE.Object3D) {
+  constructor(parent: THREE.Object3D, resumedRoom?: RoomCode, resumedSeat?: string) {
     const shadowMap = canvasTexture(64, 64, (ctx, w, h) => {
       const gradient = ctx.createRadialGradient(w / 2, h / 2, 2, w / 2, h / 2, w / 2);
       gradient.addColorStop(0, 'rgba(0,0,0,0.5)');
@@ -1627,7 +1631,12 @@ export class VisitorCrowd {
     this.visitors = STARTS.map((start, i) => {
       const shadow = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
       shadow.position.y = 0.045;
-      const visitor = new Visitor(LOOKS[i % LOOKS.length], start, this.seats, shadow, i, parent);
+      // Keep the restored player's room and seat clear on a development reload.
+      const occupied = (start.kind === 'exam' && start.roomCode === resumedRoom) ||
+        (start.kind === 'sit' && (start.seatId === resumedSeat ||
+          (resumedRoom && start.seatId.startsWith(`room-${resumedRoom}-`))));
+      const spawn: StartSpec = occupied ? { kind: 'walk', node: 'recep-w', goal: 'out-w' } : start;
+      const visitor = new Visitor(LOOKS[i % LOOKS.length], spawn, this.seats, shadow, i, parent);
       parent.add(visitor.root);
       return visitor;
     });
@@ -1640,6 +1649,14 @@ export class VisitorCrowd {
         }
       }
     });
+  }
+
+  get seatedGynPatient() {
+    for (const visitor of this.visitors) {
+      const patient = visitor.seatedGynPatient;
+      if (patient) return patient;
+    }
+    return null;
   }
 
   /** Rooms where a visitor is currently lying on the exam bed (closes privacy curtains & turns doctor). */
