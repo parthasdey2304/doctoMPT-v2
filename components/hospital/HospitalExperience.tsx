@@ -707,6 +707,7 @@ export default function HospitalExperience() {
             onOpenChatModal={() =>
               setOverlay(activeSpeaker === 'reception' ? 'reception' : 'chatModal')
             }
+            onUploadPrescription={() => setOcrModalOpen(true)}
             onReconnect={() => {
               if (activeSpeaker === 'reception') session.activateReceptionVoice(true);
               else session.activateDoctorVoice(activeSpeaker, true);

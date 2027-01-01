@@ -13,6 +13,7 @@ import {
   PhoneOff,
   RefreshCw,
   SwitchCamera,
+  Upload,
   Volume2,
   X,
 } from 'lucide-react';
@@ -37,6 +38,7 @@ interface InRoomLiveBarProps {
   onToggleCamera: () => void;
   onFlipCamera?: () => void;
   onOpenChatModal: () => void;
+  onUploadPrescription?: () => void;
   onReconnect: () => void;
   onEnd: () => void;
 }
@@ -74,6 +76,7 @@ export function InRoomLiveBar({
   onToggleCamera,
   onFlipCamera,
   onOpenChatModal,
+  onUploadPrescription,
   onReconnect,
   onEnd,
 }: InRoomLiveBarProps) {
@@ -317,6 +320,19 @@ export function InRoomLiveBar({
               >
                 {isCameraActive ? <Camera className="w-4 h-4" /> : <CameraOff className="w-4 h-4" />}
               </button>
+
+              {!isReception && onUploadPrescription && (
+                <button
+                  type="button"
+                  onClick={onUploadPrescription}
+                  title="Upload prescription or lab report"
+                  aria-label="Upload prescription or lab report"
+                  className="flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 px-2.5 py-2 text-xs font-semibold text-white transition-colors cursor-pointer md:px-3 md:py-1.5"
+                >
+                  <Upload className="w-4 h-4 md:w-3.5 md:h-3.5" />
+                  <span className="hidden sm:inline">Upload</span>
+                </button>
+              )}
 
               <button
                 type="button"
