@@ -97,17 +97,17 @@ function makeSeats(): LoungeSeat[] {
     seats.push(
       {
         id: `${node}-sofa-n`, kind: 'lounge', loungeNode: node, floor: 0, floorY: 0, seatTopY: SOFA_TOP_Y,
-        seat: { x: sofaX, z: 10.65 }, heading: sofaHeading,
+        seat: { x: sofaX - s * 0.08, z: 10.65 }, heading: sofaHeading,
         approach: { x: approachX, z: 10.65 }, bypass: { x: approachX, z: 10.18 }, occupant: null,
       },
       {
         id: `${node}-sofa-m`, kind: 'lounge', loungeNode: node, floor: 0, floorY: 0, seatTopY: SOFA_TOP_Y,
-        seat: { x: sofaX, z: 11.25 }, heading: sofaHeading,
+        seat: { x: sofaX - s * 0.08, z: 11.25 }, heading: sofaHeading,
         approach: { x: approachX, z: 11.25 }, bypass: { x: approachX, z: 10.18 }, occupant: null,
       },
       {
         id: `${node}-sofa-s`, kind: 'lounge', loungeNode: node, floor: 0, floorY: 0, seatTopY: SOFA_TOP_Y,
-        seat: { x: sofaX, z: 11.85 }, heading: sofaHeading,
+        seat: { x: sofaX - s * 0.08, z: 11.85 }, heading: sofaHeading,
         approach: { x: approachX, z: 11.85 }, bypass: { x: approachX, z: 12.32 }, occupant: null,
       },
       {
@@ -132,7 +132,7 @@ function makeSeats(): LoungeSeat[] {
         floor: 1,
         floorY: FIRST_FLOOR_Y,
         seatTopY: SOFA_TOP_Y,
-        seat: { x: s * 5.83, z: (s === 1 ? 0.25 : -11.2) + dz },
+        seat: { x: s * 5.74, z: (s === 1 ? 0.25 : -11.2) + dz },
         heading: upHeading,
         approach: { x: s * 5.05, z: (s === 1 ? 0.25 : -11.2) + dz },
         bypass: { x: s * 4.85, z: s === 1 ? 0.25 : -11.2 },
@@ -689,10 +689,11 @@ class Visitor implements Vec2 {
     }
     const isSeatedCompanion = parent.mode === 'seated' || parent.mode === 'sitting-down';
     const inRoom = Math.abs(parent.x) > 7.0;
-    const backDist = isSeatedCompanion ? 0.78 : inRoom ? 0.68 : 0.58;
-    const sideDist = isSeatedCompanion ? 0.55 : inRoom ? 0.1 : 0.62;
-    const offX = -Math.sin(parent.heading) * backDist + Math.cos(parent.heading) * sideDist;
-    const offZ = -Math.cos(parent.heading) * backDist - Math.sin(parent.heading) * sideDist;
+    // When parent is seated against a sofa/wall, keep the child IN FRONT (+forward) instead of behind the wall!
+    const forwardDist = isSeatedCompanion ? 0.68 : inRoom ? -0.68 : -0.58;
+    const sideDist = isSeatedCompanion ? 0.56 : inRoom ? 0.1 : 0.62;
+    const offX = Math.sin(parent.heading) * forwardDist + Math.cos(parent.heading) * sideDist;
+    const offZ = Math.cos(parent.heading) * forwardDist - Math.sin(parent.heading) * sideDist;
     const target: Vec2 = { x: parent.x + offX, z: parent.z + offZ };
     keepOutsideDesks(target, parent.floor);
     const dx = target.x - this.x;
