@@ -156,13 +156,13 @@ function addMedicineTrayRack(
     const ty = y0 + 0.34 + lv * 0.44;
     // Big white medicine tray deck
     batch.box(trayMat, w, 0.04, d, cx, ty, cz, flat);
-    // Green front retainer lip so medicines sit inside big trays
+    // Green front/back retainer lip recessed cleanly inside the side uprights (zero coplanar z-fighting)
     if (alongZ) {
-      batch.box(lipMat, 0.022, 0.085, d, cx - depth / 2 + 0.011, ty + 0.04, cz, flat);
-      batch.box(lipMat, 0.022, 0.085, d, cx + depth / 2 - 0.011, ty + 0.04, cz, flat);
+      batch.box(lipMat, 0.022, 0.085, d - 0.12, cx - depth / 2 - 0.004, ty + 0.042, cz, flat);
+      batch.box(lipMat, 0.022, 0.085, d - 0.12, cx + depth / 2 + 0.004, ty + 0.042, cz, flat);
     } else {
-      batch.box(lipMat, w, 0.085, 0.022, cx, ty + 0.04, cz - depth / 2 + 0.011, flat);
-      batch.box(lipMat, w, 0.085, 0.022, cx, ty + 0.04, cz + depth / 2 - 0.011, flat);
+      batch.box(lipMat, w - 0.12, 0.085, 0.022, cx, ty + 0.042, cz - depth / 2 - 0.004, flat);
+      batch.box(lipMat, w - 0.12, 0.085, 0.022, cx, ty + 0.042, cz + depth / 2 + 0.004, flat);
     }
     // Populate tray with varied medicine boxes
     for (let s = 0; s < slots; s += 1) {
@@ -234,12 +234,24 @@ export function buildPharmacy(
   // Two waist-high big medicine display tray islands in the center aisle
   addMedicineTrayRack(batch, frameMat, trayMat, greenMat, medPositions, 10.0, y0, -10.8, 2.2, 0.72, false, 2);
 
-  // Checkout / Pharmacist counter on the east-south side with a green front accent & POS screen
+  // Checkout / Pharmacist counter with green front accent, glowing POS monitor (facing pharmacist), keyboard & mouse
+  const posScreenMat = new THREE.MeshStandardMaterial({
+    color: '#bae6fd',
+    emissive: '#38bdf8',
+    emissiveIntensity: 0.45,
+    roughness: 0.25,
+  });
   batch.box(counterMat, 1.0, 1.0, 2.0, 12.6, y0, -10.8, flat);
   batch.box(greenMat, 0.04, 0.82, 1.92, 12.06, y0 + 0.06, -10.8, flat);
-  batch.box(m.black, 0.04, 0.34, 0.48, 12.55, y0 + 1.05, -10.2, flat);
-  batch.box(m.screen ?? m.daylight, 0.02, 0.28, 0.42, 12.52, y0 + 1.08, -10.2, flat);
-  batch.box(steelMat, 0.08, 0.1, 0.12, 12.55, y0 + 1.0, -10.2, flat);
+  // Monitor stand & housing
+  batch.box(steelMat, 0.14, 0.02, 0.18, 12.55, y0 + 1.0, -10.2, flat);
+  batch.box(steelMat, 0.06, 0.14, 0.08, 12.55, y0 + 1.01, -10.2, flat);
+  batch.box(m.black, 0.036, 0.34, 0.5, 12.55, y0 + 1.1, -10.2, flat);
+  // Glowing POS screen facing the pharmacist (+X)
+  batch.box(posScreenMat, 0.012, 0.29, 0.45, 12.576, y0 + 1.125, -10.2, flat);
+  // Keyboard & mouse on counter in front of the pharmacist
+  batch.box(m.black, 0.16, 0.018, 0.44, 12.82, y0 + 1.0, -10.2, flat);
+  batch.box(m.black, 0.09, 0.022, 0.06, 12.82, y0 + 1.0, -9.88, flat);
 
   batch.flush(parent);
 
