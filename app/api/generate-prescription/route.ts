@@ -4,6 +4,11 @@ import { PrescriptionData } from '@/types/consultation';
 import { formatErrorMessage } from '@/lib/error-utils';
 import { synthesizeFallbackPrescription } from '@/lib/prescription-fallback';
 import { normalizeMedication } from '@/lib/medication-utils';
+import {
+  filterMedicationsBySpecialty,
+  resolveSpecialtyProfile,
+  type SpecialtyProfile,
+} from '@/lib/specialty-formulary';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -11,10 +16,44 @@ function formattedTranscriptSnippet(transcript: Array<{ role: 'patient' | 'docto
   return transcript.map((t) => t.text.toLowerCase()).join(' ');
 }
 
+function buildSpecialtyFallback(
+  profile: SpecialtyProfile,
+  transcript: Array<{ role: 'patient' | 'doctor'; text: string }>,
+  patientName?: string,
+  patientAge?: string | number,
+  doctorName?: string,
+  clinicName?: string,
+): PrescriptionData {
+  if (profile.key === 'general') {
+    const base = synthesizeFallbackPrescription(transcript, patientName, patientAge);
+    base.doctorName = doctorName || 'Dr. Rohan Kulkarni';
+    base.clinicName = clinicName || 'DoctoMPT Medical Center — General Medicine';
+    return base;
+  }
+  const todayStr = new Date().toISOString().split('T')[0];
+  return {
+    patientName: patientName?.trim() || 'Patient',
+    patientAge: patientAge ? String(patientAge).trim() : 'Not specified',
+    date: todayStr,
+    doctorName: doctorName || `Dr. (${profile.label})`,
+    clinicName: clinicName || `DoctoMPT Medical Center — ${profile.label}`,
+    referenceCode: `RX-${profile.key.slice(0, 3).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`,
+    chiefComplaint: profile.fallbackChiefComplaint,
+    assessmentNotes: profile.fallbackAssessment,
+    medications: profile.fallbackMedications.map(normalizeMedication),
+    recommendedTests: [...profile.fallbackTests],
+    advice: [...profile.fallbackAdvice],
+    followUp: profile.fallbackFollowUp,
+  };
+}
+
 export async function POST(req: NextRequest) {
   let transcript: Array<{ role: 'patient' | 'doctor'; text: string }> = [];
   let patientName: string | undefined;
   let patientAge: string | number | undefined;
+  let doctorName: string | undefined;
+  let clinicName: string | undefined;
+  let specialtyProfile: SpecialtyProfile = resolveSpecialtyProfile();
 
   try {
     const body = await req.json();
@@ -22,11 +61,17 @@ export async function POST(req: NextRequest) {
       transcript?: Array<{ role: 'patient' | 'doctor'; text: string }>;
       patientName?: string;
       patientAge?: string | number;
+      doctorName?: string;
+      clinicName?: string;
+      department?: string;
       historyContext?: string;
     };
     transcript = parsedBody.transcript || [];
     patientName = parsedBody.patientName;
     patientAge = parsedBody.patientAge;
+    doctorName = parsedBody.doctorName;
+    clinicName = parsedBody.clinicName;
+    specialtyProfile = resolveSpecialtyProfile(clinicName, doctorName, parsedBody.department);
     let historyContext = parsedBody.historyContext || '';
 
     // Database access: Retrieve prior consultations for returning patients (e.g. Alex) from the clinic database
@@ -73,10 +118,11 @@ export async function POST(req: NextRequest) {
       process.env.GEMINI_API_KEY ||
       process.env.GOOGLE_API_KEY;
 
-    // Millisecond fast path: if no API key is provided, return rich synthesized clinical prescription immediately
+    // Fast path when no API key is configured: return specialty-accurate plan (never generic fever meds for Nutrition/Psychiatry)
     if (!apiKey) {
-      const fallbackPrescription = synthesizeFallbackPrescription(transcript, patientName, patientAge);
-      return NextResponse.json(fallbackPrescription);
+      return NextResponse.json(
+        buildSpecialtyFallback(specialtyProfile, transcript, patientName, patientAge, doctorName, clinicName)
+      );
     }
 
     const formattedTranscript = transcript
@@ -90,27 +136,17 @@ export async function POST(req: NextRequest) {
 
     const ai = new GoogleGenAI({ apiKey });
 
-    const systemInstruction = `You are Dr. DoctoMPT, an experienced general physician and medical consultant.
-Your task is to review the doctor-patient consultation transcript, extract patient details, and generate a precise, professional structured clinical medical prescription JSON.
+    const systemInstruction = `You are ${doctorName || 'a specialist consultant'} practicing in the ${specialtyProfile.label} department (${clinicName || 'DoctoMPT Medical Center'}).
+Your task is to review the doctor-patient consultation transcript, extract patient details, and generate a precise, structured ${specialtyProfile.label} care plan / prescription JSON.
 
 RULES:
+- STRICT SPECIALTY FORMULARY RULE (HIGHEST PRIORITY): ${specialtyProfile.promptRules}
 - STRICT LANGUAGE REQUIREMENT: Regardless of the language spoken in the consultation (whether Hinglish, Benglish, Hindi, or English), the ENTIRE prescription JSON—including chiefComplaint, assessmentNotes, medication reasons, instructions, recommendedTests, advice, and followUp—MUST BE WRITTEN EXCLUSIVELY IN PROFESSIONAL CLINICAL ENGLISH.
-- Extract or deduce the patient's name and age from the transcript. If not mentioned, use "${patientName || 'Patient'}" and "${patientAge ? String(patientAge) : '32 years'}".
-- RECOMMENDED DIAGNOSTIC TESTS: You MUST include 2 to 4 clinically indicated diagnostic laboratory tests or medical investigations (e.g. Complete Blood Count (CBC) with Differential, Dengue NS1 / Widal serology, Chest X-Ray PA view, Routine Urine, Liver Function Test (LFT), Fasting Blood Sugar) tailored to the patient's symptoms, especially if no tests were performed or if their physical doctor did not order tests.
-- Always provide 2 to 4 relevant, standard clinical medications matching the symptoms discussed.
-- For EVERY medication entry, you MUST explicitly provide:
-  * brandName: The real, widely-prescribed commercial brand / medicine name (e.g., Dolo 650, Pan 40, Zyrtec, Augmentin 625, Allegra 120, Electral ORS, Combiflam, Azithral 500).
-  * genericName: The exact active pharmaceutical chemical drug / generic name (e.g., Paracetamol, Pantoprazole Gastro-resistant, Cetirizine Hydrochloride, Amoxicillin and Clavulanate Potassium, Fexofenadine Hydrochloride, Oral Electrolyte Rehydration Salts, Ibuprofen and Paracetamol, Azithromycin).
-  * name: Commercial brand medicine name (same as brandName).
-  * dosage: Strength/dosage (e.g., 650mg, 40mg, 10mg, 500mg, 1 sachet in 1L water).
-  * frequency: (e.g., 2 times a day, 3 times a day, Once a day at bedtime).
-  * timing: (e.g., After meals, Before breakfast (empty stomach), With meals).
-  * duration: (e.g., 5 days, 3 days, 7 days).
-  * reason: Clear therapeutic indication.
-  * instructions: Specific administration instructions (e.g., Take with a full glass of water, swallow whole, do not crush).
-- Provide 3 to 4 helpful lifestyle and supportive care advice items.
-- Provide a clear follow-up timeline.
-- DO NOT output disclaimers or statements about simulations or prototypes.
+- Extract or deduce the patient's name and age from the transcript. If not mentioned, use "${patientName || 'Patient'}" and "${patientAge ? String(patientAge) : 'Not specified'}".
+- RECOMMENDED DIAGNOSTIC TESTS: Suggest 1 to 3 tests relevant specifically to ${specialtyProfile.label} and the symptoms discussed.
+- MEDICATIONS / REGIMEN: Only include items appropriate for ${specialtyProfile.label} and the specific issues discussed. For Nutrition, list whole-food meal/diet plan items and indicated supplements ONLY. For Psychiatry, list sleep/therapy/stress-regulation items and NEVER add general painkillers or fever drugs.
+- For EVERY item, explicitly provide: brandName, genericName, name, dosage, frequency, timing, duration, reason, instructions.
+- Provide 3 to 4 practical ${specialtyProfile.label}-focused advice items and a clear follow-up timeline.
 - Return ONLY valid JSON conforming to the schema.`;
 
     const prescriptionSchema = {
@@ -144,7 +180,7 @@ RULES:
             properties: {
               brandName: {
                 type: Type.STRING,
-                description: 'Commercial brand / medicine name (e.g. Dolo 650, Pan 40, Zyrtec, Electral ORS)',
+                description: 'Specialty-appropriate item/supplement/medicine name (for Nutrition use whole-food/diet plan items)',
               },
               genericName: {
                 type: Type.STRING,
@@ -227,7 +263,7 @@ RULES:
     });
 
     const timeoutPromise = new Promise<never>((_, reject) =>
-      setTimeout(() => reject(new Error('Prescription generation timed out after 3.5s')), 3500)
+      setTimeout(() => reject(new Error('Prescription generation timed out after 12s')), 12000)
     );
 
     const response = await Promise.race([generatePromise, timeoutPromise]);
@@ -238,20 +274,25 @@ RULES:
     }
 
     const prescription: PrescriptionData = JSON.parse(responseText);
-    prescription.doctorName = 'Dr. DoctoMPT';
-    prescription.clinicName = 'DoctoMPT Clinic';
+    prescription.doctorName = doctorName || prescription.doctorName || 'Dr. DoctoMPT';
+    prescription.clinicName = clinicName || prescription.clinicName || `DoctoMPT Medical Center — ${specialtyProfile.label}`;
     if (Array.isArray(prescription.medications)) {
-      prescription.medications = prescription.medications.map(normalizeMedication);
+      const normalized = prescription.medications.map(normalizeMedication);
+      const filtered = filterMedicationsBySpecialty(normalized, specialtyProfile);
+      prescription.medications =
+        filtered.length > 0 || specialtyProfile.fallbackMedications.length === 0
+          ? filtered
+          : specialtyProfile.fallbackMedications.map(normalizeMedication);
     }
 
     return NextResponse.json(prescription);
   } catch (error: any) {
-    console.warn('Gemini Flash Lite API unavailable or credits depleted, using clinical triage synthesizer fallback:', error?.message);
-    // Graceful fallback: synthesize full structured prescription so demo never fails
+    console.warn('Gemini Flash Lite API unavailable or timed out, using specialty-scoped fallback:', error?.message);
     try {
-      const fallbackPrescription = synthesizeFallbackPrescription(transcript, patientName, patientAge);
-      return NextResponse.json(fallbackPrescription);
-    } catch (fallbackErr: any) {
+      return NextResponse.json(
+        buildSpecialtyFallback(specialtyProfile, transcript, patientName, patientAge, doctorName, clinicName)
+      );
+    } catch {
       const cleanMessage = formatErrorMessage(error);
       return NextResponse.json(
         {
