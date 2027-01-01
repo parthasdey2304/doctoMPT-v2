@@ -489,6 +489,24 @@ export const STATIC_COLLIDERS: readonly Collider[] = [
   ...STAIR_SIDE_COLLIDERS,
 ];
 
+export const PHARMACY_BOUNDS: Rect = {
+  minX: ROOM_GLASS_X,
+  maxX: ROOM_BACK_X,
+  minZ: -13.2,
+  maxZ: -8.4,
+};
+
+export const PHARMACY_FURNITURE_COLLIDERS: readonly Collider[] = [
+  rect('pharmacy-rack-n', 'furniture', 8.0, 13.2, -13.1, -12.54, 2.05, 1),
+  rect('pharmacy-rack-s', 'furniture', 8.0, 13.2, -9.06, -8.5, 2.05, 1),
+  rect('pharmacy-rack-e', 'furniture', 13.78, 14.32, -12.6, -9.0, 2.05, 1),
+  rect('pharmacy-island', 'furniture', 8.9, 11.1, -11.16, -10.44, 1.0, 1),
+  rect('pharmacy-counter', 'furniture', 12.1, 13.1, -11.8, -9.8, 1.05, 1),
+  around('pharmacy-trolley-1', { x: 7.65, z: -9.75 }, 0.84, 0.52, 0.96, 1),
+  around('pharmacy-trolley-2', { x: 7.65, z: -11.75 }, 0.84, 0.52, 0.96, 1),
+  around('pharmacy-trolley-3', { x: 10.6, z: -9.65 }, 0.84, 0.52, 0.96, 1),
+];
+
 function firstFloorWingWalls(s: -1 | 1): Collider[] {
   const tag = s === -1 ? '1f-west' : '1f-east';
   const front = s * (ROOM_GLASS_X - GLASS_HALF);
@@ -505,11 +523,14 @@ function firstFloorWingWalls(s: -1 | 1): Collider[] {
     ];
   }
   return [
-    rect(`${tag}-outer`, 'wall', back, s * 15.1, -7.8, -2.6, WING_CEILING, 1),
-    rect(`${tag}-north`, 'wall', front, back, -8.0, -7.6, WING_CEILING, 1),
+    rect(`${tag}-outer`, 'wall', back, s * 15.1, -13.4, -2.6, WING_CEILING, 1),
+    rect(`${tag}-pharmacy-north`, 'wall', front, back, -14.3, -13.2, WING_CEILING, 1),
+    rect(`${tag}-north`, 'wall', front, back, -8.4, -7.6, WING_CEILING, 1),
     rect(`${tag}-south`, 'wall', front, back, -2.8, -2.4, WING_CEILING, 1),
-    // Close gallery side spans north & south of the single room on the east side
-    rect(`${tag}-gallery-n`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -14.3, -7.6, WING_CEILING, 1),
+    // Glass flanks framing the open walk-in Medicine Store entrance at z = -10.8
+    rect('pharmacy-glass-n', 'glass', front, s * (ROOM_GLASS_X + 0.06), -13.2, -12.2, WING_CEILING, 1),
+    rect('pharmacy-glass-s', 'glass', front, s * (ROOM_GLASS_X + 0.06), -9.4, -8.4, WING_CEILING, 1),
+    // Close gallery side span south of Room 302
     rect(`${tag}-gallery-s`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -2.8, 3.0, WING_CEILING, 1),
   ];
 }
@@ -529,6 +550,7 @@ export const FIRST_FLOOR_WALL_COLLIDERS: readonly Collider[] = [
 
 export const FIRST_FLOOR_FURNITURE_COLLIDERS: readonly Collider[] = [
   ...FIRST_FLOOR_FURNITURE.map((f, i) => around(`1f-${f.type}-${i}`, f, f.sizeX, f.sizeZ, 0.85, 1)),
+  ...PHARMACY_FURNITURE_COLLIDERS,
   ...FIRST_FLOOR_ROOMS.flatMap((r) => [
   around(`${r.code}-desk`, r.desk, 0.8, 1.9, 0.76, 1),
   around(`${r.code}-doctor`, r.doctorSpot, 0.5, 0.6, 1.7, 1),
@@ -600,7 +622,11 @@ export const TRIGGER_ZONES: readonly TriggerZone[] = [
     accent: '#0f766e', ...STAIRWELL,
   },
   {
-    id: '1f-corridor', kind: 'corridor', floor: 1, label: 'First Floor Gallery', detail: '301 Nutrition · 303 Psychiatry · 302 Urology',
+    id: 'pharmacy', kind: 'room', floor: 1, label: 'Medicine Store · Pharmacy (1F)', detail: 'Intern Pharmacist · Trolleys & Medicine Trays',
+    accent: '#16a34a', ...PHARMACY_BOUNDS,
+  },
+  {
+    id: '1f-corridor', kind: 'corridor', floor: 1, label: 'First Floor Gallery', detail: '301 Nutrition · 303 Psychiatry · 302 Urology · Pharmacy',
     accent: '#16a34a', minX: -6.5, maxX: 6.5, minZ: -14.2, maxZ: 2.8,
   },
   {

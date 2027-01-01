@@ -5,6 +5,7 @@ import {
   ROOM_GLASS_X, STAIRCASE, STAIRWELL, WING_CEILING,
 } from './hospital-layout';
 import { RoomDoor, addGlassFront, addHangingSign, addRoomInterior } from './build-clinic-wings';
+import { buildPharmacy } from './build-pharmacy';
 import { addFurniture } from './furniture';
 import { RoomCurtain } from './RoomCurtain';
 import { SIGN_FONT, StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
@@ -149,7 +150,7 @@ function addStaircase(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMat
       ctx.textAlign = 'left';
       ctx.fillText('↑', w * 0.03, h * 0.7);
       fitText(ctx, 'First Floor — Staircase', w * 0.1, h * 0.45, w * 0.85, h * 0.36, 700);
-      fitText(ctx, '301 Nutrition · 303 Psychiatry · 302 Urology', w * 0.1, h * 0.81, w * 0.86, h * 0.22, 500);
+      fitText(ctx, '301 Nutrition · 303 Psychiatry · 302 Urology · Pharmacy', w * 0.1, h * 0.81, w * 0.86, h * 0.22, 500);
     });
     sign.position.set(signX, 2.92, signZ + face * 0.035);
     if (face === -1) sign.rotation.y = Math.PI;
@@ -262,7 +263,7 @@ function addFirstFloorShell(parent: THREE.Object3D, batch: StaticBatch, m: Hospi
     ctx.textAlign = 'center';
     fitText(ctx, 'FIRST FLOOR · SPECIALIST SUITES', w / 2, h * 0.44, w * 0.9, h * 0.34, 700);
     ctx.fillStyle = '#99f6e4';
-    fitText(ctx, '← 301 Nutrition · 303 Psychiatry   ·   302 Urology →', w / 2, h * 0.78, w * 0.94, h * 0.23, 600);
+    fitText(ctx, '← 301 Nutrition · 303 Psychiatry   ·   Pharmacy · 302 Urology →', w / 2, h * 0.78, w * 0.94, h * 0.23, 600);
   });
   banner.position.set(0, FIRST_FLOOR_Y + 2.65, -13.98);
   parent.add(banner);
@@ -271,7 +272,7 @@ function addFirstFloorShell(parent: THREE.Object3D, batch: StaticBatch, m: Hospi
 export function buildFirstFloor(
   parent: THREE.Object3D,
   m: HospitalMaterials,
-): { doors: RoomDoor[]; curtains: RoomCurtain[]; doctors: DoctorRig3D[]; swivelChairs: Map<string, THREE.Group> } {
+): { doors: RoomDoor[]; curtains: RoomCurtain[]; doctors: DoctorRig3D[]; swivelChairs: Map<string, THREE.Group>; pharmacist: DoctorRig3D } {
   const batch = new StaticBatch();
   addStaircase(parent, batch, m);
   addFirstFloorSlab(batch, m);
@@ -315,5 +316,7 @@ export function buildFirstFloor(
   upperFurniture.flush(upperGroup);
   parent.add(upperGroup);
 
-  return { doors, curtains, doctors, swivelChairs };
+  const { pharmacist } = buildPharmacy(parent, m);
+
+  return { doors, curtains, doctors, swivelChairs, pharmacist };
 }

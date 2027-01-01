@@ -1,0 +1,289 @@
+import * as THREE from 'three';
+import { DoctorRig3D } from './DoctorRig3D';
+import type { CharacterLook } from './DoctorBodyProfiles';
+import { FIRST_FLOOR_SLAB, FIRST_FLOOR_Y, PHARMACY_BOUNDS, PHARMACY_FURNITURE_COLLIDERS, ROOM_GLASS_X, WING_CEILING } from './hospital-layout';
+import { SIGN_FONT, StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
+
+const flat = { cast: false };
+const glassOpt = { cast: false, receive: false };
+
+const PHARMACY_INTERN_LOOK: CharacterLook = {
+  gender: 'female',
+  role: 'nurse',
+  skin: '#c48f6a',
+  lips: '#a85a5e',
+  eyes: '#3b2416',
+  hair: '#1a120f',
+  hairStyle: 'ponytail',
+  top: 'scrubs',
+  topColor: '#15803d',
+  trousers: '#166534',
+  pose: 'open',
+  face: {
+    width: 0.94,
+    jaw: 0.89,
+    chin: 0.88,
+    cheek: 1.12,
+    nose: 0.84,
+    brow: 0.35,
+    eyeSpacing: 1.01,
+    eyeTilt: 0.002,
+    lipFullness: 1.08,
+  },
+};
+
+const BOX_COLORS = [
+  0x0d9488, // teal
+  0x16a34a, // pharmacy green
+  0x2563eb, // blue
+  0xea580c, // orange
+  0x7c3aed, // purple
+  0xdc2626, // red
+  0xeab308, // yellow
+  0xf8fafc, // white
+  0x0284c7, // sky
+  0xdb2777, // pink
+];
+
+/** Supermarket-style metallic shopping trolley with wireframe basket, wheels, and green handle. */
+function addShoppingTrolley(
+  parent: THREE.Object3D,
+  steelMat: THREE.Material,
+  greenMat: THREE.Material,
+  wheelMat: THREE.Material,
+  x: number,
+  y: number,
+  z: number,
+  rotY: number,
+  withItems = false,
+): void {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  g.rotation.y = rotY;
+  const b = new StaticBatch();
+
+  // Lower chassis rails
+  b.box(steelMat, 0.032, 0.032, 0.84, -0.22, 0.12, 0, flat);
+  b.box(steelMat, 0.032, 0.032, 0.84, 0.22, 0.12, 0, flat);
+  b.box(steelMat, 0.47, 0.03, 0.032, 0, 0.12, 0.4, flat);
+  b.box(steelMat, 0.47, 0.03, 0.032, 0, 0.12, -0.4, flat);
+  // Lower flat tray
+  b.box(steelMat, 0.42, 0.015, 0.68, 0, 0.14, 0.02, flat);
+
+  // 4 rolling caster wheels
+  for (const wx of [-0.22, 0.22]) {
+    for (const wz of [-0.34, 0.34]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.026, 12), wheelMat);
+      wheel.rotation.z = Math.PI / 2;
+      wheel.position.set(wx, 0.055, wz);
+      g.add(wheel);
+      b.box(steelMat, 0.02, 0.07, 0.02, wx, 0.055, wz, flat);
+    }
+  }
+
+  // Vertical riser posts supporting basket & push handle
+  b.box(steelMat, 0.028, 0.84, 0.028, -0.22, 0.12, -0.4, flat);
+  b.box(steelMat, 0.028, 0.84, 0.028, 0.22, 0.12, -0.4, flat);
+  b.box(steelMat, 0.028, 0.36, 0.028, -0.22, 0.12, 0.36, flat);
+  b.box(steelMat, 0.028, 0.36, 0.028, 0.22, 0.12, 0.36, flat);
+
+  // Green supermarket push handle bar
+  b.box(greenMat, 0.5, 0.044, 0.044, 0, 0.94, -0.42, flat);
+
+  // Basket floor (big deep tray)
+  const basketY = 0.48;
+  b.box(steelMat, 0.48, 0.018, 0.78, 0, basketY, 0.0, flat);
+  // Wireframe horizontal perimeter bars
+  for (const hy of [0.56, 0.68, 0.8, 0.86]) {
+    b.box(steelMat, 0.016, 0.016, 0.78, -0.24, hy, 0, flat);
+    b.box(steelMat, 0.016, 0.016, 0.78, 0.24, hy, 0, flat);
+    b.box(steelMat, 0.49, 0.016, 0.016, 0, hy, 0.39, flat);
+    b.box(steelMat, 0.49, 0.016, 0.016, 0, hy, -0.39, flat);
+  }
+  // Vertical basket bars
+  for (let bz = -0.32; bz <= 0.32; bz += 0.16) {
+    b.box(steelMat, 0.012, 0.39, 0.012, -0.24, basketY, bz, flat);
+    b.box(steelMat, 0.012, 0.39, 0.012, 0.24, basketY, bz, flat);
+  }
+  for (let bx = -0.16; bx <= 0.16; bx += 0.16) {
+    b.box(steelMat, 0.012, 0.39, 0.012, bx, basketY, 0.39, flat);
+    b.box(steelMat, 0.012, 0.39, 0.012, bx, basketY, -0.39, flat);
+  }
+
+  // Optional medicine boxes already resting inside the trolley basket
+  if (withItems) {
+    const itemMats = [0x0d9488, 0x2563eb, 0xea580c, 0x16a34a].map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 }),
+    );
+    b.box(itemMats[0], 0.14, 0.09, 0.2, -0.07, basketY + 0.02, 0.1, flat);
+    b.box(itemMats[1], 0.12, 0.11, 0.16, 0.08, basketY + 0.02, -0.08, flat);
+    b.box(itemMats[2], 0.15, 0.07, 0.14, 0.06, basketY + 0.02, 0.16, flat);
+    b.box(itemMats[3], 0.13, 0.13, 0.12, -0.08, basketY + 0.02, -0.14, flat);
+  }
+
+  b.flush(g);
+  parent.add(g);
+}
+
+/** Tall shelving unit with big raised medicine trays. */
+function addMedicineTrayRack(
+  batch: StaticBatch,
+  frameMat: THREE.Material,
+  trayMat: THREE.Material,
+  lipMat: THREE.Material,
+  medPositions: { x: number; y: number; z: number; sx: number; sy: number; sz: number; color: number }[],
+  cx: number,
+  y0: number,
+  cz: number,
+  length: number,
+  depth: number,
+  alongZ: boolean,
+  levels = 4,
+): void {
+  const height = 2.05;
+  const w = alongZ ? depth : length;
+  const d = alongZ ? length : depth;
+  // Back panel + side uprights
+  batch.box(frameMat, w, height, d * 0.08 + 0.02, cx, y0, alongZ ? cz : cz, flat);
+  for (const end of [-1, 1]) {
+    const px = alongZ ? cx : cx + end * (length / 2 - 0.03);
+    const pz = alongZ ? cz + end * (length / 2 - 0.03) : cz;
+    batch.box(frameMat, alongZ ? depth : 0.05, height, alongZ ? 0.05 : depth, px, y0, pz, flat);
+  }
+
+  const slots = Math.max(4, Math.floor(length / 0.24));
+  for (let lv = 0; lv < levels; lv += 1) {
+    const ty = y0 + 0.34 + lv * 0.44;
+    // Big white medicine tray deck
+    batch.box(trayMat, w, 0.04, d, cx, ty, cz, flat);
+    // Green front retainer lip so medicines sit inside big trays
+    if (alongZ) {
+      batch.box(lipMat, 0.022, 0.085, d, cx - depth / 2 + 0.011, ty + 0.04, cz, flat);
+      batch.box(lipMat, 0.022, 0.085, d, cx + depth / 2 - 0.011, ty + 0.04, cz, flat);
+    } else {
+      batch.box(lipMat, w, 0.085, 0.022, cx, ty + 0.04, cz - depth / 2 + 0.011, flat);
+      batch.box(lipMat, w, 0.085, 0.022, cx, ty + 0.04, cz + depth / 2 - 0.011, flat);
+    }
+    // Populate tray with varied medicine boxes
+    for (let s = 0; s < slots; s += 1) {
+      const offset = -length / 2 + 0.16 + (s / Math.max(1, slots - 1)) * (length - 0.32);
+      const sx = alongZ ? 0.18 : 0.14;
+      const sz = alongZ ? 0.14 : 0.18;
+      const sy = 0.09 + ((s * 7 + lv * 3) % 5) * 0.025;
+      const mx = alongZ ? cx : cx + offset;
+      const mz = alongZ ? cz + offset : cz;
+      const color = BOX_COLORS[(s * 3 + lv * 5) % BOX_COLORS.length];
+      medPositions.push({ x: mx, y: ty + 0.04 + sy / 2, z: mz, sx, sy, sz, color });
+    }
+  }
+}
+
+/** First-floor Medicine Store / Pharmacy beside Urology (302) and directly above Neurology (203). */
+export function buildPharmacy(
+  parent: THREE.Object3D,
+  m: HospitalMaterials,
+): { pharmacist: DoctorRig3D } {
+  const batch = new StaticBatch();
+  const y0 = FIRST_FLOOR_Y;
+  const { minX, maxX, minZ, maxZ } = PHARMACY_BOUNDS;
+  const width = maxX - minX;
+  const depth = maxZ - minZ;
+
+  const greenMat = new THREE.MeshStandardMaterial({ color: '#15803d', roughness: 0.45 });
+  const mintMat = new THREE.MeshStandardMaterial({ color: '#dcfce7', roughness: 0.72 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.85, roughness: 0.28 });
+  const wheelMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.85 });
+  const trayMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.55 });
+  const counterMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.4 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.65 });
+
+  // Terrazzo floor slab + green pharmacy floor runner connecting to the first-floor gallery
+  batch.box(m.terrazzo, width + 0.1, FIRST_FLOOR_SLAB, depth + 0.2, (minX + maxX) / 2, y0 - FIRST_FLOOR_SLAB, (minZ + maxZ) / 2, flat);
+  batch.box(greenMat, 2.2, 0.014, 0.36, 5.4, y0 + 0.005, -10.8, flat);
+  batch.box(mintMat, width - 0.5, 0.01, depth - 0.5, (minX + maxX) / 2, y0 + 0.003, (minZ + maxZ) / 2, flat);
+
+  // Subtle glass storefront flanks leaving a wide 2.8 m open walk-in entrance centered at z = -10.8
+  batch.box(m.glass, 0.08, WING_CEILING - 0.1, 1.0, ROOM_GLASS_X, y0, -12.7, glassOpt);
+  batch.box(m.glass, 0.08, WING_CEILING - 0.1, 1.0, ROOM_GLASS_X, y0, -8.9, glassOpt);
+  batch.box(m.aluminium, 0.12, WING_CEILING, 0.1, ROOM_GLASS_X, y0, -12.2, flat);
+  batch.box(m.aluminium, 0.12, WING_CEILING, 0.1, ROOM_GLASS_X, y0, -9.4, flat);
+
+  // Overhead green Medicine Store / Pharmacy sign visible from both the gallery and inside
+  const signZ = -10.8;
+  batch.box(greenMat, 0.08, 0.56, 3.2, ROOM_GLASS_X - 0.05, y0 + 2.66, signZ, flat);
+  for (const face of [-1, 1]) {
+    const sign = signMesh(3.08, 0.48, (ctx, w, h) => {
+      ctx.fillStyle = '#15803d';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'center';
+      fitText(ctx, '✚  PHARMACY · MEDICINE STORE', w / 2, h * 0.48, w * 0.92, h * 0.38, 700);
+      ctx.fillStyle = '#bbf7d0';
+      fitText(ctx, 'Big Medicine Trays · Trolleys · First Floor', w / 2, h * 0.8, w * 0.9, h * 0.24, 500);
+    });
+    sign.position.set(ROOM_GLASS_X - 0.05 + face * 0.045, y0 + 2.94, signZ);
+    sign.rotation.y = face === 1 ? Math.PI / 2 : -Math.PI / 2;
+    parent.add(sign);
+  }
+
+  // Big medicine tray racks along the north, south, and east walls + 2 central island tray displays
+  const medPositions: { x: number; y: number; z: number; sx: number; sy: number; sz: number; color: number }[] = [];
+  addMedicineTrayRack(batch, frameMat, trayMat, greenMat, medPositions, 10.6, y0, -12.82, 5.2, 0.55, false, 4);
+  addMedicineTrayRack(batch, frameMat, trayMat, greenMat, medPositions, 10.6, y0, -8.78, 5.2, 0.55, false, 4);
+  addMedicineTrayRack(batch, frameMat, trayMat, greenMat, medPositions, 14.05, y0, -10.8, 3.6, 0.55, true, 4);
+  // Two waist-high big medicine display tray islands in the center aisle
+  addMedicineTrayRack(batch, frameMat, trayMat, greenMat, medPositions, 10.0, y0, -10.8, 2.2, 0.72, false, 2);
+
+  // Checkout / Pharmacist counter on the east-south side with a green front accent & POS screen
+  batch.box(counterMat, 1.0, 1.0, 2.0, 12.6, y0, -10.8, flat);
+  batch.box(greenMat, 0.04, 0.82, 1.92, 12.08, y0 + 0.06, -10.8, flat);
+  batch.box(m.black, 0.04, 0.34, 0.48, 12.55, y0 + 1.05, -10.2, flat);
+  batch.box(m.screen ?? m.daylight, 0.02, 0.28, 0.42, 12.52, y0 + 1.08, -10.2, flat);
+  batch.box(steelMat, 0.08, 0.1, 0.12, 12.55, y0 + 1.0, -10.2, flat);
+
+  batch.flush(parent);
+
+  // Render all medicine boxes across the racks & trays in ONE GPU InstancedMesh (ultra-fast draw call!)
+  if (medPositions.length > 0) {
+    const unitBox = new THREE.BoxGeometry(1, 1, 1);
+    const medMat = new THREE.MeshStandardMaterial({ roughness: 0.48, metalness: 0.05 });
+    const medMesh = new THREE.InstancedMesh(unitBox, medMat, medPositions.length);
+    const dummy = new THREE.Object3D();
+    const color = new THREE.Color();
+    for (let i = 0; i < medPositions.length; i += 1) {
+      const p = medPositions[i];
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.scale.set(p.sx, p.sy, p.sz);
+      dummy.updateMatrix();
+      medMesh.setMatrixAt(i, dummy.matrix);
+      color.setHex(p.color);
+      medMesh.setColorAt(i, color);
+    }
+    medMesh.instanceMatrix.needsUpdate = true;
+    if (medMesh.instanceColor) medMesh.instanceColor.needsUpdate = true;
+    medMesh.castShadow = false;
+    medMesh.receiveShadow = true;
+    parent.add(medMesh);
+  }
+
+  // Three supermarket-style shopping trolleys parked neatly near the entrance and aisle
+  addShoppingTrolley(parent, steelMat, greenMat, wheelMat, 7.65, y0, -9.75, Math.PI / 2, true);
+  addShoppingTrolley(parent, steelMat, greenMat, wheelMat, 7.65, y0, -11.75, Math.PI / 2, false);
+  addShoppingTrolley(parent, steelMat, greenMat, wheelMat, 10.6, y0, -9.65, -Math.PI / 2, true);
+
+  // Female pharmacist intern wearing a green dress/scrubs standing behind the checkout counter
+  const pharmacist = new DoctorRig3D('reception', 99, {
+    startSeated: false,
+    hasClipboard: true,
+    lookOverride: PHARMACY_INTERN_LOOK,
+  });
+  pharmacist.object.position.set(13.38, y0, -10.8);
+  pharmacist.object.rotation.y = -Math.PI / 2;
+  pharmacist.captureRestPose();
+  parent.add(pharmacist.object);
+
+  // Unused import guard for collider sync verification
+  void PHARMACY_FURNITURE_COLLIDERS;
+
+  return { pharmacist };
+}
