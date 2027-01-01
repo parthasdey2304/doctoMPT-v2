@@ -15,15 +15,16 @@ const PHARMACY_INTERN_LOOK: CharacterLook = {
   eyes: '#3b2416',
   hair: '#1c1310',
   hairStyle: 'layered',
+  glasses: true,
   top: 'scrubs',
   topColor: '#7dd3fc',
   trousers: '#2563eb',
   pose: 'open',
   face: {
-    width: 0.95,
-    jaw: 0.87,
-    chin: 0.86,
-    cheek: 1.18,
+    width: 1.04,
+    jaw: 1.06,
+    chin: 1.02,
+    cheek: 1.48,
     nose: 0.82,
     brow: 0.3,
     eyeSpacing: 1.02,
@@ -331,6 +332,68 @@ export function buildPharmacy(
   });
   pharmacist.object.position.set(13.38, y0, -10.8);
   pharmacist.object.rotation.y = -Math.PI / 2;
+  // Slightly fuller / chubbier build while keeping feet planted on the floor
+  pharmacist.object.scale.set(1.1, 1.0, 1.09);
+
+  // Extended voluminous flowing back hair (~3x longer than shoulder-length layered hair)
+  const hairMat = new THREE.MeshStandardMaterial({ color: '#1c1310', roughness: 0.52 });
+  const longHairCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 1.38, -0.088),
+    new THREE.Vector3(0, 1.24, -0.112),
+    new THREE.Vector3(0, 1.02, -0.125),
+    new THREE.Vector3(0, 0.82, -0.155),
+    new THREE.Vector3(0, 0.62, -0.165),
+    new THREE.Vector3(0, 0.52, -0.158),
+  ]);
+  const longHairSegs = 22;
+  const longHairRadial = 14;
+  const lFrames = longHairCurve.computeFrenetFrames(longHairSegs, false);
+  const lhPos: number[] = [];
+  const lhIdx: number[] = [];
+  const sideAxis = new THREE.Vector3(1, 0, 0);
+  const backAxis = new THREE.Vector3();
+  for (let i = 0; i <= longHairSegs; i += 1) {
+    const t = i / longHairSegs;
+    const pt = longHairCurve.getPointAt(t);
+    backAxis.crossVectors(lFrames.tangents[i], sideAxis).normalize();
+    const widthX = 0.095 + 0.048 * Math.sin(t * Math.PI * 0.82) * (1 - 0.18 * t * t);
+    const thickZ = 0.036 + 0.014 * Math.sin(t * Math.PI);
+    for (let j = 0; j <= longHairRadial; j += 1) {
+      const a = (j / longHairRadial) * Math.PI * 2;
+      lhPos.push(
+        pt.x + sideAxis.x * Math.cos(a) * widthX + backAxis.x * Math.sin(a) * thickZ,
+        pt.y + sideAxis.y * Math.cos(a) * widthX + backAxis.y * Math.sin(a) * thickZ,
+        pt.z + sideAxis.z * Math.cos(a) * widthX + backAxis.z * Math.sin(a) * thickZ,
+      );
+    }
+  }
+  const lhStride = longHairRadial + 1;
+  for (let i = 0; i < longHairSegs; i += 1) {
+    for (let j = 0; j < longHairRadial; j += 1) {
+      const a = i * lhStride + j;
+      const b = a + lhStride;
+      lhIdx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  const longHairGeo = new THREE.BufferGeometry();
+  longHairGeo.setAttribute('position', new THREE.Float32BufferAttribute(lhPos, 3));
+  longHairGeo.setIndex(lhIdx);
+  longHairGeo.computeVertexNormals();
+  const longHairMesh = new THREE.Mesh(longHairGeo, hairMat);
+  pharmacist.object.add(longHairMesh);
+
+  // Two soft side hair locks draping forward over both shoulders down to waist level
+  for (const side of [-1, 1] as const) {
+    const lockCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(side * 0.088, 1.38, -0.02),
+      new THREE.Vector3(side * 0.105, 1.24, 0.055),
+      new THREE.Vector3(side * 0.112, 1.06, 0.088),
+      new THREE.Vector3(side * 0.102, 0.88, 0.082),
+    ]);
+    const lock = new THREE.Mesh(new THREE.TubeGeometry(lockCurve, 14, 0.018, 8, false), hairMat);
+    pharmacist.object.add(lock);
+  }
+
   pharmacist.captureRestPose();
   parent.add(pharmacist.object);
 
