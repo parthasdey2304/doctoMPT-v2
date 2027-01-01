@@ -219,16 +219,27 @@ export function buildPlasticMedicineBag(): THREE.Group {
   return bag;
 }
 
-/** First-floor Medicine Store / Pharmacy beside Urology (302) and directly above Neurology (203). */
+export interface PharmacyOptions {
+  y0?: number;
+  title?: string;
+  subtitle?: string;
+  pharmacistLook?: CharacterLook;
+  pharmacistScale?: readonly [number, number, number];
+}
+
+/** Medicine Store / Pharmacy builder reused identically on First Floor (y=3.65) and Second Floor (y=7.30). */
 export function buildPharmacy(
   parent: THREE.Object3D,
   m: HospitalMaterials,
+  options: PharmacyOptions = {},
 ): {
   pharmacist: DoctorRig3D;
   packet: THREE.Group;
 } {
   const batch = new StaticBatch();
-  const y0 = FIRST_FLOOR_Y;
+  const y0 = options.y0 ?? FIRST_FLOOR_Y;
+  const signTitle = options.title ?? '✚  PHARMACY · MEDICINE STORE';
+  const signSubtitle = options.subtitle ?? 'Prescription Pickup · First Floor';
   const { minX, maxX, minZ, maxZ } = PHARMACY_BOUNDS;
   const width = maxX - minX;
   const depth = maxZ - minZ;
@@ -261,9 +272,9 @@ export function buildPharmacy(
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
-      fitText(ctx, '✚  PHARMACY · MEDICINE STORE', w / 2, h * 0.48, w * 0.92, h * 0.38, 700);
+      fitText(ctx, signTitle, w / 2, h * 0.48, w * 0.92, h * 0.38, 700);
       ctx.fillStyle = '#bbf7d0';
-      fitText(ctx, 'Prescription Pickup · First Floor', w / 2, h * 0.8, w * 0.9, h * 0.24, 500);
+      fitText(ctx, signSubtitle, w / 2, h * 0.8, w * 0.9, h * 0.24, 500);
     });
     sign.position.set(ROOM_GLASS_X - 0.05 + face * 0.045, y0 + 2.94, signZ);
     sign.rotation.y = face === 1 ? Math.PI / 2 : -Math.PI / 2;
@@ -328,14 +339,17 @@ export function buildPharmacy(
   packet.visible = false;
   parent.add(packet);
 
-  // Female pharmacist intern wearing light blue dress/scrubs standing behind the checkout counter
-  const pharmacist = new DoctorRig3D('reception', 99, {
+  // Pharmacist standing behind the checkout counter (light blue intern on 1F, chubby Indian pharmacist on 2F)
+  const pharmacist = new DoctorRig3D('reception', options.y0 && options.y0 > FIRST_FLOOR_Y ? 105 : 99, {
     startSeated: false,
     hasClipboard: true,
-    lookOverride: PHARMACY_INTERN_LOOK,
+    lookOverride: options.pharmacistLook ?? PHARMACY_INTERN_LOOK,
   });
   pharmacist.object.position.set(13.38, y0, -10.8);
   pharmacist.object.rotation.y = -Math.PI / 2;
+  if (options.pharmacistScale) {
+    pharmacist.object.scale.set(options.pharmacistScale[0], options.pharmacistScale[1], options.pharmacistScale[2]);
+  }
   pharmacist.captureRestPose();
   parent.add(pharmacist.object);
 

@@ -137,7 +137,7 @@ export default function HospitalExperience() {
   const isConnectedRef = useRef(false);
   const waypointRef = useRef<RoomCode | null>(null);
   const zoneRef = useRef<TriggerZone | null>(null);
-  const playerFloorRef = useRef<0 | 1>(0);
+  const playerFloorRef = useRef<0 | 1 | 2>(0);
   const phaseRef = useRef<HospitalPhase>('outside');
   const lastMinimapMsRef = useRef(0);
   const lastPlayerDrawRef = useRef({ x: NaN, z: NaN, yaw: NaN });
@@ -146,7 +146,7 @@ export default function HospitalExperience() {
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [phase, setPhase] = useState<HospitalPhase>('outside');
-  const [playerFloor, setPlayerFloor] = useState<0 | 1>(0);
+  const [playerFloor, setPlayerFloor] = useState<0 | 1 | 2>(0);
   const [zone, setZone] = useState<TriggerZone | null>(null);
   const [doorHover, setDoorHover] = useState(false);
   const [isLookActive, setIsLookActive] = useState(false);
@@ -159,7 +159,7 @@ export default function HospitalExperience() {
   const pharmacyGreetedRef = useRef(false);
 
   useEffect(() => {
-    if (zone?.id !== 'pharmacy') {
+    if (zone?.id !== 'pharmacy' && zone?.id !== '2f-pharmacy') {
       pharmacyGreetedRef.current = false;
       return;
     }
@@ -819,7 +819,7 @@ export default function HospitalExperience() {
     if (activeWp && slotEl && rotEl) {
       const targetRoom = ROOMS.find((r) => r.code === activeWp);
       if (targetRoom) {
-        const nav = computeNavGuidance(player, floor, yaw, targetRoom);
+        const nav = computeNavGuidance(player, floor === 2 ? 1 : floor, yaw, targetRoom);
         slotEl.style.left = `${(50 + nav.lateral * 40).toFixed(1)}%`;
         rotEl.style.transform = `rotate(${((nav.relAngle * 180) / Math.PI).toFixed(1)}deg)`;
         if (arrowDistRef.current) {
@@ -1431,7 +1431,7 @@ export default function HospitalExperience() {
         />
       )}
 
-      {zone?.id === 'pharmacy' && !pharmacyOpen && !overlay && (
+      {(zone?.id === 'pharmacy' || zone?.id === '2f-pharmacy') && !pharmacyOpen && !overlay && (
         <div className="pointer-events-none fixed inset-x-3 bottom-24 z-40 flex justify-center md:bottom-8">
           <button
             type="button"
@@ -1450,7 +1450,7 @@ export default function HospitalExperience() {
         <PharmacyModal
           open={pharmacyOpen}
           prescription={prescription}
-          onPacketReady={() => engineRef.current?.showPharmacyPacket(true)}
+          onPacketReady={() => engineRef.current?.showPharmacyPacket(true, zone?.id === '2f-pharmacy' ? 2 : 1)}
           onClose={() => {
             setPharmacyOpen(false);
             engineRef.current?.setInputLocked(false);

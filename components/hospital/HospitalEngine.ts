@@ -3,8 +3,9 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { MouthPose } from '@/lib/lip-sync';
 import {
   CAMERA_ARRIVAL, CAMERA_START, ENTRANCE, ENTRANCE_DOOR_COLLIDER, EYE_HEIGHT,
-  FIRST_FLOOR_COLLIDERS, FIRST_FLOOR_Y, RECEPTION, ROOMS, SEAT_SPOTS, STAIRCASE, STAIR_RAMP_COLLIDERS, STATIC_COLLIDERS,
-  onStairFootprint, stairElevationAt, zoneAt,
+  FIRST_FLOOR_COLLIDERS, FIRST_FLOOR_Y, RECEPTION, ROOMS, SEAT_SPOTS,
+  SECOND_FLOOR_COLLIDERS, SECOND_FLOOR_Y, STAIRCASE, STAIRCASE_2F, STAIR_2F_RAMP_COLLIDERS, STAIR_RAMP_COLLIDERS, STATIC_COLLIDERS,
+  onStair2FFootprint, onStairFootprint, stair2FElevationAt, stairElevationAt, zoneAt,
   type Collider, type HospitalRoom, type SeatSpot, type TriggerZone, type Vec2,
 } from './hospital-layout';
 import { CameraGlide, SEAT_SECONDS, STAND_SECONDS, seatPath, standPath } from './ConsultationCamera';
@@ -24,6 +25,7 @@ import { VisitorCrowd } from './VisitorCrowd';
 import { buildClinicWings, type FloorPerson, type RoomDoor } from './build-clinic-wings';
 import { buildExterior } from './build-exterior';
 import { buildFirstFloor } from './build-first-floor';
+import { buildSecondFloor } from './build-second-floor';
 import { addLights } from './build-lights';
 import { buildLobby } from './build-lobby';
 import { createMaterials, disposeScene } from './scene-kit';
@@ -32,10 +34,10 @@ export type HospitalPhase = 'outside' | 'entering' | 'inside';
 
 export interface HospitalFrame {
   player: Vec2;
-  floor: 0 | 1;
+  floor: 0 | 1 | 2;
   floorY: number;
   yaw: number;
-  visitors: readonly (Vec2 & { floor: 0 | 1 })[];
+  visitors: readonly (Vec2 & { floor: 0 | 1 | 2 })[];
   /** Door centre in CSS pixels, or null when it is behind the camera. */
   doorAnchor: { x: number; y: number } | null;
 }
@@ -112,6 +114,8 @@ export class HospitalEngine {
   private readonly staff: StaffCast;
   private readonly pharmacist: DoctorRig3D;
   private readonly pharmacyPacket: THREE.Group;
+  private readonly pharmacist2: DoctorRig3D;
+  private readonly pharmacy2Packet: THREE.Group;
   private readonly guide = new FloorGuidePath(this.scene);
   private readonly environment: THREE.WebGLRenderTarget;
   private readonly raycaster = new THREE.Raycaster();
@@ -133,8 +137,9 @@ export class HospitalEngine {
   private readonly resizeObserver: ResizeObserver;
   private readonly anchor = new THREE.Vector3();
   private phase: HospitalPhase = 'outside';
-  private floor: 0 | 1 = 0;
+  private floor: 0 | 1 | 2 = 0;
   private onStairs = false;
+  private onStairs2F = false;
   private zone: TriggerZone | null = null;
   private activeRoom: HospitalRoom | null = null;
   private walk: Walk | null = null;
@@ -206,6 +211,9 @@ export class HospitalEngine {
     const firstFloor = buildFirstFloor(this.scene, materials);
     this.pharmacist = firstFloor.pharmacist;
     this.pharmacyPacket = firstFloor.pharmacyPacket;
+    const secondFloor = buildSecondFloor(this.scene, materials);
+    this.pharmacist2 = secondFloor.pharmacist2;
+    this.pharmacy2Packet = secondFloor.pharmacy2Packet;
     this.roomDoors = [...groundWing.doors, ...firstFloor.doors];
     this.curtains = [...groundWing.curtains, ...firstFloor.curtains];
     for (const curtain of this.curtains) this.curtainByCode.set(curtain.roomCode, curtain);
@@ -286,9 +294,10 @@ export class HospitalEngine {
     this.setPhase('entering');
   }
 
-  /** Shows the packed white-and-green medicine packet on the pharmacy counter. */
-  showPharmacyPacket(visible = true): void {
-    this.pharmacyPacket.visible = visible;
+  /** Shows the packed white-and-green medicine packet on either pharmacy counter (1F or 2F). */
+  showPharmacyPacket(visible = true, floor: 1 | 2 = 1): void {
+    if (floor === 2) this.pharmacy2Packet.visible = visible;
+    else this.pharmacyPacket.visible = visible;
   }
 
   /** Suspends movement and look while a form or modal is open. */
@@ -569,6 +578,7 @@ export class HospitalEngine {
     this.guide.clear();
     this.staff.dispose();
     this.pharmacist.dispose();
+    this.pharmacist2.dispose();
     this.nurses.dispose();
     this.playerBodyExtraCleanup?.();
     this.playerBodyExtraCleanup = null;
@@ -713,6 +723,7 @@ export class HospitalEngine {
     this.updateGazeCallout(dt);
     this.staff.update(dt, time / 1000, this.camera.position, busyTargets);
     this.pharmacist.update(dt, time / 1000, this.camera.position);
+    this.pharmacist2.update(dt, time / 1000, this.camera.position);
     // Keep every seated doctor's swivel chair upper body (seat, backrest, armrests) locked to their facing angle
     // ONLY while the doctor is actually seated in the chair (stays neatly at the desk while walking to/from the bed).
     for (const [code, chair] of this.swivelChairs) {
@@ -731,16 +742,25 @@ export class HospitalEngine {
   };
 
   private updateElevation(p: Vec2): void {
-    const insideRamp = onStairFootprint(p);
-    if (!this.onStairs) {
-      if (insideRamp) {
+    const insideRamp1 = onStairFootprint(p);
+    const insideRamp2 = onStair2FFootprint(p);
+
+    if (!this.onStairs && !this.onStairs2F) {
+      if (insideRamp1) {
         const enteringFromBottom = this.floor === 0 && p.z <= STAIRCASE.startZ + 0.08 && p.z >= STAIRCASE.startZ - 0.9;
         const enteringFromTop = this.floor === 1 && p.z >= STAIRCASE.endZ - 0.08 && p.z <= STAIRCASE.endZ + 0.9;
         if (enteringFromBottom || enteringFromTop) {
           this.onStairs = true;
         }
+      } else if (insideRamp2) {
+        const entering2FromBottom = this.floor === 1 && p.x <= STAIRCASE_2F.startX + 0.08 && p.x >= STAIRCASE_2F.startX - 0.9;
+        const entering2FromTop = this.floor === 2 && p.x >= STAIRCASE_2F.endX - 0.08 && p.x <= STAIRCASE_2F.endX + 0.9;
+        if (entering2FromBottom || entering2FromTop) {
+          this.onStairs2F = true;
+        }
       }
     }
+
     if (this.onStairs) {
       if (p.z > STAIRCASE.startZ + 0.08) {
         this.onStairs = false;
@@ -754,8 +774,21 @@ export class HospitalEngine {
         this.controls.floorY = stairElevationAt(p);
         this.floor = this.controls.floorY >= FIRST_FLOOR_Y * 0.55 ? 1 : 0;
       }
+    } else if (this.onStairs2F) {
+      if (p.x > STAIRCASE_2F.startX + 0.08) {
+        this.onStairs2F = false;
+        this.floor = 1;
+        this.controls.floorY = FIRST_FLOOR_Y;
+      } else if (p.x < STAIRCASE_2F.endX - 0.08) {
+        this.onStairs2F = false;
+        this.floor = 2;
+        this.controls.floorY = SECOND_FLOOR_Y;
+      } else {
+        this.controls.floorY = stair2FElevationAt(p);
+        this.floor = this.controls.floorY >= FIRST_FLOOR_Y + FIRST_FLOOR_Y * 0.55 ? 2 : 1;
+      }
     } else {
-      this.controls.floorY = this.floor === 1 ? FIRST_FLOOR_Y : 0;
+      this.controls.floorY = this.floor === 2 ? SECOND_FLOOR_Y : this.floor === 1 ? FIRST_FLOOR_Y : 0;
     }
   }
 
@@ -764,6 +797,14 @@ export class HospitalEngine {
     out.length = 0;
     if (this.onStairs) {
       for (let i = 0; i < STAIR_RAMP_COLLIDERS.length; i += 1) out.push(STAIR_RAMP_COLLIDERS[i]);
+      return out;
+    }
+    if (this.onStairs2F) {
+      for (let i = 0; i < STAIR_2F_RAMP_COLLIDERS.length; i += 1) out.push(STAIR_2F_RAMP_COLLIDERS[i]);
+      return out;
+    }
+    if (this.floor === 2) {
+      for (let i = 0; i < SECOND_FLOOR_COLLIDERS.length; i += 1) out.push(SECOND_FLOOR_COLLIDERS[i]);
       return out;
     }
     if (this.floor === 1) {

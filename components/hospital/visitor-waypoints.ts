@@ -5,14 +5,14 @@ export type WaypointRole = 'outside' | 'transit' | 'reception' | 'lounge' | 'roo
 export interface Waypoint extends Vec2 {
   id: string;
   role: WaypointRole;
-  floor: 0 | 1;
+  floor: 0 | 1 | 2;
   /** Directed links. Entrance lanes are one-way: visitors enter on the east, leave on the west. */
   links: string[];
   /** Point visitors turn to face while they wait here. */
   lookAt?: Vec2;
 }
 
-type Seed = [id: string, x: number, z: number, role: WaypointRole, links: string[], lookAt?: Vec2, floor?: 0 | 1];
+type Seed = [id: string, x: number, z: number, role: WaypointRole, links: string[], lookAt?: Vec2, floor?: 0 | 1 | 2];
 
 const DESK: Vec2 = { x: 0, z: 6.2 };
 
@@ -38,15 +38,27 @@ const SEEDS: Seed[] = [
   ['stair-mid', 0, (STAIRCASE.startZ + STAIRCASE.endZ) / 2, 'stair', ['stair-bot', 'stair-top'], undefined, 0],
   ['stair-top', 0, STAIRCASE.endZ - 0.55, 'stair', ['stair-mid', '1f-landing'], undefined, 1],
   ['1f-landing', 0, -10.8, 'transit', ['stair-top', '1f-hall-w', '1f-hall-e'], undefined, 1],
-  ['1f-hall-w', -4.3, -10.8, 'transit', ['1f-landing', '1f-hall-301', '1f-lounge-w'], undefined, 1],
+  ['1f-hall-w', -4.3, -10.8, 'transit', ['1f-landing', '1f-hall-301', '1f-lounge-w', '1f-stair2-bot'], undefined, 1],
   ['1f-hall-e', 4.3, -10.8, 'transit', ['1f-landing', '1f-hall-302', '1f-lounge-e', 'pharmacy-door'], undefined, 1],
   ['pharmacy-door', 6.5, -10.8, 'transit', ['1f-hall-e', 'pharmacy-s', 'pharmacy-n'], undefined, 1],
   ['pharmacy-s', 9.9, -9.65, 'transit', ['pharmacy-door', 'pharmacy-counter'], undefined, 1],
   ['pharmacy-n', 9.9, -11.95, 'transit', ['pharmacy-door', 'pharmacy-counter'], undefined, 1],
   ['pharmacy-counter', 11.45, -10.8, 'transit', ['pharmacy-n', 'pharmacy-s'], { x: 13.38, z: -10.8 }, 1],
-  ['1f-lounge-w', -4.85, -11.2, 'lounge', ['1f-hall-w'], { x: 0, z: -11.2 }, 1],
+  ['1f-lounge-w', -2.2, -12.35, 'lounge', ['1f-hall-w'], { x: -2.2, z: -8 }, 1],
   ['1f-lounge-e', 4.85, 0.25, 'lounge', ['1f-hall-e'], { x: 0, z: 0.25 }, 1],
   ['north-lounge', 0, -12.1, 'lounge', ['hall-3-w', 'hall-3-e'], { x: 0, z: -8.0 }, 0],
+  // Second-floor staircase & Pharmacy #2 (exact same east-north bay on 2F)
+  ['1f-stair2-bot', -6.1, -10.8, 'stair', ['1f-hall-w', '2f-stair-mid'], undefined, 1],
+  ['2f-stair-mid', -9.75, -10.8, 'stair', ['1f-stair2-bot', '2f-stair-top'], undefined, 1],
+  ['2f-stair-top', -13.5, -10.8, 'stair', ['2f-stair-mid', '2f-walk-w'], undefined, 2],
+  ['2f-walk-w', -13.5, -13.0, 'transit', ['2f-stair-top', '2f-walk-e'], undefined, 2],
+  ['2f-walk-e', -5.6, -13.0, 'transit', ['2f-walk-w', '2f-landing'], undefined, 2],
+  ['2f-landing', -4.3, -10.8, 'transit', ['2f-walk-e', '2f-hall-e'], undefined, 2],
+  ['2f-hall-e', 4.3, -10.8, 'transit', ['2f-landing', '2f-pharmacy-door'], undefined, 2],
+  ['2f-pharmacy-door', 6.5, -10.8, 'transit', ['2f-hall-e', '2f-pharmacy-s', '2f-pharmacy-n'], undefined, 2],
+  ['2f-pharmacy-s', 9.9, -9.65, 'transit', ['2f-pharmacy-door', '2f-pharmacy-counter'], undefined, 2],
+  ['2f-pharmacy-n', 9.9, -11.95, 'transit', ['2f-pharmacy-door', '2f-pharmacy-counter'], undefined, 2],
+  ['2f-pharmacy-counter', 11.45, -10.8, 'transit', ['2f-pharmacy-n', '2f-pharmacy-s'], { x: 13.38, z: -10.8 }, 2],
 ];
 
 const hallSeeds: Seed[] = GROUND_ROOMS.flatMap((room): Seed[] => {

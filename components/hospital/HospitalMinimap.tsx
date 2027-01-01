@@ -20,7 +20,7 @@ export function clampToRadar({ x, z }: Vec2): Vec2 {
 interface HospitalMinimapProps {
   zone: TriggerZone | null;
   waypoint: RoomCode | null;
-  floor: 0 | 1;
+  floor: 0 | 1 | 2;
   expanded: boolean;
   /** The engine moves these markers directly each frame, so React never re-renders for motion. */
   playerRef: Ref<SVGGElement>;
@@ -35,7 +35,7 @@ export const HospitalMinimap = memo(function HospitalMinimap({
 }: HospitalMinimapProps) {
   const { x, z, radius } = RADAR;
   const [peekFloor, setPeekFloor] = useState<0 | 1 | null>(null);
-  const shownFloor: 0 | 1 = expanded && peekFloor !== null ? peekFloor : floor;
+  const shownFloor: 0 | 1 = expanded && peekFloor !== null ? peekFloor : floor === 2 ? 1 : floor;
 
   useEffect(() => {
     if (!expanded) {
