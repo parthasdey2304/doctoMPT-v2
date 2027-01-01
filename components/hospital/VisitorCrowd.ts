@@ -4,7 +4,7 @@ import type { RoomCode } from './doctors-config';
 import { buildPlasticMedicineBag } from './build-pharmacy';
 import { GYN_STATION, seatGynPatient } from './gynecology-chair';
 import {
-  FIRST_FLOOR_Y, ROOMS, STAIRCASE, onStairFootprint, type HospitalRoom, type Vec2,
+  FIRST_FLOOR_FURNITURE, FIRST_FLOOR_Y, FURNITURE, ROOMS, STAIRCASE, onStairFootprint, type HospitalRoom, type Vec2,
 } from './hospital-layout';
 import { canvasTexture } from './scene-kit';
 import { VISITOR_BUILDS } from './visitor-builds';
@@ -153,6 +153,22 @@ function makeSeats(): LoungeSeat[] {
       });
     }
   }
+  // Ground-floor wide north-end window sofa (4 spaced seats facing +Z south)
+  for (const [idx, sx] of ([-1.65, -0.55, 0.55, 1.65] as const).entries()) {
+    seats.push({
+      id: `north-sofa-${idx}`,
+      kind: 'lounge',
+      loungeNode: 'north-lounge',
+      floor: 0,
+      floorY: 0,
+      seatTopY: SOFA_TOP_Y,
+      seat: { x: sx, z: -13.28 },
+      heading: 0,
+      approach: { x: sx, z: -12.45 },
+      bypass: { x: sx, z: -12.1 },
+      occupant: null,
+    });
+  }
   // Patient chair seats inside EVERY specialist room (chairs[0]), plus chairs[1] in Pediatrics 102 for parent + child.
   for (const room of ROOMS) {
     const chairsToAdd = room.code === '102' ? [room.chairs[0], room.chairs[1]] : [room.chairs[0]];
@@ -208,6 +224,30 @@ function keepOutsideStairBox(p: Vec2): void {
     } else {
       p.x = (p.x < 0 ? -1 : 1) * halfW;
     }
+  }
+}
+
+/** Push walking visitors & accompanying kids cleanly outside all sofas, armchairs, and tables on their floor. */
+function keepOutsideSofasAndChairs(p: Vec2, floor: 0 | 1): void {
+  const items = floor === 1 ? FIRST_FLOOR_FURNITURE : FURNITURE;
+  const margin = 0.28;
+  for (let i = 0; i < items.length; i += 1) {
+    const f = items[i];
+    if (f.type !== 'sofa' && f.type !== 'armchair' && f.type !== 'table') continue;
+    const minX = f.x - f.sizeX / 2 - margin;
+    const maxX = f.x + f.sizeX / 2 + margin;
+    const minZ = f.z - f.sizeZ / 2 - margin;
+    const maxZ = f.z + f.sizeZ / 2 + margin;
+    if (p.x <= minX || p.x >= maxX || p.z <= minZ || p.z >= maxZ) continue;
+    const dL = p.x - minX;
+    const dR = maxX - p.x;
+    const dN = p.z - minZ;
+    const dS = maxZ - p.z;
+    const minD = Math.min(dL, dR, dN, dS);
+    if (minD === dL) p.x = minX;
+    else if (minD === dR) p.x = maxX;
+    else if (minD === dN) p.z = minZ;
+    else p.z = maxZ;
   }
 }
 
@@ -756,6 +796,7 @@ class Visitor implements Vec2 {
     const offZ = Math.cos(parent.heading) * forwardDist - Math.sin(parent.heading) * sideDist;
     const target: Vec2 = { x: parent.x + offX, z: parent.z + offZ };
     keepOutsideDesks(target, parent.floor);
+    keepOutsideSofasAndChairs(target, parent.floor);
     const dx = target.x - this.x;
     const dz = target.z - this.z;
     const dist = Math.hypot(dx, dz);
@@ -766,9 +807,11 @@ class Visitor implements Vec2 {
       this.x += (dx / dist) * step;
       this.z += (dz / dist) * step;
       keepOutsideDesks(this, this.floor);
+      keepOutsideSofasAndChairs(this, this.floor);
       this.applyPose(dt, 1, Math.atan2(dx, dz));
     } else {
       keepOutsideDesks(this, this.floor);
+      keepOutsideSofasAndChairs(this, this.floor);
       this.applyPose(dt, 0, parent.heading);
     }
   }
@@ -1610,6 +1653,7 @@ export class VisitorCrowd {
           const maxEastX = a.isInsidePharmacyZone ? 11.95 : 5.9;
           a.x = Math.max(-5.9, Math.min(maxEastX, a.x));
           keepOutsideStairBox(a);
+          keepOutsideSofasAndChairs(a, a.floor);
         }
         keepOutsideDesks(a, a.floor);
         a.root.position.set(a.x, a.y, a.z);
