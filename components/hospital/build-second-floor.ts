@@ -107,7 +107,8 @@ export function buildSecondFloor(
 } {
   const batch = new StaticBatch();
   const y0 = SECOND_FLOOR_Y;
-  const h = FIRST_FLOOR_SLAB;
+  // Sit 2F terrazzo slabs cleanly above the 1F ceiling (7.05..7.095) at 7.10..7.30 to eliminate z-fighting.
+  const h = FIRST_FLOOR_SLAB - 0.05;
 
   // Main gallery slab (x: -6.5..6.5, z: -14.3..2.8)
   batch.box(m.terrazzo, ROOM_GLASS_X * 2, h, 17.1, 0, y0 - h, -5.75, flat);
