@@ -472,7 +472,7 @@ export class VisitorBody {
   private readonly scale: number;
   private readonly shoeScale: number;
 
-  constructor(gender: VisitorGender, colors: VisitorColors, isChild = false) {
+  constructor(gender: VisitorGender, colors: VisitorColors, isChild = false, belly = 0) {
     const { geometries, joints, scale } = visitorTemplate(gender, isChild);
     const bodyGender: VisitorGender = isChild ? 'male' : gender;
     const bones = joints.map(() => new THREE.Bone());
@@ -504,6 +504,21 @@ export class VisitorBody {
       this.root.add(mesh);
       return material;
     });
+    // Optional natural midsection / belly fullness mounted on the pelvis so it moves cleanly when walking,
+    // sitting on sofas/chairs, or reclining on the Gynecology exam chair.
+    if (belly > 0.005 && !isChild) {
+      const bellyMat = new THREE.MeshStandardMaterial({ color: colors.top, roughness: ROUGHNESS.top });
+      const bellyMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), bellyMat);
+      bellyMesh.scale.set(
+        (0.132 + belly * 0.65) * scale,
+        (0.118 + belly * 0.72) * scale,
+        (0.072 + belly * 1.15) * scale,
+      );
+      bellyMesh.position.set(0, 0.145 * scale, (0.048 + belly * 0.52) * scale);
+      this.pelvis.add(bellyMesh);
+      this.extraMaterials.push(bellyMat);
+    }
+
     // Natural eyes, irises, pupils, eyebrows, and lips mounted on the head bone for every visitor.
     const headProfile = new Profile(VISITOR_BUILDS[bodyGender].head, 2.2);
     const headPivotY = joints[HEAD].y / scale;
