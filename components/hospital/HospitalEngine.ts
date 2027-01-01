@@ -14,7 +14,7 @@ import type { HospitalDoctor, RoomCode } from './doctors-config';
 import { FirstPersonControls, type AutoWalkMode, type MoveKey } from './FirstPersonControls';
 import { FloorGuidePath } from './FloorGuidePath';
 import { GazeCalloutTracker, RECEPTIONIST_GAZE_TARGET, type GazeTarget, type GazeZone } from './gaze-callout';
-import { seatGynPatient } from './gynecology-chair';
+import { fitExamShorts, GYN_STATION, seatGynPatient } from './gynecology-chair';
 import type { DoctorRig3D } from './DoctorRig3D';
 import type { RoomCurtain } from './RoomCurtain';
 import { NurseCast } from './NurseCast';
@@ -70,6 +70,7 @@ export interface HospitalCallbacks {
   onGazeCallout?: (target: GazeTarget, zone: GazeZone, isTouch?: boolean) => void;
   /** Unoccupied sofa, chair, or exam bed within reach of the player. */
   onSeatPrompt?: (seat: SeatSpot | null) => void;
+  onHangerPrompt?: (label: string | null) => void;
   /** Fires when the player enters or clicks a busy doctor's chamber so the nurse asks them to wait outside. */
   onDoctorBusy?: (doctor: HospitalDoctor) => void;
   /** Fires when the player approaches a locked doctor door before checking in at Reception. */
@@ -162,6 +163,8 @@ export class HospitalEngine {
   private playerBodyGender: 'male' | 'female' = 'female';
   private playerBody: VisitorBody | null = null;
   private playerBodyBuiltKey: string | null = null;
+  private hangerPrompt: string | null = null;
+  private playerOutfit?: ReturnType<typeof fitExamShorts>;
   private disposed = false;
   private lastTime = 0;
   private tickCount = 0;
@@ -327,10 +330,48 @@ export class HospitalEngine {
   /** Sets the clothed first-person body gender shown when lying on an exam bed (defaults to 'female'). */
   setPlayerBodyGender(gender: 'male' | 'female'): void {
     if (this.playerBodyGender === gender) return;
+    this.putPantsOn();
     this.playerBodyGender = gender;
     if (this.activeSeat?.kind === 'bed') {
       this.showPlayerBodyOnBed(this.activeSeat);
     }
+  }
+
+  private nearHanger(): boolean {
+    const { x, z } = this.controls.position;
+    const hook = GYN_STATION.playerHanger;
+    return this.isIdle && !this.activeSeat && this.phase === 'inside' && this.floor === 0 &&
+      this.activeRoom?.code === '103' && Math.hypot(x - hook.x, z - hook.z) <= 1.25;
+  }
+
+  private updateHangerPrompt(): void {
+    const label = this.nearHanger() ? (this.playerOutfit ? 'Put pants back on' : 'Hang up pants') : null;
+    if (label === this.hangerPrompt) return;
+    this.hangerPrompt = label;
+    this.callbacks.onHangerPrompt?.(label);
+  }
+
+  private putPantsOn(): void {
+    this.playerOutfit?.restore();
+    this.playerOutfit = undefined;
+  }
+
+  interactHanger(): boolean {
+    if (!this.nearHanger()) return false;
+    if (this.playerOutfit) {
+      this.putPantsOn();
+    } else {
+      const body = this.ensurePlayerBody(true, 0);
+      this.playerOutfit = fitExamShorts(body, this.playerColors.skin, this.scene, 0, this.playerBodyGender);
+    }
+    this.updateHangerPrompt();
+    return true;
+  }
+
+  private get playerColors() {
+    return this.playerBodyGender === 'female'
+      ? { skin: 0xc8926b, hair: 0x1c1412, top: 0x0f766e, bottom: 0x1e293b, shoe: 0xf1f5f9 }
+      : { skin: 0xb9825c, hair: 0x1c1512, top: 0x2563eb, bottom: 0x334155, shoe: 0x1e1b18 };
   }
 
   private ensurePlayerBody(isGyn: boolean, floorY: number): VisitorBody {
@@ -338,14 +379,14 @@ export class HospitalEngine {
     if (this.playerBody && this.playerBodyBuiltKey === key) {
       return this.playerBody;
     }
+    const hung = Boolean(this.playerOutfit);
     if (this.playerBody) {
+      this.putPantsOn();
       this.playerBody.dispose();
       this.playerBody = null;
     }
-    const colors = this.playerBodyGender === 'female'
-      ? { skin: 0xc8926b, hair: 0x1c1412, top: 0x0f766e, bottom: 0x1e293b, shoe: 0xf1f5f9 }
-      : { skin: 0xb9825c, hair: 0x1c1512, top: 0x2563eb, bottom: 0x334155, shoe: 0x1e1b18 };
-    const body = new VisitorBody(this.playerBodyGender, colors, false);
+    const body = new VisitorBody(this.playerBodyGender, this.playerColors, false);
+    if (hung) this.playerOutfit = fitExamShorts(body, this.playerColors.skin, this.scene, floorY, this.playerBodyGender);
     if (isGyn) {
       seatGynPatient(body, this.playerBodyGender, floorY);
     }
@@ -583,6 +624,7 @@ export class HospitalEngine {
     this.pharmacist2.dispose();
     this.nurses.dispose();
     this.crowd.dispose();
+    this.putPantsOn();
     this.playerBody?.dispose();
     this.playerBody = null;
     disposeScene(this.scene);
@@ -720,6 +762,7 @@ export class HospitalEngine {
       else if (this.phase === 'inside' && player.z > ENTRANCE.z + 0.6) this.setPhase('outside');
     }
     this.updateZone(player);
+    this.updateHangerPrompt();
     this.updateHover();
     this.updateGazeCallout(dt);
     this.staff.update(dt, time / 1000, this.camera.position, busyTargets);
@@ -1116,6 +1159,7 @@ export class HospitalEngine {
     const room = ROOMS.find(({ code }) => code === zone?.id) ?? null;
     if (room === this.activeRoom) return;
     const left = this.activeRoom;
+    if (left?.code === '103') this.putPantsOn();
     this.activeRoom = room;
     // Keep whichever room the player is physically inside strictly exclusive to the player
     this.crowd.setPlayerRoom(room?.code ?? null);

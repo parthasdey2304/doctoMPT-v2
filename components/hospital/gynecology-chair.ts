@@ -22,6 +22,7 @@ export const GYN_STATION = {
   stand: { x: -14.18, z: -10.16 },
   change: { x: -ROOM_BACK_X + 0.61, z: hookZ },
   hanger: { x: -ROOM_BACK_X + 0.095, y: 1.27, z: hookZ },
+  playerHanger: { x: -ROOM_BACK_X + 0.095, y: 1.27, z: hookZ - 0.55 },
   seatTopY: 0.72,
   backrestTiltRad: 0.62,
   backPivot: { y: 0.68, z: 0.27 },
@@ -45,8 +46,9 @@ export interface GynecologyStationResult {
 
 /** Keep the rig's welded trouser seat and skin weights. Separate the fabric and
  * skin at a complete ring so the two surfaces share every vertex at the hem. */
-export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Object3D, floorY: number) {
-  const scale = VISITOR_BUILDS.female.height / SCULPT_HEIGHT;
+export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Object3D, floorY: number, playerGender?: VisitorGender) {
+  const gender = playerGender ?? 'female';
+  const scale = VISITOR_BUILDS[gender].height / SCULPT_HEIGHT;
   // VisitorBody batches skin, hair, top, trousers and footwear in that order.
   const [, , , pants, shoes] = body.root.children.filter((o): o is THREE.SkinnedMesh => o instanceof THREE.SkinnedMesh);
   const original = pants.geometry;
@@ -78,9 +80,9 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
       start += count;
     }
   }
-  const { legX } = BODY_SHAPES.female;
+  const { legX } = BODY_SHAPES[gender];
   const { smoothstep } = THREE.MathUtils;
-  const { crotchY } = VISITOR_BUILDS.female.pelvis;
+  const { crotchY } = VISITOR_BUILDS[gender].pelvis;
   const indices = geometry.getAttribute('skinIndex');
   const weights = geometry.getAttribute('skinWeight');
   const thighs = body.thighs.map(thigh => pants.skeleton.bones.indexOf(thigh));
@@ -130,7 +132,7 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
   shoes.visible = false;
   const slippers = body.feet.map((foot, i) => {
     const side = i === 0 ? -1 : 1;
-    const sole = footwear('female', side, false).translate(-side * legX, -0.08, 0);
+    const sole = footwear(gender, side, false).translate(-side * legX, -0.08, 0);
     // Round the heel into the soft ankle cuff, leaving the toes full length.
     const p = sole.getAttribute('position');
     for (let j = 0; j < p.count; j++) {
@@ -144,12 +146,13 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
   // Reuse this patient's original geometry and material in the unposed bind pose.
   // Only the exam outfit owns temporary GPU resources.
   const hanging = new THREE.Mesh(original, material);
-  hanging.name = 'room-103-trousers';
+  hanging.name = playerGender ? 'room-103-player-trousers' : 'room-103-trousers';
   hanging.castShadow = true;
   hanging.rotation.y = -Math.PI / 2;
   parent.add(hanging);
-  const { hanger, change } = GYN_STATION;
-  const waist = (VISITOR_BUILDS.female.hem + 0.055) * scale;
+  const { change } = GYN_STATION;
+  const hanger = playerGender ? GYN_STATION.playerHanger : GYN_STATION.hanger;
+  const waist = (VISITOR_BUILDS[gender].hem + 0.055) * scale;
   const { lerp } = THREE.MathUtils;
   // Play forward to hang up the trousers and in reverse to put them back on.
   function moveTrousers(t: number) {
@@ -170,6 +173,7 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
   const armrest = parent.getObjectByName('room-103-armrest-hinge');
   const supports = parent.getObjectByName('room-103-cradle-hinge');
   function foldChair(progress: number) {
+    if (playerGender) return;
     if (armrest) armrest.rotation.x = 1.45 * smoothstep(progress, 0.08, 0.4);
     if (supports) supports.rotation.x = -1.34 * smoothstep(progress, 0, 0.33);
   }
@@ -433,6 +437,10 @@ export function buildGynecologyStation(
     rack.add(clip);
   }
   group.add(rack);
+  const playerRack = rack.clone();
+  playerRack.name = 'room-103-player-hanger';
+  playerRack.position.z = GYN_STATION.playerHanger.z;
+  group.add(playerRack);
 
   const chair = new THREE.Group();
   chair.position.set(GYN_STATION.chair.x, floorY, GYN_STATION.chair.z);
