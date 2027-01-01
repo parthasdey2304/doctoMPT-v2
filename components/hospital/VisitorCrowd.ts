@@ -24,51 +24,53 @@ interface Look extends VisitorColors {
   gender: VisitorGender;
   scale: number;
   build?: BodyBuild;
+  /** Optional natural midsection/belly fullness (0 = flat, 0.04 = soft, 0.08 = rounded full belly). */
+  belly?: number;
   /** True for children: uses flat-chested straight child body and forward seat clearance. */
   isChild?: boolean;
 }
 
 const LOOKS: Look[] = [
-  // 0: male entering (tall, heavy build, deep brown skin)
-  { gender: 'male', skin: 0x4c2d1c, hair: 0x120d0a, top: 0x3f6f9f, bottom: 0x2c3340, shoe: 0x2a211c, scale: 1.06, build: 'heavy' },
+  // 0: male entering (tall, heavy, deep dark brown skin)
+  { gender: 'male', skin: 0x462819, hair: 0x120d0a, top: 0x3f6f9f, bottom: 0x2c3340, shoe: 0x2a211c, scale: 1.06, build: 'heavy', belly: 0.055 },
   // 1: female exiting (petite, slim, very fair skin)
-  { gender: 'female', skin: 0xf2d3bf, hair: 0x3a2216, top: 0xb5475f, bottom: 0xcfc4b4, shoe: 0x6b4a3a, scale: 0.92, build: 'slim' },
-  // 2: mom walking toward Pediatrics 102 (average, warm light skin)
-  { gender: 'female', skin: 0xdca984, hair: 0x2b1a13, top: 0x2f8f83, bottom: 0x23303d, shoe: 0xd8d3ca, scale: 0.99, build: 'average' },
-  // 3: boy walking with mom toward Pediatrics 102 (flat child body, light brown)
-  { gender: 'male', skin: 0xc9956f, hair: 0x201714, top: 0x38bdf8, bottom: 0x1e3a8a, shoe: 0xf8fafc, scale: 0.62, build: 'slim', isChild: true },
-  // 4: female walking upstairs to 1F (tall, chubby build, dark brown skin)
-  { gender: 'female', skin: 0x633b24, hair: 0x140e0c, top: 0xd98e3f, bottom: 0x7a3f55, shoe: 0x2b2326, scale: 1.04, build: 'chubby' },
-  // 5: female descending from 1F (short, slim, fair skin)
-  { gender: 'female', skin: 0xecc7ae, hair: 0x4b2e1f, top: 0x8a6fb0, bottom: 0x2e2b3a, shoe: 0x4a4450, scale: 0.94, build: 'slim' },
-  // 6: lobby sofa mom (average-tall, chubby, medium brown)
-  { gender: 'female', skin: 0x9c6644, hair: 0x1c1412, top: 0xe8c474, bottom: 0x9b4f6e, shoe: 0x3b2d2a, scale: 1.01, build: 'chubby' },
-  // 7: lobby sofa girl sitting beside her mom (flat child body, medium brown)
-  { gender: 'female', skin: 0xa8714c, hair: 0x241915, top: 0xfb7185, bottom: 0x334155, shoe: 0xf1f5f9, scale: 0.59, build: 'average', isChild: true },
-  // 8: lobby sofa female (petite, slim, deep skin tone)
-  { gender: 'female', skin: 0x3e2416, hair: 0x120d0a, top: 0x627ea8, bottom: 0x262d3a, shoe: 0x222024, scale: 0.91, build: 'slim' },
-  // 9: lobby armchair male (shorter, heavy build, fair skin)
-  { gender: 'male', skin: 0xe5b89a, hair: 0x5d5a58, top: 0xe9e4d8, bottom: 0x4c4a48, shoe: 0x3b2a20, scale: 0.94, build: 'heavy' },
-  // 10: Room 101 General Medicine — female patient (tall, average, medium-deep brown)
-  { gender: 'female', skin: 0x7a4c32, hair: 0x140e0c, top: 0x4b8e6b, bottom: 0x2e2d34, shoe: 0x2c282a, scale: 1.03, build: 'average' },
-  // 11: Room 102 Pediatrics — mom (average, slim, fair skin)
-  { gender: 'female', skin: 0xefd0ba, hair: 0x2d1e17, top: 0x9d4edd, bottom: 0x2b2d42, shoe: 0x4a4450, scale: 0.97, build: 'slim' },
+  { gender: 'female', skin: 0xf2d3bf, hair: 0x3a2216, top: 0xb5475f, bottom: 0xcfc4b4, shoe: 0x6b4a3a, scale: 0.92, build: 'slim', belly: 0 },
+  // 2: mom walking toward Pediatrics 102 (average, light peach / Kashmiri skin tone, soft belly)
+  { gender: 'female', skin: 0xe6bea3, hair: 0x2b1a13, top: 0x2f8f83, bottom: 0x23303d, shoe: 0xd8d3ca, scale: 0.99, build: 'average', belly: 0.042 },
+  // 3: boy walking with mom toward Pediatrics 102 (flat child body, light wheatish)
+  { gender: 'male', skin: 0xd8a888, hair: 0x201714, top: 0x38bdf8, bottom: 0x1e3a8a, shoe: 0xf8fafc, scale: 0.62, build: 'slim', isChild: true },
+  // 4: female walking upstairs to 1F (tall, chubby, rich deep brown / South Indian tone, fuller belly)
+  { gender: 'female', skin: 0x683e26, hair: 0x140e0c, top: 0xd98e3f, bottom: 0x7a3f55, shoe: 0x2b2326, scale: 1.04, build: 'chubby', belly: 0.068 },
+  // 5: female descending from 1F (short, slim, fair ivory skin)
+  { gender: 'female', skin: 0xefd0ba, hair: 0x4b2e1f, top: 0x8a6fb0, bottom: 0x2e2b3a, shoe: 0x4a4450, scale: 0.94, build: 'slim', belly: 0 },
+  // 6: lobby sofa mom (average-tall, chubby, medium brown / wheatish, fuller belly)
+  { gender: 'female', skin: 0xaf7750, hair: 0x1c1412, top: 0xe8c474, bottom: 0x9b4f6e, shoe: 0x3b2d2a, scale: 1.01, build: 'chubby', belly: 0.058 },
+  // 7: lobby sofa girl sitting beside her mom (flat child body, warm brown)
+  { gender: 'female', skin: 0x8e5938, hair: 0x241915, top: 0xfb7185, bottom: 0x334155, shoe: 0xf1f5f9, scale: 0.59, build: 'average', isChild: true },
+  // 8: lobby sofa female (petite, slim, ebony / deep dark skin)
+  { gender: 'female', skin: 0x3a2013, hair: 0x120d0a, top: 0x627ea8, bottom: 0x262d3a, shoe: 0x222024, scale: 0.91, build: 'slim', belly: 0.032 },
+  // 9: lobby armchair male (shorter, heavy, fair-warm skin)
+  { gender: 'male', skin: 0xdfa989, hair: 0x5d5a58, top: 0xe9e4d8, bottom: 0x4c4a48, shoe: 0x3b2a20, scale: 0.94, build: 'heavy', belly: 0.06 },
+  // 10: Room 101 General Medicine — female patient (tall, average, deep South Indian brown, soft belly)
+  { gender: 'female', skin: 0x7a4c32, hair: 0x140e0c, top: 0x4b8e6b, bottom: 0x2e2d34, shoe: 0x2c282a, scale: 1.03, build: 'average', belly: 0.045 },
+  // 11: Room 102 Pediatrics — mom (average, chubby, light Kashmiri peach tone, fuller belly)
+  { gender: 'female', skin: 0xecc7ae, hair: 0x2d1e17, top: 0x9d4edd, bottom: 0x2b2d42, shoe: 0x4a4450, scale: 0.97, build: 'chubby', belly: 0.05 },
   // 12: Room 102 Pediatrics — daughter seated beside mom (flat child body, light fair)
-  { gender: 'female', skin: 0xe7be9e, hair: 0x231712, top: 0xfbbf24, bottom: 0x1e40af, shoe: 0xf8fafc, scale: 0.58, build: 'average', isChild: true },
-  // 13: Room 103 Gynecology — female patient on exam bed (short, chubby, warm brown)
-  { gender: 'female', skin: 0xb9825c, hair: 0x15100e, top: 0xe07a5f, bottom: 0x3d405b, shoe: 0x2b2326, scale: 0.93, build: 'chubby' },
-  // 14: Room 201 Cardiology — female patient (average-tall, heavy, deep brown skin)
-  { gender: 'female', skin: 0x543220, hair: 0x120d0a, top: 0x2a9d8f, bottom: 0x264653, shoe: 0x222024, scale: 1.02, build: 'heavy' },
-  // 15: Room 202 Orthopedics — male patient on exam bed (average, slim, fair skin)
-  { gender: 'male', skin: 0xeabfa0, hair: 0x3b271c, top: 0xe76f51, bottom: 0x2e3642, shoe: 0x25211f, scale: 0.99, build: 'slim' },
-  // 16: Room 203 Neurology — female patient (petite, chubby, golden brown)
-  { gender: 'female', skin: 0xd09b74, hair: 0x2b1a13, top: 0x5c6bc0, bottom: 0x23272f, shoe: 0x3b2d2a, scale: 0.92, build: 'chubby' },
-  // 17: Room 301 Nutrition (1F) — male patient (tall, chubby, dark brown skin)
-  { gender: 'male', skin: 0x6b4128, hair: 0x120e0c, top: 0x7a8b5a, bottom: 0x5a4a3c, shoe: 0xc9c5bd, scale: 1.07, build: 'chubby' },
-  // 18: corridor walker female (average, heavy, fair-warm skin)
-  { gender: 'female', skin: 0xd8a47f, hair: 0x1a1412, top: 0xd9779b, bottom: 0x30343d, shoe: 0x1c1b1d, scale: 0.96, build: 'heavy' },
+  { gender: 'female', skin: 0xe6bea3, hair: 0x231712, top: 0xfbbf24, bottom: 0x1e40af, shoe: 0xf8fafc, scale: 0.58, build: 'average', isChild: true },
+  // 13: Room 103 Gynecology — female patient on exam chair (chubby, warm medium brown, rounded belly)
+  { gender: 'female', skin: 0x8e5938, hair: 0x15100e, top: 0xe07a5f, bottom: 0x3d405b, shoe: 0x2b2326, scale: 0.95, build: 'chubby', belly: 0.078 },
+  // 14: Room 201 Cardiology — female patient (average-tall, heavy, rich dark ebony skin, full belly)
+  { gender: 'female', skin: 0x543220, hair: 0x120d0a, top: 0x2a9d8f, bottom: 0x264653, shoe: 0x222024, scale: 1.02, build: 'heavy', belly: 0.072 },
+  // 15: Room 202 Orthopedics — male patient on exam bed (average, slim, fair ivory skin)
+  { gender: 'male', skin: 0xf0cfba, hair: 0x3b271c, top: 0xe76f51, bottom: 0x2e3642, shoe: 0x25211f, scale: 0.99, build: 'slim', belly: 0 },
+  // 16: Room 203 Neurology — female patient (petite, chubby, golden wheatish skin, fuller belly)
+  { gender: 'female', skin: 0xc8926b, hair: 0x2b1a13, top: 0x5c6bc0, bottom: 0x23272f, shoe: 0x3b2d2a, scale: 0.92, build: 'chubby', belly: 0.062 },
+  // 17: Room 301 Nutrition (1F) — male patient (tall, chubby, deep brown skin)
+  { gender: 'male', skin: 0x683e26, hair: 0x120e0c, top: 0x7a8b5a, bottom: 0x5a4a3c, shoe: 0xc9c5bd, scale: 1.07, build: 'chubby', belly: 0.048 },
+  // 18: corridor walker female (average, heavy, fair-warm Kashmiri tone, full belly)
+  { gender: 'female', skin: 0xdca88a, hair: 0x1a1412, top: 0xd9779b, bottom: 0x30343d, shoe: 0x1c1b1d, scale: 0.96, build: 'heavy', belly: 0.082 },
   // 19: dad accompanying mom & daughter inside Room 102 Pediatrics (tall, average, medium brown)
-  { gender: 'male', skin: 0x9b6743, hair: 0x1a1412, top: 0x334155, bottom: 0x475569, shoe: 0x292524, scale: 1.04, build: 'average' },
+  { gender: 'male', skin: 0xb9825c, hair: 0x1a1412, top: 0x334155, bottom: 0x475569, shoe: 0x292524, scale: 1.04, build: 'average', belly: 0 },
 ];
 
 /** Cushion top elevation matching `furniture.ts` (sofa: 0.48 m, consultation visitor chair: 0.50 m). */
@@ -366,7 +368,7 @@ class Visitor implements Vec2 {
     this.phase = index * 1.37;
     this.laneOffset = 0.24 + (index % 3) * 0.12;
     this.shadow = shadow;
-    this.body = new VisitorBody(look.gender, look, this.isChild);
+    this.body = new VisitorBody(look.gender, look, this.isChild, look.belly ?? 0);
     this.root = this.body.root;
     this.root.add(shadow);
     const [bx, bz] = BUILD_SCALES[look.build ?? 'average'];
