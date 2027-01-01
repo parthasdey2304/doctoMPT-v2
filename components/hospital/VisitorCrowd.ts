@@ -4,7 +4,8 @@ import type { RoomCode } from './doctors-config';
 import { buildPlasticMedicineBag } from './build-pharmacy';
 import { GYN_STATION, seatGynPatient } from './gynecology-chair';
 import {
-  FIRST_FLOOR_FURNITURE, FIRST_FLOOR_Y, FURNITURE, ROOMS, STAIRCASE, onStairFootprint, type HospitalRoom, type Vec2,
+  FIRST_FLOOR_FURNITURE, FIRST_FLOOR_Y, FURNITURE, ROOMS, SECOND_FLOOR_Y, STAIRCASE, STAIRCASE_2F,
+  onStair2FFootprint, onStairFootprint, stair2FElevationAt, type HospitalRoom, type Vec2,
 } from './hospital-layout';
 import { canvasTexture } from './scene-kit';
 import { VISITOR_BUILDS } from './visitor-builds';
@@ -84,7 +85,7 @@ interface LoungeSeat {
   kind: 'lounge' | 'doctor';
   loungeNode: string;
   roomCode?: RoomCode;
-  floor: 0 | 1;
+  floor: 0 | 1 | 2;
   floorY: number;
   seatTopY: number;
   /** Hip center on the cushion. */
@@ -134,7 +135,7 @@ function makeSeats(): LoungeSeat[] {
         approach: { x: s * 9.7, z: 12.3 }, bypass: { x: s * 8.65, z: 12.2 }, occupant: null,
       },
     );
-    // First-floor waiting sofa seats flanking both sides of the gallery outside Rooms 301 & 302.
+    // First-floor waiting sofa seats: west moved to north landing (facing +Z south), east south of Urology.
     const upNode = s === -1 ? '1f-lounge-w' : '1f-lounge-e';
     const upHeading = s === -1 ? Math.PI / 2 : -Math.PI / 2;
     for (const [key, dz] of [['n', -0.6], ['m', 0], ['s', 0.6]] as const) {
@@ -145,10 +146,10 @@ function makeSeats(): LoungeSeat[] {
         floor: 1,
         floorY: FIRST_FLOOR_Y,
         seatTopY: SOFA_TOP_Y,
-        seat: { x: s * 5.74, z: (s === 1 ? 0.25 : -11.2) + dz },
-        heading: upHeading,
-        approach: { x: s * 5.05, z: (s === 1 ? 0.25 : -11.2) + dz },
-        bypass: { x: s * 4.85, z: s === 1 ? 0.25 : -11.2 },
+        seat: s === 1 ? { x: 5.74, z: 0.25 + dz } : { x: -2.2 + dz, z: -13.28 },
+        heading: s === 1 ? upHeading : 0,
+        approach: s === 1 ? { x: 5.05, z: 0.25 + dz } : { x: -2.2 + dz, z: -12.45 },
+        bypass: s === 1 ? { x: 4.85, z: 0.25 } : { x: -2.2 + dz, z: -12.1 },
         occupant: null,
       });
     }
@@ -228,7 +229,8 @@ function keepOutsideStairBox(p: Vec2): void {
 }
 
 /** Push walking visitors & accompanying kids cleanly outside all sofas, armchairs, and tables on their floor. */
-function keepOutsideSofasAndChairs(p: Vec2, floor: 0 | 1): void {
+function keepOutsideSofasAndChairs(p: Vec2, floor: 0 | 1 | 2): void {
+  if (floor === 2) return;
   const items = floor === 1 ? FIRST_FLOOR_FURNITURE : FURNITURE;
   const margin = 0.28;
   for (let i = 0; i < items.length; i += 1) {
@@ -255,8 +257,8 @@ function keepOutsideSofasAndChairs(p: Vec2, floor: 0 | 1): void {
  * Keeps visitors (including accompanying kids & parents in `followParent`) strictly clear of
  * every doctor's desk (`desk.x ± 0.58`, `desk.z ± 1.14`) so nobody ever walks across a desk.
  */
-function keepOutsideDesks(p: Vec2, floor: 0 | 1): void {
-  if (Math.abs(p.x) < 7.0) return;
+function keepOutsideDesks(p: Vec2, floor: 0 | 1 | 2): void {
+  if (floor === 2 || Math.abs(p.x) < 7.0) return;
   for (const room of ROOMS) {
     if (room.floor !== floor) continue;
     const minX = room.desk.x - 0.58;
@@ -340,7 +342,7 @@ class Visitor implements Vec2 {
   x: number;
   z: number;
   y = 0;
-  floor: 0 | 1 = 0;
+  floor: 0 | 1 | 2 = 0;
   readonly root: THREE.Group;
   private readonly body: VisitorBody;
   private readonly gender: VisitorGender;
@@ -364,21 +366,41 @@ class Visitor implements Vec2 {
   private sitTimer = 0;
   private getUpProgress = 0;
   private examRoom: HospitalRoom | null = null;
-  /** True when this visitor is currently heading to or waiting inside the First Floor Pharmacy. */
-  get isAtOrHeadingToPharmacy(): boolean {
-    return this.needsPharmacy || (this.node === 'pharmacy-counter' && this.pause > 0);
+  /** Which pharmacy counter (if any) this visitor is currently assigned to. */
+  get activePharmacyTarget(): 'pharmacy-counter' | '2f-pharmacy-counter' | null {
+    if (this.needsPharmacy && this.pharmacyTarget) return this.pharmacyTarget;
+    if ((this.node === 'pharmacy-counter' || this.node === '2f-pharmacy-counter') && this.pause > 0) {
+      return this.node;
+    }
+    return null;
   }
 
-  /** True when inside the open Pharmacy doorway/store on 1F (so corridor wall clamp lets them walk right in!). */
+  /** True when this visitor is currently heading to or waiting inside either Pharmacy. */
+  get isAtOrHeadingToPharmacy(): boolean {
+    return this.activePharmacyTarget !== null;
+  }
+
+  /** True when inside either open Pharmacy doorway/store on 1F or 2F. */
   get isInsidePharmacyZone(): boolean {
-    return this.floor === 1 && this.x >= 5.5 && this.z >= -12.6 && this.z <= -9.0;
+    return (this.floor === 1 || this.floor === 2) && this.x >= 5.5 && this.z >= -12.8 && this.z <= -8.8;
+  }
+
+  /** True when walking along the 1F->2F staircase ramp. */
+  get isOnStair2F(): boolean {
+    return this.y > FIRST_FLOOR_Y + 0.08 && this.y < SECOND_FLOOR_Y - 0.08 && onStair2FFootprint(this);
+  }
+
+  /** Load-balanced assignment computed each tick by VisitorCrowd (max 1 per pharmacy). */
+  setAssignedPharmacy(target: 'pharmacy-counter' | '2f-pharmacy-counter' | null): void {
+    this.assignedPharmacy = target;
   }
 
   private wantsExam = false;
   private examDone = false;
   private needsPharmacy = false;
+  private pharmacyTarget: 'pharmacy-counter' | '2f-pharmacy-counter' | null = null;
   private hasMedicineBag = false;
-  private canQueuePharmacy = true;
+  private assignedPharmacy: 'pharmacy-counter' | '2f-pharmacy-counter' | null = null;
   private readonly medicineBag: THREE.Group;
   private readonly certMesh = new THREE.Group();
   private readonly forearmCast = new THREE.Group();
@@ -663,9 +685,9 @@ class Visitor implements Vec2 {
   ): void {
     const here = WAYPOINTS.get(this.node) as Waypoint;
 
-    // Real hospital lifecycle: after receiving a doctor prescription, head straight to the 1F Pharmacy.
-    if (this.needsPharmacy && here.id !== 'pharmacy-counter') {
-      const toPharm = findRoute(this.node, 'pharmacy-counter');
+    // Real hospital lifecycle: after receiving a doctor prescription, head straight to the assigned open Pharmacy (1F or 2F).
+    if (this.needsPharmacy && this.pharmacyTarget && here.id !== this.pharmacyTarget) {
+      const toPharm = findRoute(this.node, this.pharmacyTarget);
       if (toPharm.length > 0) {
         this.route = toPharm;
         return;
@@ -830,10 +852,7 @@ class Visitor implements Vec2 {
     return { moving: 1, facing: Math.atan2(dx, dz), arrived: dist - step <= stopDist };
   }
 
-  /** Called by VisitorCrowd each tick so at most 2 visitors visit the Pharmacy at once. */
-  setCanQueuePharmacy(allow: boolean): void {
-    this.canQueuePharmacy = allow;
-  }
+  setCanQueuePharmacy(_allow: boolean): void {}
 
   update(
     dt: number,
@@ -1050,9 +1069,10 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.mode = 'walking';
-        if (this.examDone && !this.isChild && this.canQueuePharmacy) {
-          // Carry the prescription straight to the First Floor Pharmacy (capped at 2 visitors at a time).
+        if (this.examDone && !this.isChild && this.assignedPharmacy) {
+          // Carry the prescription straight to the load-balanced Pharmacy (1F or 2F; max 1 patient each).
           this.needsPharmacy = true;
+          this.pharmacyTarget = this.assignedPharmacy;
         } else {
           this.certMesh.visible = false;
         }
@@ -1089,9 +1109,10 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.mode = 'walking';
-        if (this.examDone && !this.isChild && this.canQueuePharmacy) {
-          // Carry the prescription straight to the First Floor Pharmacy (capped at 2 visitors at a time).
+        if (this.examDone && !this.isChild && this.assignedPharmacy) {
+          // Carry the prescription straight to the load-balanced Pharmacy (1F or 2F; max 1 patient each).
           this.needsPharmacy = true;
+          this.pharmacyTarget = this.assignedPharmacy;
         } else {
           this.certMesh.visible = false;
         }
@@ -1106,9 +1127,10 @@ class Visitor implements Vec2 {
     const target = this.route[0];
     if (this.pause > 0) {
       this.pause -= dt;
-      // While waiting at the Pharmacy counter, hand over the plastic medicine bag partway through.
-      if (this.node === 'pharmacy-counter' && this.needsPharmacy && this.pause < 1.8) {
+      // While waiting at either Pharmacy counter, hand over the plastic medicine bag briskly and leave immediately.
+      if ((this.node === 'pharmacy-counter' || this.node === '2f-pharmacy-counter') && this.needsPharmacy && this.pause < 1.6) {
         this.needsPharmacy = false;
+        this.pharmacyTarget = null;
         this.hasMedicineBag = true;
         this.certMesh.visible = false;
         this.medicineBag.visible = true;
@@ -1227,9 +1249,14 @@ class Visitor implements Vec2 {
         }
       }
 
-      // Derive Y strictly from physical position (ZERO instant floor teleports or vanishing!)
-      const onRamp = onStairFootprint(this);
-      if (onRamp && (climbingStair || (this.y > 0.05 && this.y < FIRST_FLOOR_Y - 0.05))) {
+      // Derive Y strictly from physical position across Ground<->1F AND 1F<->2F staircases!
+      const onRamp1 = onStairFootprint(this);
+      const onRamp2 = onStair2FFootprint(this);
+      if (onRamp2 && (climbingStair || (this.y > FIRST_FLOOR_Y + 0.05 && this.y < SECOND_FLOOR_Y - 0.05))) {
+        const targetY = stair2FElevationAt(this);
+        this.y += (targetY - this.y) * Math.min(1, dt * 18);
+        this.floor = this.y >= FIRST_FLOOR_Y + FIRST_FLOOR_Y * 0.55 ? 2 : 1;
+      } else if (onRamp1 && (climbingStair || (this.y > 0.05 && this.y < FIRST_FLOOR_Y - 0.05))) {
         const targetY = visitorStairY(this.z);
         this.y += (targetY - this.y) * Math.min(1, dt * 18);
         this.floor = this.y >= FIRST_FLOOR_Y * 0.55 ? 1 : 0;
@@ -1237,10 +1264,14 @@ class Visitor implements Vec2 {
         this.y += (0 - this.y) * Math.min(1, dt * 14);
         if (Math.abs(this.y) < 0.01) this.y = 0;
         this.floor = 0;
-      } else if (this.z <= STAIRCASE.endZ + 0.05 && this.y >= FIRST_FLOOR_Y * 0.45) {
+      } else if (this.z <= STAIRCASE.endZ + 0.05 && this.y >= FIRST_FLOOR_Y * 0.45 && this.y < FIRST_FLOOR_Y + FIRST_FLOOR_Y * 0.45) {
         this.y += (FIRST_FLOOR_Y - this.y) * Math.min(1, dt * 14);
         if (Math.abs(FIRST_FLOOR_Y - this.y) < 0.01) this.y = FIRST_FLOOR_Y;
         this.floor = 1;
+      } else if (this.x <= STAIRCASE_2F.endX + 0.05 && this.y >= FIRST_FLOOR_Y + FIRST_FLOOR_Y * 0.45) {
+        this.y += (SECOND_FLOOR_Y - this.y) * Math.min(1, dt * 14);
+        if (Math.abs(SECOND_FLOOR_Y - this.y) < 0.01) this.y = SECOND_FLOOR_Y;
+        this.floor = 2;
       }
     }
     this.applyPose(dt, moving, facing);
@@ -1256,13 +1287,14 @@ class Visitor implements Vec2 {
     // Never snap Y instantaneously here — physical position drives smooth elevation cleanly!
     this.route.shift();
     if (this.route.length === 0) {
-      if (target.id === 'pharmacy-counter') {
-        this.pause = 3.4;
+      if (target.id === 'pharmacy-counter' || target.id === '2f-pharmacy-counter') {
+        this.pause = 3.0;
         return;
       }
       if (target.role === 'outside') {
         this.hasMedicineBag = false;
         this.needsPharmacy = false;
+        this.pharmacyTarget = null;
         this.medicineBag.visible = false;
         this.certMesh.visible = false;
       }
@@ -1578,14 +1610,18 @@ export class VisitorCrowd {
       if (code) occupiedRooms.add(code);
     }
 
-    let pharmacyCount = 0;
+    let p1Count = 0;
+    let p2Count = 0;
     for (const v of this.visitors) {
-      if (v.isAtOrHeadingToPharmacy) pharmacyCount += 1;
+      if (v.activePharmacyTarget === 'pharmacy-counter') p1Count += 1;
+      else if (v.activePharmacyTarget === '2f-pharmacy-counter') p2Count += 1;
     }
 
     const playerY = player.y ?? 0;
     this.visitors.forEach((visitor, i) => {
-      visitor.setCanQueuePharmacy(pharmacyCount < 2);
+      visitor.setAssignedPharmacy(
+        p1Count === 0 ? 'pharmacy-counter' : p2Count === 0 ? '2f-pharmacy-counter' : null,
+      );
       const start = STARTS[i];
       if (start && start.kind !== 'exam' && start.followIndex !== undefined) {
         const parentVisitor = this.visitors[start.followIndex];
@@ -1605,10 +1641,12 @@ export class VisitorCrowd {
         }
       }
       visitor.update(dt, others, this.seats, blockedRooms, occupiedRooms);
-      // Recompute live count so two visitors finishing on the same tick can't both claim the Pharmacy.
-      pharmacyCount = 0;
+      // Recompute live counts so two visitors finishing on the same tick never double-book a Pharmacy.
+      p1Count = 0;
+      p2Count = 0;
       for (const v of this.visitors) {
-        if (v.isAtOrHeadingToPharmacy) pharmacyCount += 1;
+        if (v.activePharmacyTarget === 'pharmacy-counter') p1Count += 1;
+        else if (v.activePharmacyTarget === '2f-pharmacy-counter') p2Count += 1;
       }
       // Keep `occupiedRooms` live mid-frame so two walkers reaching doorways on the same tick can't both claim a room.
       const newlyClaimed = visitor.claimedRoom;
@@ -1647,11 +1685,17 @@ export class VisitorCrowd {
           b.x += nx * push;
           b.z += nz * push;
         }
-        // Keep free corridor walkers clear of glass walls & solid staircase cheek walls.
-        // Allow Pharmacy visitors on 1F (z in [-12.6, -9.0]) to pass straight through the open storefront!
-        if (a.z < 2.6 && a.z > -13.6) {
-          const maxEastX = a.isInsidePharmacyZone ? 11.95 : 5.9;
-          a.x = Math.max(-5.9, Math.min(maxEastX, a.x));
+        // Keep free corridor walkers & accompanying children strictly inside walls on ALL floors (zero wall clipping!).
+        if (a.z < 2.6 && a.z > -14.0 && !a.isOnStair2F) {
+          if (a.isInsidePharmacyZone) {
+            a.x = Math.min(11.95, a.x);
+            a.z = Math.max(-12.45, Math.min(-9.25, a.z));
+          } else {
+            const onStair2Entry = a.floor === 1 && a.x <= -5.2 && a.z >= -12.3 && a.z <= -9.3;
+            const minX = onStair2Entry ? -14.2 : -5.9;
+            a.x = Math.max(minX, Math.min(5.9, a.x));
+            a.z = Math.max(a.floor >= 1 ? -12.95 : -13.45, a.z);
+          }
           keepOutsideStairBox(a);
           keepOutsideSofasAndChairs(a, a.floor);
         }

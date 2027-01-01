@@ -24,8 +24,8 @@ export interface Collider extends Rect {
   kind: ColliderKind;
   /** Rendered height. Collision is 2D, so this only matters to the scene builders. */
   height: number;
-  /** Which floor owns this collider (0 = Ground, 1 = First). Defaults to 0. */
-  floor?: 0 | 1;
+  /** Which floor owns this collider (0 = Ground, 1 = First, 2 = Second). Defaults to 0. */
+  floor?: 0 | 1 | 2;
 }
 
 export const EYE_HEIGHT = 1.65;
@@ -35,6 +35,32 @@ export const WING_CEILING = 3.4;
 export const FIRST_FLOOR_Y = 3.65;
 export const FIRST_FLOOR_SLAB = FIRST_FLOOR_Y - WING_CEILING;
 export const FIRST_FLOOR_CEILING = FIRST_FLOOR_Y + WING_CEILING;
+export const SECOND_FLOOR_Y = FIRST_FLOOR_Y * 2;
+export const SECOND_FLOOR_CEILING = SECOND_FLOOR_Y + WING_CEILING;
+
+/** Second staircase climbing West (-X) from First Floor (x=-6.5, Y=3.65) to Second Floor (x=-13.0, Y=7.30). */
+export const STAIRCASE_2F = {
+  startX: -6.5,
+  endX: -13.0,
+  minZ: -12.3,
+  maxZ: -9.3,
+  width: 3.0,
+  steps: 18,
+} as const;
+
+export function onStair2FFootprint(p: Vec2): boolean {
+  return (
+    p.x <= STAIRCASE_2F.startX + 0.08 &&
+    p.x >= STAIRCASE_2F.endX - 0.08 &&
+    p.z >= STAIRCASE_2F.minZ &&
+    p.z <= STAIRCASE_2F.maxZ
+  );
+}
+
+export function stair2FElevationAt(p: Vec2): number {
+  const t = (STAIRCASE_2F.startX - p.x) / (STAIRCASE_2F.startX - STAIRCASE_2F.endX);
+  return FIRST_FLOOR_Y + Math.max(0, Math.min(1, t)) * FIRST_FLOOR_Y;
+}
 
 /** Central grand staircase climbing North (-Z) from Ground Floor (Y=0) to First Floor (Y=3.65). */
 export const STAIRCASE = {
@@ -115,7 +141,7 @@ export interface HospitalRoom {
   code: HospitalDoctor['roomCode'];
   doctor: HospitalDoctor;
   /** 0 = Ground Floor, 1 = First Floor. */
-  floor: 0 | 1;
+  floor: 0 | 1 | 2;
   /** Floor slab Y elevation in world meters. */
   floorY: number;
   /** -1 for the west wing, +1 for the east wing. */
@@ -264,11 +290,11 @@ export const FURNITURE: readonly FurnitureItem[] = [
   { type: 'sofa', x: 1.05, z: -13.45, rotY: 0, sizeX: 2.1, sizeZ: 0.85 },
 ];
 
-/** Waiting-area sofas & plants flanking both sides of the First Floor gallery outside Rooms 301 & 302. */
+/** Waiting-area sofas & plants on the First Floor gallery (west sofa moved to north landing so 1F→2F stairs stay wide open!). */
 export const FIRST_FLOOR_FURNITURE: readonly FurnitureItem[] = [
-  { type: 'sofa', x: -5.92, z: -11.2, rotY: Math.PI / 2, sizeX: 0.85, sizeZ: 2.1 },
+  { type: 'sofa', x: -2.2, z: -13.45, rotY: 0, sizeX: 2.1, sizeZ: 0.85 },
   { type: 'sofa', x: 5.92, z: 0.25, rotY: -Math.PI / 2, sizeX: 0.85, sizeZ: 2.1 },
-  { type: 'plant', x: -5.85, z: -13.15, rotY: 1, sizeX: 0.55, sizeZ: 0.55 },
+  { type: 'plant', x: -3.75, z: -13.45, rotY: 1, sizeX: 0.55, sizeZ: 0.55 },
   { type: 'plant', x: 5.85, z: 1.95, rotY: 2, sizeX: 0.55, sizeZ: 0.55 },
 ];
 
@@ -278,7 +304,7 @@ export interface SeatSpot {
   id: string;
   kind: 'sofa' | 'armchair' | 'chair' | 'bed';
   label: string;
-  floor: 0 | 1;
+  floor: 0 | 1 | 2;
   floorY: number;
   roomCode?: HospitalDoctor['roomCode'];
   /** Camera position (eye level when seated/lying). */
@@ -333,7 +359,7 @@ function buildSeatSpots(): SeatSpot[] {
         anchor: { x: s * 9.7, z: 12.55 },
       },
     );
-    // First-floor waiting sofas flanking both sides of the gallery outside Rooms 301 & 302.
+    // First-floor waiting sofas: west moved to north landing (facing +Z south), east south of Urology.
     for (const [key, dz] of [['n', -0.6], ['m', 0], ['s', 0.6]] as const) {
       spots.push({
         id: `1f-sofa-${tag}-${key}`,
@@ -341,10 +367,18 @@ function buildSeatSpots(): SeatSpot[] {
         label: 'Sit on Sofa',
         floor: 1,
         floorY: FIRST_FLOOR_Y,
-        eye: { x: s * 5.83, y: FIRST_FLOOR_Y + 1.12, z: (s === 1 ? 0.25 : -11.2) + dz },
-        lookAt: { x: 0, y: FIRST_FLOOR_Y + 1.2, z: (s === 1 ? 0.25 : -11.2) + dz },
-        standPos: { x: s * 4.95, z: (s === 1 ? 0.25 : -11.2) + dz },
-        anchor: { x: s * 5.38, z: (s === 1 ? 0.25 : -11.2) + dz },
+        eye: s === 1
+          ? { x: 5.83, y: FIRST_FLOOR_Y + 1.12, z: 0.25 + dz }
+          : { x: -2.2 + dz, y: FIRST_FLOOR_Y + 1.12, z: -13.28 },
+        lookAt: s === 1
+          ? { x: 0, y: FIRST_FLOOR_Y + 1.2, z: 0.25 + dz }
+          : { x: -2.2 + dz, y: FIRST_FLOOR_Y + 1.2, z: -8.0 },
+        standPos: s === 1
+          ? { x: 4.95, z: 0.25 + dz }
+          : { x: -2.2 + dz, z: -12.45 },
+        anchor: s === 1
+          ? { x: 5.38, z: 0.25 + dz }
+          : { x: -2.2 + dz, z: -12.88 },
       });
     }
   }
@@ -429,12 +463,12 @@ function rect(
   minZ: number,
   maxZ: number,
   height: number,
-  floor: 0 | 1 = 0,
+  floor: 0 | 1 | 2 = 0,
 ): Collider {
   return { id, kind, minX: Math.min(x1, x2), maxX: Math.max(x1, x2), minZ, maxZ, height, floor };
 }
 
-function around(id: string, p: Vec2, sizeX: number, sizeZ: number, height: number, floor: 0 | 1 = 0): Collider {
+function around(id: string, p: Vec2, sizeX: number, sizeZ: number, height: number, floor: 0 | 1 | 2 = 0): Collider {
   return rect(id, 'furniture', p.x - sizeX / 2, p.x + sizeX / 2, p.z - sizeZ / 2, p.z + sizeZ / 2, height, floor);
 }
 
@@ -529,14 +563,14 @@ function firstFloorWingWalls(s: -1 | 1): Collider[] {
   const front = s * (ROOM_GLASS_X - GLASS_HALF);
   const back = s * ROOM_BACK_X;
   if (s === -1) {
-    // West wing holds 301 Nutrition ([-7.6, -2.8]) and 303 Psychiatry ([-2.0, 2.8]) beside it.
+    // West wing holds 301 Nutrition ([-7.6, -2.8]) and 303 Psychiatry ([-2.0, 2.8]); north bay opens onto the 1F->2F staircase!
     return [
       rect(`${tag}-outer`, 'wall', back, s * 15.1, -7.8, 3.0, WING_CEILING, 1),
       rect(`${tag}-north`, 'wall', front, back, -8.0, -7.6, WING_CEILING, 1),
       rect(`${tag}-partition-1`, 'wall', front, back, -2.8, -2.0, WING_CEILING, 1),
       rect(`${tag}-south`, 'wall', front, back, 2.8, 3.0, WING_CEILING, 1),
-      // Close gallery side span north of Room 301
-      rect(`${tag}-gallery-n`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -14.3, -7.6, WING_CEILING, 1),
+      rect(`${tag}-stair-north-trim`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -14.3, -12.3, WING_CEILING, 1),
+      rect(`${tag}-stair-south-trim`, 'wall', front, s * (ROOM_GLASS_X + 0.14), -9.3, -7.6, WING_CEILING, 1),
     ];
   }
   return [
@@ -582,6 +616,43 @@ export const FIRST_FLOOR_COLLIDERS: readonly Collider[] = [
   ...FIRST_FLOOR_FURNITURE_COLLIDERS,
 ];
 
+/** Active colliders on the 1F -> 2F staircase ramp. */
+export const STAIR_2F_RAMP_COLLIDERS: readonly Collider[] = [
+  rect('2f-ramp-rail-n', 'glass', STAIRCASE_2F.endX - 0.3, STAIRCASE_2F.startX + 0.3, STAIRCASE_2F.minZ - 0.1, STAIRCASE_2F.minZ + 0.04, 1.15, 1),
+  rect('2f-ramp-rail-s', 'glass', STAIRCASE_2F.endX - 0.3, STAIRCASE_2F.startX + 0.3, STAIRCASE_2F.maxZ - 0.04, STAIRCASE_2F.maxZ + 0.1, 1.15, 1),
+];
+
+export const SECOND_FLOOR_PHARMACY_COLLIDERS: readonly Collider[] = PHARMACY_FURNITURE_COLLIDERS.map((c) => ({
+  ...c,
+  id: `2f-${c.id}`,
+  floor: 2,
+}));
+
+export const SECOND_FLOOR_WALL_COLLIDERS: readonly Collider[] = [
+  // Gallery perimeter walls
+  rect('2f-north-end', 'wall', -ROOM_GLASS_X, ROOM_GLASS_X, -14.3, -14.1, WING_CEILING, 2),
+  rect('2f-south-rail', 'glass', -ROOM_GLASS_X, ROOM_GLASS_X, 2.74, 2.9, 1.15, 2),
+  rect('2f-west-outer', 'wall', -ROOM_BACK_X - 0.2, -ROOM_BACK_X, -14.3, -7.6, WING_CEILING, 2),
+  rect('2f-west-north', 'wall', -ROOM_BACK_X, -ROOM_GLASS_X, -14.3, -13.2, WING_CEILING, 2),
+  rect('2f-west-south', 'wall', -ROOM_BACK_X, -ROOM_GLASS_X, -8.4, -7.6, WING_CEILING, 2),
+  rect('2f-west-gallery-s', 'wall', -ROOM_GLASS_X - 0.14, -ROOM_GLASS_X, -7.6, 3.0, WING_CEILING, 2),
+  // Stairwell glass rails around opening from 1F
+  rect('2f-stair-rail-n', 'glass', STAIRCASE_2F.endX, STAIRCASE_2F.startX, STAIRCASE_2F.minZ - 0.08, STAIRCASE_2F.minZ + 0.04, 1.15, 2),
+  rect('2f-stair-rail-s', 'glass', STAIRCASE_2F.endX, STAIRCASE_2F.startX, STAIRCASE_2F.maxZ - 0.04, STAIRCASE_2F.maxZ + 0.08, 1.15, 2),
+  // East side Pharmacy #2 walls (exact same position as Pharmacy #1!)
+  rect('2f-east-outer', 'wall', ROOM_BACK_X, ROOM_BACK_X + 0.6, -13.4, -8.2, WING_CEILING, 2),
+  rect('2f-pharmacy-north', 'wall', ROOM_GLASS_X - GLASS_HALF, ROOM_BACK_X, -14.3, -13.2, WING_CEILING, 2),
+  rect('2f-pharmacy-south', 'wall', ROOM_GLASS_X - GLASS_HALF, ROOM_BACK_X, -8.4, -7.6, WING_CEILING, 2),
+  rect('2f-east-gallery-s', 'wall', ROOM_GLASS_X - GLASS_HALF, ROOM_GLASS_X + 0.14, -7.6, 3.0, WING_CEILING, 2),
+  rect('2f-pharmacy-glass-n', 'glass', ROOM_GLASS_X - GLASS_HALF, ROOM_GLASS_X + 0.06, -13.2, -12.2, WING_CEILING, 2),
+  rect('2f-pharmacy-glass-s', 'glass', ROOM_GLASS_X - GLASS_HALF, ROOM_GLASS_X + 0.06, -9.4, -8.4, WING_CEILING, 2),
+];
+
+export const SECOND_FLOOR_COLLIDERS: readonly Collider[] = [
+  ...SECOND_FLOOR_WALL_COLLIDERS,
+  ...SECOND_FLOOR_PHARMACY_COLLIDERS,
+];
+
 /** Active colliders for the staircase ramp itself so walking up/down never snags slab edges. */
 export const STAIR_RAMP_COLLIDERS: readonly Collider[] = [
   rect('ramp-rail-w', 'glass', -STAIRCASE.railHalf - 0.08, -STAIRCASE.railHalf + 0.04, STAIRCASE.endZ - 0.3, STAIRCASE.startZ + 0.3, 1.15),
@@ -604,7 +675,7 @@ export function roomDoorCollider(room: HospitalRoom): Collider {
 export interface TriggerZone extends Rect {
   id: string;
   kind: 'plaza' | 'lobby' | 'reception' | 'corridor' | 'stairs' | 'room';
-  floor: 0 | 1;
+  floor: 0 | 1 | 2;
   label: string;
   detail: string;
   accent: string;
@@ -639,7 +710,15 @@ export const TRIGGER_ZONES: readonly TriggerZone[] = [
     accent: '#0f766e', ...STAIRWELL,
   },
   {
-    id: 'pharmacy', kind: 'room', floor: 1, label: 'Medicine Store · Pharmacy (1F)', detail: 'Intern Pharmacist · Prescription Pickup',
+    id: '2f-pharmacy', kind: 'room', floor: 2, label: 'Medicine Store #2 · Pharmacy (2F)', detail: 'Indian Pharmacist · Prescription Pickup',
+    accent: '#15803d', ...PHARMACY_BOUNDS,
+  },
+  {
+    id: '2f-corridor', kind: 'corridor', floor: 2, label: 'Second Floor Gallery', detail: 'Medicine Store #2 (Pharmacy) · Stairs ↓ 1F',
+    accent: '#15803d', minX: -6.5, maxX: 6.5, minZ: -14.2, maxZ: 2.8,
+  },
+  {
+    id: 'pharmacy', kind: 'room', floor: 1, label: 'Medicine Store #1 · Pharmacy (1F)', detail: 'Intern Pharmacist · Prescription Pickup',
     accent: '#16a34a', ...PHARMACY_BOUNDS,
   },
   {
@@ -668,6 +747,11 @@ export function zoneAt(p: Vec2, floorY = 0): TriggerZone | null {
   if (onStairFootprint(p) && floorY > 0.2 && floorY < FIRST_FLOOR_Y - 0.2) {
     return TRIGGER_ZONES.find((z) => z.id === 'stairs') ?? null;
   }
-  const activeFloor: 0 | 1 = floorY >= FIRST_FLOOR_Y * 0.55 ? 1 : 0;
+  const activeFloor: 0 | 1 | 2 =
+    floorY >= SECOND_FLOOR_Y - FIRST_FLOOR_Y * 0.45
+      ? 2
+      : floorY >= FIRST_FLOOR_Y * 0.55
+      ? 1
+      : 0;
   return TRIGGER_ZONES.find((zone) => zone.floor === activeFloor && contains(zone, p)) ?? null;
 }
