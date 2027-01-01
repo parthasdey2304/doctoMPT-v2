@@ -467,6 +467,7 @@ export class VisitorBody {
   readonly shins: Pair<THREE.Bone>;
   readonly feet: Pair<THREE.Bone>;
   private readonly materials: THREE.Material[];
+  private readonly extraMaterials: THREE.Material[] = [];
   private readonly restY: number;
   private readonly scale: number;
   private readonly shoeScale: number;
@@ -503,6 +504,58 @@ export class VisitorBody {
       this.root.add(mesh);
       return material;
     });
+    // Natural eyes, irises, pupils, eyebrows, and lips mounted on the head bone for every visitor.
+    const headProfile = new Profile(VISITOR_BUILDS[bodyGender].head, 2.2);
+    const headPivotY = joints[HEAD].y / scale;
+    const faceGroup = new THREE.Group();
+    faceGroup.scale.setScalar(scale);
+    const scleraMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.22 });
+    const irisMat = new THREE.MeshStandardMaterial({
+      color: gender === 'female' ? '#3d2415' : '#261810',
+      roughness: 0.18,
+    });
+    const pupilMat = new THREE.MeshStandardMaterial({ color: '#090b10', roughness: 0.12 });
+    const browMat = new THREE.MeshStandardMaterial({ color: colors.hair, roughness: 0.72 });
+    const skinColor = new THREE.Color(colors.skin);
+    const lipBase = gender === 'female'
+      ? skinColor.clone().lerp(new THREE.Color('#b04b58'), 0.45)
+      : skinColor.clone().lerp(new THREE.Color('#7c3f38'), 0.38);
+    const lipMat = new THREE.MeshStandardMaterial({ color: lipBase, roughness: 0.46 });
+    this.extraMaterials.push(scleraMat, irisMat, pupilMat, browMat, lipMat);
+
+    const eyeGeo = new THREE.SphereGeometry(0.0105, 12, 10);
+    const irisGeo = new THREE.SphereGeometry(0.0056, 10, 8);
+    const pupilGeo = new THREE.SphereGeometry(0.0029, 8, 8);
+    const browGeo = new THREE.BoxGeometry(0.025, 0.0042, 0.005);
+    const upperLipGeo = new THREE.SphereGeometry(0.01, 12, 8);
+    const lowerLipGeo = new THREE.SphereGeometry(0.0095, 12, 8);
+    for (const side of [-1, 1] as const) {
+      const ex = side * 0.03;
+      const ez = headProfile.at(ex, 1.652).z - 0.003;
+      const eye = new THREE.Mesh(eyeGeo, scleraMat);
+      eye.scale.set(1.18, 0.62, 0.48);
+      eye.position.set(ex, 1.652 - headPivotY, ez);
+      const iris = new THREE.Mesh(irisGeo, irisMat);
+      iris.scale.set(1.0, 0.96, 0.42);
+      iris.position.set(ex, 1.652 - headPivotY, ez + 0.0048);
+      const pupil = new THREE.Mesh(pupilGeo, pupilMat);
+      pupil.scale.set(1.0, 1.0, 0.4);
+      pupil.position.set(ex, 1.652 - headPivotY, ez + 0.0064);
+      const brow = new THREE.Mesh(browGeo, browMat);
+      brow.position.set(side * 0.029, 1.672 - headPivotY, headProfile.at(side * 0.029, 1.672).z + 0.0025);
+      brow.rotation.z = side * (gender === 'female' ? -0.1 : -0.04);
+      faceGroup.add(eye, iris, pupil, brow);
+    }
+    const mouthZ = headProfile.at(0, 1.588).z + 0.002;
+    const upperLip = new THREE.Mesh(upperLipGeo, lipMat);
+    upperLip.scale.set(gender === 'female' ? 1.9 : 1.75, gender === 'female' ? 0.36 : 0.3, 0.45);
+    upperLip.position.set(0, 1.591 - headPivotY, mouthZ);
+    const lowerLip = new THREE.Mesh(lowerLipGeo, lipMat);
+    lowerLip.scale.set(gender === 'female' ? 1.8 : 1.65, gender === 'female' ? 0.44 : 0.36, 0.48);
+    lowerLip.position.set(0, 1.584 - headPivotY, mouthZ - 0.0005);
+    faceGroup.add(upperLip, lowerLip);
+    this.head.add(faceGroup);
+
     // Also releases the bone texture when a scene teardown only disposes materials.
     this.materials[0].addEventListener('dispose', () => skeleton.dispose());
   }
@@ -523,5 +576,6 @@ export class VisitorBody {
   dispose(): void {
     this.root.removeFromParent();
     this.materials.forEach((material) => material.dispose());
+    this.extraMaterials.forEach((material) => material.dispose());
   }
 }
