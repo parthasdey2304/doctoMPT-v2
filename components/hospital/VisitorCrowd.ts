@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import type { RoomCode } from './doctors-config';
+import { buildPlasticMedicineBag } from './build-pharmacy';
 import { GYN_STATION, seatGynPatient } from './gynecology-chair';
 import {
   FIRST_FLOOR_Y, ROOMS, STAIRCASE, onStairFootprint, type HospitalRoom, type Vec2,
@@ -313,6 +314,9 @@ class Visitor implements Vec2 {
   private examRoom: HospitalRoom | null = null;
   private wantsExam = false;
   private examDone = false;
+  private needsPharmacy = false;
+  private hasMedicineBag = false;
+  private readonly medicineBag: THREE.Group;
   private readonly certMesh = new THREE.Group();
   private readonly forearmCast = new THREE.Group();
   private prescription?: THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>;
@@ -348,6 +352,18 @@ class Visitor implements Vec2 {
 
     this.certMesh.visible = false;
     this.body.forearms[0].add(this.certMesh);
+
+    // Attach translucent plastic pharmacy carry bag cleanly to the right hand grip
+    this.medicineBag = buildPlasticMedicineBag();
+    const armTilt = VISITOR_BUILDS[this.gender].armTilt;
+    const handScale = BODY_SHAPES[this.gender].handScale;
+    const bagGrip = new THREE.Vector3(-0.01 * handScale, -0.262 - 0.08 * handScale, 0.015 * handScale)
+      .applyAxisAngle(new THREE.Vector3(0, 0, 1), armTilt)
+      .multiplyScalar(this.genderScale);
+    this.medicineBag.position.copy(bagGrip);
+    this.medicineBag.scale.setScalar(this.genderScale);
+    this.medicineBag.visible = false;
+    this.body.forearms[1].add(this.medicineBag);
 
     // Attach the white gauze/plaster forearm sleeve & subtle rash dots directly onto the patient's
     // actual forearm bone so nothing ever floats off the arm during bed exams.
@@ -582,6 +598,25 @@ class Visitor implements Vec2 {
     occupiedRooms: ReadonlySet<RoomCode>,
   ): void {
     const here = WAYPOINTS.get(this.node) as Waypoint;
+
+    // Real hospital lifecycle: after receiving a doctor prescription, head straight to the 1F Pharmacy.
+    if (this.needsPharmacy && here.id !== 'pharmacy-counter') {
+      const toPharm = findRoute(this.node, 'pharmacy-counter');
+      if (toPharm.length > 0) {
+        this.route = toPharm;
+        return;
+      }
+    }
+    // After picking up medicines at the Pharmacy, carry the plastic bag straight out of the hospital.
+    if (this.hasMedicineBag && here.role !== 'outside') {
+      const exitGoal = Math.random() < 0.5 ? 'out-w' : 'out-e';
+      const toExit = findRoute(this.node, exitGoal);
+      if (toExit.length > 0) {
+        this.route = toExit;
+        return;
+      }
+    }
+
     const isRoomFree = (code?: RoomCode) =>
       Boolean(code && this.canEnterRoom(code) && !blockedRooms.has(code) && !occupiedRooms.has(code));
     const freeSeats = seats.filter((s) => !s.occupant && (!s.roomCode || isRoomFree(s.roomCode)));
@@ -942,8 +977,13 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.mode = 'walking';
+        if (this.examDone && !this.isChild) {
+          // Carry the prescription straight to the First Floor Pharmacy!
+          this.needsPharmacy = true;
+        } else {
+          this.certMesh.visible = false;
+        }
         this.examDone = false;
-        this.certMesh.visible = false;
         this.planNext(seats, blockedRooms, occupiedRooms);
       }
       this.applyPose(dt, moving, facing);
@@ -976,8 +1016,13 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.mode = 'walking';
+        if (this.examDone && !this.isChild) {
+          // Carry the prescription straight to the First Floor Pharmacy!
+          this.needsPharmacy = true;
+        } else {
+          this.certMesh.visible = false;
+        }
         this.examDone = false;
-        this.certMesh.visible = false;
         this.planNext(seats, blockedRooms, occupiedRooms);
       }
       this.applyPose(dt, moving, facing);
@@ -988,6 +1033,13 @@ class Visitor implements Vec2 {
     const target = this.route[0];
     if (this.pause > 0) {
       this.pause -= dt;
+      // While waiting at the Pharmacy counter, hand over the plastic medicine bag partway through.
+      if (this.node === 'pharmacy-counter' && this.needsPharmacy && this.pause < 2.2) {
+        this.needsPharmacy = false;
+        this.hasMedicineBag = true;
+        this.certMesh.visible = false;
+        this.medicineBag.visible = true;
+      }
       this.sideX *= Math.max(0, 1 - dt * 5);
       this.sideZ *= Math.max(0, 1 - dt * 5);
       this.stuckTime = 0;
@@ -1131,6 +1183,16 @@ class Visitor implements Vec2 {
     // Never snap Y instantaneously here — physical position drives smooth elevation cleanly!
     this.route.shift();
     if (this.route.length === 0) {
+      if (target.id === 'pharmacy-counter') {
+        this.pause = 4.8;
+        return;
+      }
+      if (target.role === 'outside') {
+        this.hasMedicineBag = false;
+        this.needsPharmacy = false;
+        this.medicineBag.visible = false;
+        this.certMesh.visible = false;
+      }
       if (this.tryClaimSeat(target.id, seats, blockedRooms, occupiedRooms)) return;
       this.pause = target.role === 'outside' ? 1 + Math.random() * 3 : 3 + Math.random() * 6;
     }
