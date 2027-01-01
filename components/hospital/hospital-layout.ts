@@ -256,7 +256,13 @@ function loungeSide(s: -1 | 1): FurnitureItem[] {
   ];
 }
 
-export const FURNITURE: readonly FurnitureItem[] = [...loungeSide(-1), ...loungeSide(1)];
+export const FURNITURE: readonly FurnitureItem[] = [
+  ...loungeSide(-1),
+  ...loungeSide(1),
+  // Wide 4.2 m waiting sofa under the Ground Floor north-end window (between Room 103 & Room 203)
+  { type: 'sofa', x: -1.05, z: -13.45, rotY: 0, sizeX: 2.1, sizeZ: 0.85 },
+  { type: 'sofa', x: 1.05, z: -13.45, rotY: 0, sizeX: 2.1, sizeZ: 0.85 },
+];
 
 /** Waiting-area sofas & plants flanking both sides of the First Floor gallery outside Rooms 301 & 302. */
 export const FIRST_FLOOR_FURNITURE: readonly FurnitureItem[] = [
@@ -341,6 +347,20 @@ function buildSeatSpots(): SeatSpot[] {
         anchor: { x: s * 5.38, z: (s === 1 ? 0.25 : -11.2) + dz },
       });
     }
+  }
+  // Ground-floor wide north-end window sofa (6 seat spots facing +Z south)
+  for (const [idx, sx] of ([-1.65, -1.05, -0.45, 0.45, 1.05, 1.65] as const).entries()) {
+    spots.push({
+      id: `north-sofa-${idx}`,
+      kind: 'sofa',
+      label: 'Sit on Sofa',
+      floor: 0,
+      floorY: 0,
+      eye: { x: sx, y: 1.12, z: -13.28 },
+      lookAt: { x: sx, y: 1.18, z: -8.0 },
+      standPos: { x: sx, z: -12.45 },
+      anchor: { x: sx, z: -12.88 },
+    });
   }
   for (const room of ROOMS) {
     room.chairs.forEach((chair, idx) => {

@@ -46,6 +46,7 @@ const SEEDS: Seed[] = [
   ['pharmacy-counter', 11.45, -10.8, 'transit', ['pharmacy-n', 'pharmacy-s'], { x: 13.38, z: -10.8 }, 1],
   ['1f-lounge-w', -4.85, -11.2, 'lounge', ['1f-hall-w'], { x: 0, z: -11.2 }, 1],
   ['1f-lounge-e', 4.85, 0.25, 'lounge', ['1f-hall-e'], { x: 0, z: 0.25 }, 1],
+  ['north-lounge', 0, -12.1, 'lounge', ['hall-3-w', 'hall-3-e'], { x: 0, z: -8.0 }, 0],
 ];
 
 const hallSeeds: Seed[] = GROUND_ROOMS.flatMap((room): Seed[] => {
@@ -59,7 +60,7 @@ const hallSeeds: Seed[] = GROUND_ROOMS.flatMap((room): Seed[] => {
       ? [`door-${room.code}`]
       : row === 1
       ? [`hall-${row}-${other}`, `door-${room.code}`, 'stair-bot']
-      : [`hall-${row}-${other}`, `door-${room.code}`];
+      : [`hall-${row}-${other}`, `door-${room.code}`, 'north-lounge'];
   links.push(row === 1 ? `pass-${tag}` : `hall-${row - 1}-${tag}`);
   if (row < 3) links.push(`hall-${row + 1}-${tag}`);
   const laneX = row === 2 ? room.side * 3.4 : room.side * 2.8;
