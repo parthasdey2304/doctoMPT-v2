@@ -11,6 +11,10 @@ import { emitClinicalSpan } from '@/lib/observability';
 import { PrescriptionData, TriageTier } from '@/types/consultation';
 import { formatErrorMessage } from '@/lib/error-utils';
 import { normalizeMedication } from '@/lib/medication-utils';
+import {
+  filterMedicationsBySpecialty,
+  resolveSpecialtyProfile,
+} from '@/lib/specialty-formulary';
 
 const VALID_TRIAGE_TIERS = new Set<TriageTier>([
   'self_care',
@@ -30,6 +34,9 @@ export async function POST(req: NextRequest) {
       transcript?: Array<{ role: 'patient' | 'doctor'; text: string }>;
       patientName?: string;
       patientAge?: string | number;
+      doctorName?: string;
+      clinicName?: string;
+      department?: string;
       historyContext?: string;
     };
 
@@ -37,6 +44,13 @@ export async function POST(req: NextRequest) {
     const transcript = parsedBody.transcript || [];
     const patientName = parsedBody.patientName;
     const patientAge = parsedBody.patientAge;
+    const doctorName = parsedBody.doctorName;
+    const clinicName = parsedBody.clinicName;
+    const specialtyProfile = resolveSpecialtyProfile(
+      clinicName,
+      doctorName,
+      parsedBody.department
+    );
     const historyContext = parsedBody.historyContext || '';
 
     if (!transcript || !Array.isArray(transcript) || transcript.length === 0) {
@@ -88,6 +102,7 @@ RULES:
   * "emergency_112_er": Any red-flag signs (chest pain, severe dyspnea, stroke signs, anaphylaxis, altered consciousness, severe bleeding, suicidal ideation) requiring immediate 112 / Emergency Room care.
 - RECOMMENDED DIAGNOSTIC TESTS: Suggest clinically appropriate laboratory or diagnostic investigations to discuss with the reviewing physician when relevant.
 - MEDICATIONS: Only include suggested draft medications if clinically appropriate and clearly discussed, and leave empty [] if non-pharmacological or emergency escalation is indicated.
+- ${specialtyProfile.promptRules}
 - Include uncertainty disclosure in assessmentNotes and clear red-flag follow-up instructions in followUp.
 - Return ONLY valid JSON conforming to the schema.`;
 
@@ -197,7 +212,8 @@ RULES:
     };
 
     if (Array.isArray(prescription.medications)) {
-      prescription.medications = prescription.medications.map(normalizeMedication);
+      const normalized = prescription.medications.map(normalizeMedication);
+      prescription.medications = filterMedicationsBySpecialty(normalized, specialtyProfile);
     } else {
       prescription.medications = [];
     }
