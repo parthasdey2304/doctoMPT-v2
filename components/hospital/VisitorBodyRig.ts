@@ -468,6 +468,7 @@ export class VisitorBody {
   readonly feet: Pair<THREE.Bone>;
   private readonly materials: THREE.Material[];
   private readonly extraMaterials: THREE.Material[] = [];
+  private readonly extraGeometries: THREE.BufferGeometry[] = [];
   private readonly restY: number;
   private readonly scale: number;
   private readonly shoeScale: number;
@@ -496,31 +497,53 @@ export class VisitorBody {
     const skeleton = new THREE.Skeleton(bones);
     this.root.add(this.pelvis);
     this.materials = SLOTS.map((slot) => {
+      let geom = geometries[slot];
+      // Seamless vertex-sculpted shirt drape for natural pregnant / fuller female midsection (never a glued-on sphere, never on males!).
+      if (slot === 'top' && belly > 0.005 && !isChild && gender === 'female') {
+        const cloned = geom.clone();
+        const pos = cloned.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i += 1) {
+          const sx = pos.getX(i) / scale;
+          const sy = pos.getY(i) / scale;
+          const sz = pos.getZ(i) / scale;
+          if (sz <= 0.01) continue;
+          const front = smoothstep(sz, 0.01, 0.075);
+          const dy = sy - 1.075;
+          const vert = bump(dy, dy > 0 ? 0.11 : 0.085);
+          const horiz = bump(sx, 0.125);
+          const w = front * vert * horiz;
+          if (w > 0.001) {
+            pos.setXYZ(
+              i,
+              (sx + Math.sign(sx) * belly * 0.22 * w) * scale,
+              (sy + belly * 0.08 * w) * scale,
+              (sz + belly * w) * scale,
+            );
+          }
+        }
+        pos.needsUpdate = true;
+        cloned.computeVertexNormals();
+        this.extraGeometries.push(cloned);
+        geom = cloned;
+      }
       const material = new THREE.MeshStandardMaterial({ color: colors[slot], roughness: ROUGHNESS[slot], vertexColors: true });
-      const mesh = new THREE.SkinnedMesh(geometries[slot], material);
+      const mesh = new THREE.SkinnedMesh(geom, material);
       mesh.bind(skeleton, new THREE.Matrix4());
       // Fixed bounds: a walking pose never leaves this sphere, so no per-vertex bounds are needed.
       mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.88, 0), 1.15);
       this.root.add(mesh);
       return material;
     });
-    // Optional natural midsection / belly fullness mounted on the pelvis so it moves cleanly when walking,
-    // sitting on sofas/chairs, or reclining on the Gynecology exam chair.
-    if (belly > 0.005 && !isChild) {
-      const bellyMat = new THREE.MeshStandardMaterial({ color: colors.top, roughness: ROUGHNESS.top });
-      const bellyMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), bellyMat);
-      bellyMesh.scale.set(
-        (0.132 + belly * 0.65) * scale,
-        (0.118 + belly * 0.72) * scale,
-        (0.072 + belly * 1.15) * scale,
-      );
-      bellyMesh.position.set(0, 0.145 * scale, (0.048 + belly * 0.52) * scale);
-      this.pelvis.add(bellyMesh);
-      this.extraMaterials.push(bellyMat);
-    }
 
-    // Natural eyes, irises, pupils, eyebrows, and lips mounted on the head bone for every visitor.
-    const headProfile = new Profile(VISITOR_BUILDS[bodyGender].head, 2.2);
+    // Natural eyes, irises, pupils, eyebrows, and lips sitting cleanly ON the sculpted head surface (never sunken inside!).
+    const { nose, brow: browStrength } = VISITOR_BUILDS[bodyGender];
+    const headProfile = new Profile(VISITOR_BUILDS[bodyGender].head, 2.2, (x, y) => (
+      nose * curveAt(NOSE_RIDGE, y) * bump(x, 0.0085 + 0.004 * bump(y - 1.617, 0.012))
+      + browStrength * 0.004 * bump(Math.abs(x) - 0.028, 0.02) * bump(y - 1.676, 0.008)
+      + 0.004 * bump(Math.abs(x) - 0.043, 0.015) * bump(y - 1.625, 0.014)
+      - 0.004 * bump(Math.abs(x) - 0.031, 0.013) * bump(y - 1.652, 0.011)
+      + 0.0025 * bump(x, 0.018) * bump(y - 1.585, 0.008)
+    ));
     const headPivotY = joints[HEAD].y / scale;
     const faceGroup = new THREE.Group();
     faceGroup.scale.setScalar(scale);
@@ -533,41 +556,41 @@ export class VisitorBody {
     const browMat = new THREE.MeshStandardMaterial({ color: colors.hair, roughness: 0.72 });
     const skinColor = new THREE.Color(colors.skin);
     const lipBase = gender === 'female'
-      ? skinColor.clone().lerp(new THREE.Color('#b04b58'), 0.45)
-      : skinColor.clone().lerp(new THREE.Color('#7c3f38'), 0.38);
+      ? skinColor.clone().lerp(new THREE.Color('#a63f4e'), 0.52)
+      : skinColor.clone().lerp(new THREE.Color('#7c3f38'), 0.42);
     const lipMat = new THREE.MeshStandardMaterial({ color: lipBase, roughness: 0.46 });
     this.extraMaterials.push(scleraMat, irisMat, pupilMat, browMat, lipMat);
 
-    const eyeGeo = new THREE.SphereGeometry(0.0105, 12, 10);
-    const irisGeo = new THREE.SphereGeometry(0.0056, 10, 8);
-    const pupilGeo = new THREE.SphereGeometry(0.0029, 8, 8);
-    const browGeo = new THREE.BoxGeometry(0.025, 0.0042, 0.005);
+    const eyeGeo = new THREE.SphereGeometry(0.0108, 12, 10);
+    const irisGeo = new THREE.SphereGeometry(0.0058, 10, 8);
+    const pupilGeo = new THREE.SphereGeometry(0.003, 8, 8);
+    const browGeo = new THREE.BoxGeometry(0.025, 0.0045, 0.005);
     const upperLipGeo = new THREE.SphereGeometry(0.01, 12, 8);
     const lowerLipGeo = new THREE.SphereGeometry(0.0095, 12, 8);
     for (const side of [-1, 1] as const) {
       const ex = side * 0.03;
-      const ez = headProfile.at(ex, 1.652).z - 0.003;
+      const ez = headProfile.at(ex, 1.652).z + 0.0022;
       const eye = new THREE.Mesh(eyeGeo, scleraMat);
-      eye.scale.set(1.18, 0.62, 0.48);
+      eye.scale.set(1.22, 0.65, 0.5);
       eye.position.set(ex, 1.652 - headPivotY, ez);
       const iris = new THREE.Mesh(irisGeo, irisMat);
-      iris.scale.set(1.0, 0.96, 0.42);
-      iris.position.set(ex, 1.652 - headPivotY, ez + 0.0048);
+      iris.scale.set(1.0, 0.96, 0.45);
+      iris.position.set(ex, 1.652 - headPivotY, ez + 0.0046);
       const pupil = new THREE.Mesh(pupilGeo, pupilMat);
-      pupil.scale.set(1.0, 1.0, 0.4);
-      pupil.position.set(ex, 1.652 - headPivotY, ez + 0.0064);
+      pupil.scale.set(1.0, 1.0, 0.42);
+      pupil.position.set(ex, 1.652 - headPivotY, ez + 0.0062);
       const brow = new THREE.Mesh(browGeo, browMat);
-      brow.position.set(side * 0.029, 1.672 - headPivotY, headProfile.at(side * 0.029, 1.672).z + 0.0025);
+      brow.position.set(side * 0.029, 1.673 - headPivotY, headProfile.at(side * 0.029, 1.673).z + 0.004);
       brow.rotation.z = side * (gender === 'female' ? -0.1 : -0.04);
       faceGroup.add(eye, iris, pupil, brow);
     }
-    const mouthZ = headProfile.at(0, 1.588).z + 0.002;
+    const mouthZ = headProfile.at(0, 1.588).z + 0.0042;
     const upperLip = new THREE.Mesh(upperLipGeo, lipMat);
-    upperLip.scale.set(gender === 'female' ? 1.9 : 1.75, gender === 'female' ? 0.36 : 0.3, 0.45);
-    upperLip.position.set(0, 1.591 - headPivotY, mouthZ);
+    upperLip.scale.set(gender === 'female' ? 1.95 : 1.78, gender === 'female' ? 0.38 : 0.32, 0.48);
+    upperLip.position.set(0, 1.592 - headPivotY, mouthZ);
     const lowerLip = new THREE.Mesh(lowerLipGeo, lipMat);
-    lowerLip.scale.set(gender === 'female' ? 1.8 : 1.65, gender === 'female' ? 0.44 : 0.36, 0.48);
-    lowerLip.position.set(0, 1.584 - headPivotY, mouthZ - 0.0005);
+    lowerLip.scale.set(gender === 'female' ? 1.85 : 1.68, gender === 'female' ? 0.46 : 0.38, 0.5);
+    lowerLip.position.set(0, 1.585 - headPivotY, mouthZ - 0.0005);
     faceGroup.add(upperLip, lowerLip);
     this.head.add(faceGroup);
 
@@ -592,5 +615,6 @@ export class VisitorBody {
     this.root.removeFromParent();
     this.materials.forEach((material) => material.dispose());
     this.extraMaterials.forEach((material) => material.dispose());
+    this.extraGeometries.forEach((geo) => geo.dispose());
   }
 }
