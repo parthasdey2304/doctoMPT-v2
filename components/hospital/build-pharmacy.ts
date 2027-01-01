@@ -253,7 +253,8 @@ export function buildPharmacy(
   const frameMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.65 });
 
   // Terrazzo floor slab + non-overlapping green pharmacy runner and raised mint floor pad (zero z-fighting)
-  batch.box(m.terrazzo, width + 0.1, FIRST_FLOOR_SLAB, depth + 0.2, (minX + maxX) / 2, y0 - FIRST_FLOOR_SLAB, (minZ + maxZ) / 2, flat);
+  const slabH = y0 > FIRST_FLOOR_Y ? FIRST_FLOOR_SLAB - 0.05 : FIRST_FLOOR_SLAB;
+  batch.box(m.terrazzo, width + 0.1, slabH, depth + 0.2, (minX + maxX) / 2, y0 - slabH, (minZ + maxZ) / 2, flat);
   batch.box(greenMat, 2.0, 0.008, 0.36, 5.5, y0 + 0.012, -10.8, flat);
   batch.box(mintMat, width - 0.5, 0.008, depth - 0.5, (minX + maxX) / 2, y0 + 0.016, (minZ + maxZ) / 2, flat);
 

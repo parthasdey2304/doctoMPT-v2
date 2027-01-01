@@ -224,10 +224,11 @@ function addFirstFloorShell(parent: THREE.Object3D, batch: StaticBatch, m: Hospi
   const westW = s2End - -15.1;
   const northD = s2MinZ - -14.3;
   const southD = 3.0 - s2MaxZ;
-  batch.box(m.ceiling, eastW, 0.22, 17.3, s2Start + eastW / 2, FIRST_FLOOR_CEILING, -5.65, flat);
-  batch.box(m.ceiling, westW, 0.22, 17.3, -15.1 + westW / 2, FIRST_FLOOR_CEILING, -5.65, flat);
-  batch.box(m.ceiling, s2Run, 0.22, northD, s2MidX, FIRST_FLOOR_CEILING, -14.3 + northD / 2, flat);
-  batch.box(m.ceiling, s2Run, 0.22, southD, s2MidX, FIRST_FLOOR_CEILING, s2MaxZ + southD / 2, flat);
+  // Thin 4.5cm ceiling slab (7.05..7.095) cleanly below the 2F terrazzo slabs (7.10..7.30) to eliminate z-fighting.
+  batch.box(m.ceiling, eastW, 0.045, 17.3, s2Start + eastW / 2, FIRST_FLOOR_CEILING, -5.65, flat);
+  batch.box(m.ceiling, westW, 0.045, 17.3, -15.1 + westW / 2, FIRST_FLOOR_CEILING, -5.65, flat);
+  batch.box(m.ceiling, s2Run, 0.045, northD, s2MidX, FIRST_FLOOR_CEILING, -14.3 + northD / 2, flat);
+  batch.box(m.ceiling, s2Run, 0.045, southD, s2MidX, FIRST_FLOOR_CEILING, s2MaxZ + southD / 2, flat);
 
   // Recessed LED strips flanking the gallery + luminous skylight directly over the stairwell
   for (const z of [-11.5, -5.2, 0.2]) {
