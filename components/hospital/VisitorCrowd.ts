@@ -510,7 +510,7 @@ class Visitor implements Vec2 {
         seat.occupant = this;
         this.seat = seat;
         this.node = seat.loungeNode;
-        const shift = this.isChild ? (seat.kind === 'lounge' ? 0.3 : 0.12) : 0;
+        const shift = this.isChild ? (seat.kind === 'lounge' ? 0.1 : 0.08) : 0;
         this.x = seat.seat.x + Math.sin(seat.heading) * shift;
         this.z = seat.seat.z + Math.cos(seat.heading) * shift;
         this.y = seat.floorY;
@@ -906,7 +906,7 @@ class Visitor implements Vec2 {
       this.y = this.seat.floorY;
       this.floor = this.seat.floor;
       this.sit = Math.min(1, this.sit + dt / SIT_TRANSITION_S);
-      const shift = this.isChild ? (this.seat.kind === 'lounge' ? 0.3 : 0.12) : 0;
+      const shift = this.isChild ? (this.seat.kind === 'lounge' ? 0.1 : 0.08) : 0;
       const sx = this.seat.seat.x + Math.sin(this.seat.heading) * shift;
       const sz = this.seat.seat.z + Math.cos(this.seat.heading) * shift;
       this.x += (sx - this.x) * Math.min(1, dt * 6);
