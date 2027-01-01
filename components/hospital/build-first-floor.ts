@@ -216,7 +216,12 @@ function addBalustrades(batch: StaticBatch, m: HospitalMaterials): void {
 
 /** First-floor ceiling, recessed LEDs, bright stairwell skylight, and upper north window. */
 function addFirstFloorShell(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMaterials): void {
-  batch.box(m.ceiling, 30.2, 0.22, 17.3, 0, FIRST_FLOOR_CEILING, -5.65, flat);
+  // First-floor ceiling split cleanly around the 1F->2F stairwell opening (x: -13.0..-6.5, z: -12.3..-9.3)
+  // so looking up the stairs shows the bright Second Floor instead of a solid ceiling slab!
+  batch.box(m.ceiling, 21.6, 0.22, 17.3, 4.3, FIRST_FLOOR_CEILING, -5.65, flat);   // east + gallery (x: -6.5..15.1)
+  batch.box(m.ceiling, 2.1, 0.22, 17.3, -14.05, FIRST_FLOOR_CEILING, -5.65, flat); // west edge past stairs (x: -15.1..-13.0)
+  batch.box(m.ceiling, 6.5, 0.22, 2.0, -9.75, FIRST_FLOOR_CEILING, -13.3, flat);   // north of stair opening (z: -14.3..-12.3)
+  batch.box(m.ceiling, 6.5, 0.22, 12.3, -9.75, FIRST_FLOOR_CEILING, -3.15, flat);  // south of stair opening (z: -9.3..3.0)
 
   // Recessed LED strips flanking the gallery + luminous skylight directly over the stairwell
   for (const z of [-11.5, -5.2, 0.2]) {
