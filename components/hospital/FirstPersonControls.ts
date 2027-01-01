@@ -12,7 +12,10 @@ const KEY_BINDINGS: Record<string, MoveKey> = {
 };
 
 const WALK_SPEED = 3.1;
+const CROUCH_SPEED = 1.9;
 const RUN_SPEED = 5.2;
+/** Lowers the camera from EYE_HEIGHT (1.65m) down to waist level (~0.96m) when crouched. */
+const CROUCH_DROP = 0.69;
 /** Crisp FPS-style jump for laptops/computers (peaks at ~0.78m, well under the 3.4m ceiling). */
 const JUMP_SPEED = 4.6;
 const GRAVITY = 13.5;
@@ -88,6 +91,8 @@ export class FirstPersonControls {
   private lastRTapMs = 0;
   private readonly pressed = new Set<MoveKey>();
   private running = false;
+  private crouching = false;
+  private crouchBlend = 0;
   private readonly velocity = { x: 0, z: 0 };
   private jumpOffset = 0;
   private jumpVelocity = 0;
@@ -204,10 +209,10 @@ export class FirstPersonControls {
     return this.enabled && !isTyping(document.activeElement);
   }
 
-  /** Current camera height, including the walking bob, current floor elevation, and jump arc. */
+  /** Current camera height, including crouch drop, walking bob, current floor elevation, and jump arc. */
   get eyeY(): number {
-    const bobOffset = this.jumpOffset > 0.001 ? 0 : Math.sin(this.bob * 4.4) * 0.014;
-    return this.floorY + EYE_HEIGHT + this.jumpOffset + bobOffset;
+    const bobOffset = this.jumpOffset > 0.001 ? 0 : Math.sin(this.bob * 4.4) * 0.014 * (1 - 0.45 * this.crouchBlend);
+    return this.floorY + EYE_HEIGHT - CROUCH_DROP * this.crouchBlend + this.jumpOffset + bobOffset;
   }
 
   press(key: MoveKey, down: boolean): void {
@@ -235,7 +240,7 @@ export class FirstPersonControls {
     const strafe = hasJoystick ? this.joystick.strafe : keyStrafe;
     const mag = Math.hypot(forward, strafe);
     const norm = mag > 1 ? mag : 1;
-    const speed = this.running || this.autoWalk === 'fast' ? RUN_SPEED : WALK_SPEED;
+    const speed = this.crouching ? CROUCH_SPEED : this.running || this.autoWalk === 'fast' ? RUN_SPEED : WALK_SPEED;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     const targetX = ((-sin * forward + cos * strafe) / norm) * speed;
@@ -261,6 +266,8 @@ export class FirstPersonControls {
     } else {
       this.bob += Math.hypot(this.position.x - beforeX, this.position.z - beforeZ);
     }
+    const targetCrouch = this.crouching && this.jumpOffset <= 0.001 ? 1 : 0;
+    this.crouchBlend += (targetCrouch - this.crouchBlend) * (1 - Math.exp(-dt * 10.5));
   }
 
   applyTo(camera: THREE.PerspectiveCamera): void {
@@ -282,6 +289,8 @@ export class FirstPersonControls {
   private readonly releaseAll = () => {
     this.pressed.clear();
     this.running = false;
+    this.crouching = false;
+    this.crouchBlend = 0;
     this.joystick.strafe = 0;
     this.joystick.forward = 0;
     this.autoWalk = 'off';
@@ -294,6 +303,20 @@ export class FirstPersonControls {
 
   private readonly onKeyDown = (event: KeyboardEvent) => {
     this.running = event.shiftKey;
+    // Ctrl toggles crouch / stoop down to waist height (~0.96m), like Free Fire / PUBG / Valorant toggle crouch.
+    if (
+      (event.code === 'ControlLeft' || event.code === 'ControlRight') &&
+      !event.repeat &&
+      !this.isPhoneLike() &&
+      this.canMove &&
+      !isTyping(event.target) &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault();
+      this.crouching = !this.crouching;
+      return;
+    }
     // Spacebar jump on laptops/computers only (ignored on phone/touch devices, inputs, and repeated holds)
     if (
       event.code === 'Space' &&
@@ -306,6 +329,7 @@ export class FirstPersonControls {
       !event.altKey
     ) {
       event.preventDefault();
+      this.crouching = false;
       if (this.jumpOffset <= 0.001 && this.jumpVelocity === 0) {
         this.jumpVelocity = JUMP_SPEED;
       }
