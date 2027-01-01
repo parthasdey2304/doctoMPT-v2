@@ -546,13 +546,11 @@ export class VisitorBody {
     if (player) {
       const materials = createRigMaterials();
       const female = gender === 'female';
-      const base = CHARACTER_LOOKS[female ? '102' : '101'];
+      const base = CHARACTER_LOOKS[female ? '303' : '101'];
       this.playerHead = buildHead({
         ...base,
         skin: '#' + new THREE.Color(colors.skin).getHexString(),
         hair: '#' + new THREE.Color(colors.hair).getHexString(),
-        eyes: '#4b2c1c',
-        face: { ...base.face, eyeSpacing: 1, jaw: female ? 0.94 : 1.03, nose: female ? 0.9 : 1.04 },
       }, materials);
       const { group } = this.playerHead;
       group.scale.setScalar(scale);
@@ -626,6 +624,10 @@ export class VisitorBody {
     this.head.add(faceGroup);
   }
 
+  get portraitHead() {
+    return this.playerHead?.group;
+  }
+
   updateReflectionFace(dt: number): void {
     if (!this.playerHead) return;
     this.blinkTime = (this.blinkTime + dt) % 4.3;
@@ -633,6 +635,18 @@ export class VisitorBody {
     for (const lid of this.playerHead.upperLids) {
       lid.rotation.x = THREE.MathUtils.lerp(LID_OPEN, LID_SHUT, blink);
     }
+  }
+
+  /** The seated hip joint is above the underside of the bent thighs. */
+  sitOnCushion(top: number): void {
+    const bend = Math.PI / 2 - 0.16;
+    for (const i of [0, 1] as const) {
+      this.thighs[i].rotation.set(-bend, 0, 0, 'XYZ');
+      this.shins[i].rotation.set(bend, 0, 0);
+      this.feet[i].rotation.set(0.32, 0, 0);
+    }
+    // Measured from the hip pivot to the lower thigh surface in this pose.
+    this.pelvis.position.y = top + 0.19 * this.scale + 0.008;
   }
 
   /** Raises or lowers the pelvis so the lowest sole of the current leg pose rests exactly on the floor. */

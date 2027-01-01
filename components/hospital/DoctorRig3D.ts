@@ -148,6 +148,8 @@ export class DoctorRig3D {
   private sitBlend = 0;
   /** Smooth 0->1 blend that raises arms into bedside exam pose only after arriving & facing the patient. */
   private examArmBlend = 0;
+  /** Bedside focus follows the player's pose once the clinician has arrived. */
+  bedsideFocus: THREE.Object3D | null = null;
   /** Offsets breathing, blinking and gestures so the staff never move in unison. */
   private readonly phase: number;
   private readonly target: MouthPose = { open: 0, round: 0, energy: 0 };
@@ -648,7 +650,9 @@ export class DoctorRig3D {
     this.applyArms(elapsed, breath);
     const focus = this.onStool && this.gynExam
       ? this.gynExam.update(dt, this.arms, this.upperBody, this.object.position.y)
-      : null;
+      : this.examining && this.examArmBlend > 0.5 && this.bedsideFocus
+        ? this.bedsideFocus.getWorldPosition(new THREE.Vector3())
+        : null;
     this.updateHead(dt, elapsed, this.examining || this.curtainPulling ? undefined : lookAt, focus);
     this.updateBlink(dt);
   }
@@ -869,7 +873,7 @@ export class DoctorRig3D {
     // The eyes cover whatever the neck has not, so eye contact lands before the head does.
     const eyeTurn = damp(dt, 14);
     const eyeYaw = clamp(yaw - this.headYaw, -MAX_EYE_YAW, MAX_EYE_YAW);
-    const eyePitchTarget = this.examArmBlend > 0.01 && !this.onStool
+    const eyePitchTarget = this.examArmBlend > 0.01 && !this.onStool && !focus
       ? Math.max(pitch - this.headPitch, 0.12 * this.examArmBlend)
       : pitch - this.headPitch;
     const eyePitch = clamp(eyePitchTarget, -MAX_EYE_PITCH, MAX_EYE_PITCH);

@@ -6,6 +6,8 @@ import type { PrescriptionData } from '@/types/consultation';
 
 interface PharmacyModalProps {
   open: boolean;
+  floor: 1 | 2;
+  playful: boolean;
   prescription: PrescriptionData | null;
   onClose: () => void;
   onPacketReady: () => void;
@@ -27,10 +29,14 @@ function speakLine(text: string): void {
 
 export function PharmacyModal({
   open,
+  floor,
+  playful,
   prescription,
   onClose,
   onPacketReady,
 }: PharmacyModalProps) {
+  const [smiled, setSmiled] = useState(false);
+  const packingTimer = useRef<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [stage, setStage] = useState<'idle' | 'packing' | 'ready'>('idle');
   const [uploadedName, setUploadedName] = useState<string | null>(null);
@@ -40,6 +46,7 @@ export function PharmacyModal({
 
   useEffect(() => {
     if (!open) return;
+    setSmiled(false);
     setStage('idle');
     setUploadedName(null);
     const line = prescription
@@ -48,6 +55,7 @@ export function PharmacyModal({
     setPharmacistLine(line);
     speakLine(line);
     return () => {
+      if (packingTimer.current !== null) window.clearTimeout(packingTimer.current);
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
       }
@@ -65,10 +73,12 @@ export function PharmacyModal({
     const packingLine = 'Got your prescription! Packing your medicines into a sealed packet now.';
     setPharmacistLine(packingLine);
     speakLine(packingLine);
-    window.setTimeout(() => {
+    packingTimer.current = window.setTimeout(() => {
       setStage('ready');
       onPacketReady();
-      const doneLine = 'All packed! Here is your medicine packet on the counter. Take care and get well soon!';
+      const doneLine = playful && smiled
+        ? 'All packed! Your packet’s on the counter. And yes, I’m still smiling. Take care!'
+        : 'All packed! Here is your medicine packet on the counter. Take care and get well soon!';
       setPharmacistLine(doneLine);
       speakLine(doneLine);
     }, 1800);
@@ -92,12 +102,26 @@ export function PharmacyModal({
           </div>
           <div>
             <h2 className="text-base font-bold text-white">Medicine Store · Pharmacy</h2>
-            <p className="text-xs text-emerald-300">Intern Pharmacist · First Floor</p>
+            <p className="text-xs text-emerald-300">Intern Pharmacist · {floor === 1 ? 'First' : 'Second'} Floor</p>
           </div>
         </div>
 
         <div className="mb-4 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-sm leading-relaxed text-slate-100">
-          {pharmacistLine}
+          <p aria-live="polite">{pharmacistLine}</p>
+          {playful && !smiled && stage === 'idle' && (
+            <button
+              type="button"
+              className="mt-2 rounded-full border border-emerald-300/40 px-3 py-1 text-xs text-emerald-200 hover:bg-emerald-500/15"
+              onClick={() => {
+                setSmiled(true);
+                const line = 'Oh, that smile is contagious. Now we’re both grinning! Ready to hand over your prescription?';
+                setPharmacistLine(line);
+                speakLine(line);
+              }}
+            >
+              Smile back
+            </button>
+          )}
         </div>
 
         <input

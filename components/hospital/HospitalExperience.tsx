@@ -17,6 +17,7 @@ import { RECEPTION, ROOMS, type SeatSpot, type TriggerZone, type Vec2 } from './
 import { InRoomLiveBar } from './InRoomLiveBar';
 import { MobileTutorial, MOBILE_TUTORIAL_STORAGE_KEY } from './MobileTutorial';
 import type { StaffTarget } from './StaffCast';
+import { canOfferBanter, extractRoutedRoomFromText, pharmacyGreeting } from './hospital-dialogue';
 import { doctorByRoom } from './triage';
 import { useHospitalClinicalSession, type PatientIntake } from './useHospitalClinicalSession';
 import { VISITOR_COUNT } from './VisitorCrowd';
@@ -42,29 +43,11 @@ const PharmacyModal = dynamic(
   { ssr: false }
 );
 
-const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203', '301', '302', '303'];
-
 function placeMarker(marker: SVGGElement | null, { x, z }: Vec2, yaw: number): void {
   marker?.setAttribute(
     'transform',
     `translate(${x.toFixed(2)} ${z.toFixed(2)}) rotate(${((-yaw * 180) / Math.PI).toFixed(1)})`
   );
-}
-
-function extractRoutedRoomFromText(text: string): RoomCode | null {
-  const cleaned = text.replace(/\s+/g, ' ').trim();
-  if (!cleaned) return null;
-  const lower = cleaned.toLowerCase();
-  const hasRoutingCue =
-    /\b(room|head|go to|visit|proceed|see dr|meet dr|follow|yellow arrow|stairs|first floor|ground floor|directed|guiding|refer|department|chamber|suite)\b/.test(
-      lower
-    );
-  if (!hasRoutingCue) return null;
-  const roomMatch = cleaned.match(/\b(?:room|suite|chamber|no\.?)\s*(101|102|103|201|202|203|301|302)\b/i);
-  if (roomMatch && (VALID_ROOMS as readonly string[]).includes(roomMatch[1])) {
-    return roomMatch[1] as RoomCode;
-  }
-  return null;
 }
 
 export default function HospitalExperience() {
@@ -103,41 +86,6 @@ export default function HospitalExperience() {
   const [overlay, setOverlay] = useState<'reception' | 'chatModal' | 'rxModal' | null>(null);
   const [ocrModalOpen, setOcrModalOpen] = useState(false);
   const [pharmacyOpen, setPharmacyOpen] = useState(false);
-  const pharmacyGreetedRef = useRef(false);
-
-  useEffect(() => {
-    if (zone?.id !== 'pharmacy' && zone?.id !== '2f-pharmacy') {
-      pharmacyGreetedRef.current = false;
-      return;
-    }
-    if (!pharmacyGreetedRef.current) {
-      pharmacyGreetedRef.current = true;
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(
-          'Hi! Welcome to the Medicine Store. Press E to hand over your prescription and I will pack your medicines.'
-        );
-        const voices = window.speechSynthesis.getVoices();
-        const female =
-          voices.find((v) => /female|zira|samantha|aria|aoede|heera/i.test(v.name) && v.lang.startsWith('en')) ??
-          voices.find((v) => v.lang.startsWith('en'));
-        if (female) utter.voice = female;
-        utter.rate = 1.0;
-        utter.pitch = 1.05;
-        window.speechSynthesis.speak(utter);
-      }
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isTyping(e.target) || pharmacyOpen || overlay) return;
-      if (e.key.toLowerCase() === 'e') {
-        e.preventDefault();
-        setPharmacyOpen(true);
-        engineRef.current?.setInputLocked(true);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [zone?.id, pharmacyOpen, overlay]);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const tutorialCheckedRef = useRef(false);
   const [mapExpanded, setMapExpanded] = useState(false);
@@ -170,6 +118,40 @@ export default function HospitalExperience() {
   });
 
   const { live, activeSpeaker, activeSpeakerRef, activeDoctor } = session;
+  const playfulPharmacy = zone?.id === 'pharmacy' && canOfferBanter(session.effectiveIntake);
+  const pharmacyGreetedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (zone?.id !== 'pharmacy' && zone?.id !== '2f-pharmacy') {
+      pharmacyGreetedRef.current = null;
+      return;
+    }
+    if (pharmacyGreetedRef.current !== zone.id) {
+      pharmacyGreetedRef.current = zone.id;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(pharmacyGreeting(playfulPharmacy));
+        const voices = window.speechSynthesis.getVoices();
+        const female =
+          voices.find((v) => /female|zira|samantha|aria|aoede|heera/i.test(v.name) && v.lang.startsWith('en')) ??
+          voices.find((v) => v.lang.startsWith('en'));
+        if (female) utter.voice = female;
+        utter.rate = 1.0;
+        utter.pitch = 1.05;
+        window.speechSynthesis.speak(utter);
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTyping(e.target) || pharmacyOpen || overlay) return;
+      if (e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        setPharmacyOpen(true);
+        engineRef.current?.setInputLocked(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zone?.id, pharmacyOpen, overlay, playfulPharmacy]);
 
   useEffect(() => {
     overlayRef.current = overlay;
@@ -512,13 +494,16 @@ export default function HospitalExperience() {
   }, [hasCheckedIn]);
 
   useEffect(() => {
+    const age = Number(session.patientIntake?.age);
+    engineRef.current?.setAdultPlayer(Number.isInteger(age) && age >= 18 && age <= 130);
+    if (!session.patientIntake?.gender) return;
     engineRef.current?.setPatientGender(
       session.patientIntake?.gender === 'female' ? 'female' : 'male'
     );
     engineRef.current?.setPlayerBodyGender(
       session.patientIntake?.gender === 'male' ? 'male' : 'female'
     );
-  }, [session.patientIntake?.gender]);
+  }, [session.patientIntake?.gender, session.patientIntake?.age, status]);
 
   useEffect(() => {
     if (modalOpen) return undefined;
@@ -842,6 +827,8 @@ export default function HospitalExperience() {
       {pharmacyOpen && (
         <PharmacyModal
           open={pharmacyOpen}
+          floor={zone?.id === '2f-pharmacy' ? 2 : 1}
+          playful={playfulPharmacy}
           prescription={session.prescription}
           onPacketReady={() => engineRef.current?.showPharmacyPacket(true, zone?.id === '2f-pharmacy' ? 2 : 1)}
           onClose={() => {

@@ -4,7 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { EYE_HEIGHT, type HospitalRoom } from './hospital-layout';
 import type { VisitorBody } from './VisitorBodyRig';
 
-/** South partition between the desk and the tall supply cupboard. */
+/** South partition of a consultation room, facing into the room. */
 export class RoomMirror {
   readonly group = new THREE.Group();
   private readonly glass = new Reflector(new THREE.PlaneGeometry(3.08, 1.98), {
@@ -14,8 +14,9 @@ export class RoomMirror {
   private gait = 0;
   private stride = 0;
 
-  constructor(room: HospitalRoom) {
-    this.group.position.set(room.cupboard.x + 2.28, room.floorY + 1.36, room.bounds.maxZ - 0.036);
+  constructor(readonly room: HospitalRoom) {
+    const centerX = room.code === '302' ? room.desk.x - 0.55 : room.cupboard.x + 2.28;
+    this.group.position.set(centerX, room.floorY + 1.36, room.bounds.maxZ - 0.036);
     this.group.rotation.y = Math.PI;
     const frame = new THREE.Mesh(
       new RoundedBoxGeometry(3.16, 2.06, 0.06, 3, 0.021),
@@ -59,8 +60,8 @@ export class RoomMirror {
     const distance = previous === body ? Math.hypot(x - root.position.x, z - root.position.z) : 0;
     this.gait += Math.min(distance, 0.15) * 5;
     this.stride = THREE.MathUtils.damp(this.stride, Math.min(1, distance / Math.max(dt * 1.5, 0.001)), 12, dt);
-    const crouch = THREE.MathUtils.smoothstep(EYE_HEIGHT - y, 0.02, 0.69);
-    root.position.set(x, Math.max(0, y - EYE_HEIGHT - 0.015), z);
+    const crouch = THREE.MathUtils.smoothstep(this.room.floorY + EYE_HEIGHT - y, 0.02, 0.69);
+    root.position.set(x, Math.max(this.room.floorY, y - EYE_HEIGHT - 0.015), z);
     root.rotation.set(0, camera.rotation.y + Math.PI, 0, 'YXZ');
     body.chest.rotation.set(0.32 * crouch, 0, 0);
     body.head.rotation.x = THREE.MathUtils.clamp(-camera.rotation.x, -0.55, 0.65) - 0.32 * crouch;

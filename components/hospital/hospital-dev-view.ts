@@ -9,7 +9,7 @@ export interface HospitalView {
   seat?: string;
   avatar: 'male' | 'female';
   checkedIn: boolean;
-  examOutfit?: boolean;
+  hook?: string;
 }
 
 const key = 'doctompt:dev:hospital-view:v1';

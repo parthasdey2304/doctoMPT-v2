@@ -102,6 +102,7 @@ export function useHospitalClinicalSession(params: {
   const completedVisitsRef = useRef<PriorDepartmentVisit[]>([]);
   const connectedPersonaRef = useRef<'reception' | RoomCode>('reception');
   const activeSpeakerRef = useRef<ActiveSpeaker>('none');
+  const pendingConnection = useRef<RoomCode | 'reception' | null>(null);
   const pendingWakePromptRef = useRef<string | null>(null);
   const patientIntakeRef = useRef<PatientIntake | null>(null);
   const isConnectedRef = useRef(false);
@@ -261,13 +262,21 @@ export function useHospitalClinicalSession(params: {
     if (patientIntake?.age) live.setPatientAge(patientIntake.age);
   }, [patientIntake?.name, patientIntake?.age, live]);
 
+  // Connect only after useLiveDoctor has committed the selected Gemini voice and
+  // system instruction. A timer could open Room 303 with the previous speaker.
+  useEffect(() => {
+    const persona = sessionPersona === 'reception' ? 'reception' : sessionPersona.roomCode;
+    if (pendingConnection.current !== persona) return;
+    pendingConnection.current = null;
+    void live.connectLive();
+  }, [sessionPersona, live]);
+
   useEffect(() => {
     if (!live.isConnected || !pendingWakePromptRef.current) return;
     if (activeSpeakerRef.current === 'none') return;
     const prompt = pendingWakePromptRef.current;
-    pendingWakePromptRef.current = null;
     live.setMutedState(false);
-    live.sendLivePrompt(prompt);
+    if (live.sendLivePrompt(prompt)) pendingWakePromptRef.current = null;
   }, [live]);
 
   const prewarmDoctorStandby = useCallback(
@@ -282,11 +291,7 @@ export function useHospitalClinicalSession(params: {
       connectedPersonaRef.current = roomCode;
       setSessionPersona(targetDoc);
       live.setMutedState(true);
-      window.setTimeout(() => {
-        if (connectedPersonaRef.current === roomCode) {
-          void live.connectLive();
-        }
-      }, 60);
+      pendingConnection.current = roomCode;
     },
     [live]
   );
@@ -318,11 +323,7 @@ export function useHospitalClinicalSession(params: {
         connectedPersonaRef.current = 'reception';
         setSessionPersona('reception');
         live.setMutedState(false);
-        window.setTimeout(() => {
-          if (connectedPersonaRef.current === 'reception') {
-            void live.connectLive();
-          }
-        }, 50);
+        pendingConnection.current = 'reception';
       } else {
         live.setMutedState(false);
         void live.connectLive();
@@ -366,11 +367,7 @@ export function useHospitalClinicalSession(params: {
         connectedPersonaRef.current = doctor.roomCode;
         setSessionPersona(doctor);
         live.setMutedState(false);
-        window.setTimeout(() => {
-          if (connectedPersonaRef.current === doctor.roomCode) {
-            void live.connectLive();
-          }
-        }, 50);
+        pendingConnection.current = doctor.roomCode;
       } else {
         live.setMutedState(false);
         void live.connectLive();

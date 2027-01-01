@@ -11,6 +11,7 @@ import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import { ROOM_BACK_X } from './hospital-layout';
 import type { HospitalMaterials } from './scene-kit';
 import { footwear, VISITOR_BUILDS, type VisitorGender } from './visitor-builds';
+import { buildPelvicModel } from './pelvic-model';
 import type { VisitorBody } from './VisitorBodyRig';
 
 export const GYN_FORCEPS = 'room-103-forceps';
@@ -40,6 +41,49 @@ export const GYN_STATION = {
   cradle: { yaw: 0.48, pitch: 0.14, radius: 0.074, bevel: 0.006, length: 0.34 },
 } as const;
 
+export const EXAM_HOOKS = [
+  { ...GYN_STATION.hanger, name: 'room-103-trouser-hanger', room: '103', yaw: 0, player: false },
+  { ...GYN_STATION.playerHanger, name: 'room-103-player-hanger', room: '103', yaw: 0, player: true },
+  // The north partition between the side chair and the supply cabinets faces +Z.
+  ...[10.5, 11.16].map((x, i) => ({
+    x, y: 1.27, z: -7.505, name: `room-302-hanger-${i + 1}`, room: '302' as const,
+    yaw: -Math.PI / 2, player: true,
+  })),
+] as const;
+
+export type ExamHook = typeof EXAM_HOOKS[number];
+
+export function buildExamHook(m: HospitalMaterials, hook: ExamHook, floorY: number) {
+  const chrome = m.steel;
+  const chassisWhite = m.white;
+  // Wall peg, trouser bar and two spring clips past the foot of the chair.
+  const rack = new THREE.Group();
+  rack.name = hook.name;
+  rack.position.set(hook.x, floorY + hook.y, hook.z);
+  rack.rotation.y = hook.yaw;
+  const plate = new THREE.Mesh(new RoundedBoxGeometry(0.024, 0.14, 0.09, 2, 0.01), chassisWhite);
+  plate.position.set(-0.084, 0.125, 0);
+  const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.12, 12), chrome);
+  peg.rotation.z = Math.PI / 2;
+  peg.position.set(-0.023, 0.135, 0);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.021, 12, 8), chrome);
+  knob.position.set(0.037, 0.135, 0);
+  const wire = new THREE.Mesh(new THREE.TorusGeometry(0.032, 0.005, 8, 18, Math.PI * 1.5), chrome);
+  wire.rotation.y = Math.PI / 2;
+  wire.position.y = 0.112;
+  const stemClip = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.06, 8), chrome);
+  stemClip.position.y = 0.055;
+  const bar = new THREE.Mesh(new RoundedBoxGeometry(0.03, 0.032, 0.4, 2, 0.008), m.oakPlain);
+  bar.position.y = 0.025;
+  rack.add(plate, peg, knob, wire, stemClip, bar);
+  for (const side of [-1, 1]) {
+    const clip = new THREE.Mesh(new RoundedBoxGeometry(0.058, 0.074, 0.04, 2, 0.006), chrome);
+    clip.position.set(0, 0.004, side * 0.123);
+    rack.add(clip);
+  }
+  return rack;
+}
+
 export interface GynecologyStationResult {
   group: THREE.Group;
   dispose: () => void;
@@ -47,7 +91,7 @@ export interface GynecologyStationResult {
 
 /** Keep the rig's welded trouser seat and skin weights. Separate the fabric and
  * skin at a complete ring so the two surfaces share every vertex at the hem. */
-export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Object3D, floorY: number, playerGender?: VisitorGender) {
+export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Object3D, floorY: number, playerGender?: VisitorGender, station?: ExamHook) {
   const gender = playerGender ?? 'female';
   const scale = VISITOR_BUILDS[gender].height / SCULPT_HEIGHT;
   // VisitorBody batches skin, hair, top, trousers and footwear in that order.
@@ -120,7 +164,10 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
     const band = smoothstep(y, 0.88, 0.94) * (1 - smoothstep(y, 0.94, 0.998));
     const radius = ((Math.abs(x) / 0.182) ** 2.3 + (Math.abs(z + 0.0155) / 0.118) ** 2.3) ** (1 / 2.3);
     const fit = band > 0 ? band * (1 / radius - 1) : 0;
-    position.setXYZ(i, x * (1 + fit) * scale, (y - 0.038 * fold) * scale,
+    // Round the lateral hip contour without spreading the inner thigh seam.
+    const hip = smoothstep(Math.abs(x), 0.085, 0.17) * Math.exp(-(((y - 0.87) / 0.081) ** 2));
+    const contour = hip * (gender === 'female' ? 0.052 : 0.028);
+    position.setXYZ(i, x * (1 + fit + contour) * scale, (y - 0.038 * fold) * scale,
       (z + (z + 0.0155) * fit - 0.049 * fold) * scale);
   }
   geometry.computeVertexNormals();
@@ -146,12 +193,12 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
   // Reuse this patient's original geometry and material in the unposed bind pose.
   // Only the exam outfit owns temporary GPU resources.
   const hanging = new THREE.Mesh(original, material);
-  hanging.name = playerGender ? 'room-103-player-trousers' : 'room-103-trousers';
+  hanging.name = playerGender ? `room-${station?.room ?? '103'}-player-trousers` : 'room-103-trousers';
   hanging.castShadow = true;
-  hanging.rotation.y = -Math.PI / 2;
+  hanging.rotation.y = (station?.yaw ?? 0) - Math.PI / 2;
   parent.add(hanging);
   const { change } = GYN_STATION;
-  const hanger = playerGender ? GYN_STATION.playerHanger : GYN_STATION.hanger;
+  const hanger = station ?? (playerGender ? GYN_STATION.playerHanger : GYN_STATION.hanger);
   const waist = (VISITOR_BUILDS[gender].hem + 0.055) * scale;
   const { lerp } = THREE.MathUtils;
   // Play forward to hang up the trousers and in reverse to put them back on.
@@ -214,7 +261,21 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
     }
   }
 
+  let model: ReturnType<typeof buildPelvicModel> | undefined;
+  function setExamVisible(visible: boolean, circumcised: boolean, dt = 0) {
+    if (!playerGender || !station) return;
+    if (visible && !model) {
+      model = buildPelvicModel(body, playerGender, skin, station.room === '103', circumcised);
+    }
+    if (model && station.room === '302') model.update(visible, dt);
+    if (model && model.group.visible !== visible) {
+      model.group.visible = visible;
+      cloth.color.setHex(visible ? skin : GYN_SHORTS_COLOR);
+    }
+  }
+
   function restore() {
+    model?.dispose();
     foldChair(0);
     hanging.removeFromParent();
     pants.geometry = original;
@@ -229,7 +290,7 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
     bare.dispose();
     white.dispose();
   }
-  return { poseChange, foldChair, restore };
+  return { poseChange, foldChair, restore, setExamVisible, station };
 }
 
 /** Solve in metres relative to the chair, with +Z pointing towards the feet
@@ -411,36 +472,11 @@ export function buildGynecologyStation(
   const amberMat = mat(new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.28, metalness: 0.05 }));
   const chrome = m.steel;
 
-  // Wall peg, trouser bar and two spring clips past the foot of the chair.
-  const rack = new THREE.Group();
-  rack.name = 'room-103-trouser-hanger';
-  const { hanger } = GYN_STATION;
-  rack.position.set(hanger.x, floorY + hanger.y, hanger.z);
-  const plate = new THREE.Mesh(track(new RoundedBoxGeometry(0.024, 0.14, 0.09, 2, 0.01)), chassisWhite);
-  plate.position.set(-0.084, 0.125, 0);
-  const peg = new THREE.Mesh(track(new THREE.CylinderGeometry(0.013, 0.013, 0.12, 12)), chrome);
-  peg.rotation.z = Math.PI / 2;
-  peg.position.set(-0.023, 0.135, 0);
-  const knob = new THREE.Mesh(track(new THREE.SphereGeometry(0.021, 12, 8)), chrome);
-  knob.position.set(0.037, 0.135, 0);
-  const hook = new THREE.Mesh(track(new THREE.TorusGeometry(0.032, 0.005, 8, 18, Math.PI * 1.5)), chrome);
-  hook.rotation.y = Math.PI / 2;
-  hook.position.y = 0.112;
-  const stemClip = new THREE.Mesh(track(new THREE.CylinderGeometry(0.005, 0.005, 0.06, 8)), chrome);
-  stemClip.position.y = 0.055;
-  const bar = new THREE.Mesh(track(new RoundedBoxGeometry(0.03, 0.032, 0.4, 2, 0.008)), m.oakPlain);
-  bar.position.y = 0.025;
-  rack.add(plate, peg, knob, hook, stemClip, bar);
-  for (const side of [-1, 1]) {
-    const clip = new THREE.Mesh(track(new RoundedBoxGeometry(0.058, 0.074, 0.04, 2, 0.006)), chrome);
-    clip.position.set(0, 0.004, side * 0.123);
-    rack.add(clip);
+  for (const hook of EXAM_HOOKS.filter(h => h.room === '103')) {
+    const rack = buildExamHook(m, hook, floorY);
+    rack.traverse(part => { if (part instanceof THREE.Mesh) track(part.geometry); });
+    group.add(rack);
   }
-  group.add(rack);
-  const playerRack = rack.clone();
-  playerRack.name = 'room-103-player-hanger';
-  playerRack.position.z = GYN_STATION.playerHanger.z;
-  group.add(playerRack);
 
   const chair = new THREE.Group();
   chair.position.set(GYN_STATION.chair.x, floorY, GYN_STATION.chair.z);

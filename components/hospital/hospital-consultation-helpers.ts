@@ -1,4 +1,5 @@
 import { Behavior, Type } from '@google/genai';
+import { psychiatryVoiceDirection } from './hospital-dialogue';
 import type { HospitalDoctor, RoomCode } from './doctors-config';
 import type { PatientIntake } from './useHospitalClinicalSession';
 
@@ -149,7 +150,7 @@ CLINICAL SAFETY & COMMUNICATION GUIDELINES (MANDATORY):
    - NEVER ask two questions in the same message (no "and what about...", no bulleted lists of questions, no asking onset + duration + severity together).
    - Over multiple turns, gather only what is clinically relevant one question at a time (e.g., onset -> duration -> severity -> allergies -> current meds).
 4. VERIFIED DOCUMENTS & CAMERA GUIDANCE: Only when relevant, invite them to upload prior prescriptions/labs via Verified OCR or turn on the camera for non-intimate visible symptoms (do NOT request camera exposure for intimate anatomy; advise in-person exam).
-5. TONE & MULTILINGUAL CLARITY: Mirror English, Hindi/Hinglish, or Bengali/Benglish while keeping medication names in English. Be empathetic, concise, and direct.
+5. TONE & MULTILINGUAL CLARITY: Mirror English, Hindi/Hinglish, or Bengali/Benglish while keeping medication names in English. Be empathetic, concise, and direct.${doctor.roomCode === '303' ? '\n' + psychiatryVoiceDirection(patientIntake) : ''}
 6. WRAP-UP & DRAFT CONFIRMATION PROTOCOL:
    - ONLY after you have discussed an actual ${doctor.department} issue that warrants a prescription/summary, ask ONE question: "Do you have any other symptoms you'd like to discuss?"
    - Only if they say no AND a new ${doctor.department} draft is genuinely needed, ask: "Would you like me to prepare your draft clinical summary for physician review?"
@@ -171,6 +172,13 @@ export function buildHospitalGreetingPrompt(
   const priorRxDepts = priorVisits
     .filter((v) => v.roomCode !== doctor.roomCode && v.hasPrescription)
     .map((v) => v.department);
+
+  if (doctor.roomCode === '303') {
+    const question = !cleanName ? 'ask their name' : priorRxDepts.length
+      ? 'acknowledge the earlier visit and ask whether they have a new concern for Psychiatry, without offering a prescription'
+      : 'ask what they would like to talk about today';
+    return `Greet ${cleanName || 'the patient'} aloud in a warm, relaxed voice as ${doctor.name}, the Psychiatry AI assistant in Room 303. In one brief question, ${question}. Then pause and listen.`;
+  }
 
   if (cleanName && priorRxDepts.length > 0) {
     return `The patient ${cleanName} entered Room ${doctor.roomCode} (${doctor.department}) after already receiving a prescription from ${priorRxDepts.join(', ')}. Say ONE short sentence introducing yourself as ${doctor.name} (${doctor.department} AI assistant) acknowledging their prior visit, and ask ONE single question: whether they have a new ${doctor.department} issue today. Do NOT offer or generate a prescription.`;
