@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   Camera,
@@ -81,6 +81,28 @@ export function InRoomLiveBar({
   onEnd,
 }: InRoomLiveBarProps) {
   const [camExpanded, setCamExpanded] = useState(false);
+
+  useEffect(() => {
+    if (isReception || !onUploadPrescription) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key.toLowerCase() === 'u' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        onUploadPrescription();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isReception, onUploadPrescription]);
   const shortLine = latestOneSentence(latestSpeakerLine);
   const isDisconnected = !isConnected && !isConnecting;
   const roleLabel = isReception
@@ -330,18 +352,18 @@ export function InRoomLiveBar({
                   className="flex items-center gap-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 px-2.5 py-2 text-xs font-semibold text-white transition-colors cursor-pointer md:px-3 md:py-1.5"
                 >
                   <Upload className="w-4 h-4 md:w-3.5 md:h-3.5" />
-                  <span className="hidden sm:inline">Upload</span>
+                  <span className="hidden sm:inline">Upload [U]</span>
                 </button>
               )}
 
               <button
                 type="button"
                 onClick={onOpenChatModal}
-                title={isReception ? 'Open check-in form' : 'Open chat & prescription'}
+                title={isReception ? 'Open check-in form' : 'Open chat'}
                 className="flex items-center gap-1.5 rounded-full bg-teal-600 hover:bg-teal-500 px-2.5 py-2 text-xs font-semibold text-white transition-colors cursor-pointer md:px-3 md:py-1.5"
               >
                 <MessageSquareText className="w-4 h-4 md:w-3.5 md:h-3.5" />
-                <span className="hidden sm:inline">{isReception ? 'Type Form [E]' : 'Chat & Rx [E]'}</span>
+                <span className="hidden sm:inline">{isReception ? 'Type Form [E]' : 'Chat'}</span>
               </button>
 
               <button
