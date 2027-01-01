@@ -279,8 +279,6 @@ export function buildFirstFloor(
   swivelChairs: Map<string, THREE.Group>;
   pharmacist: DoctorRig3D;
   pharmacyPacket: THREE.Group;
-  updatePharmacyCustomer: (dt: number, elapsed: number) => void;
-  disposePharmacyCustomer: () => void;
 } {
   const batch = new StaticBatch();
   addStaircase(parent, batch, m);
@@ -325,21 +323,7 @@ export function buildFirstFloor(
   upperFurniture.flush(upperGroup);
   parent.add(upperGroup);
 
-  const {
-    pharmacist,
-    packet: pharmacyPacket,
-    updateCustomer: updatePharmacyCustomer,
-    disposeCustomer: disposePharmacyCustomer,
-  } = buildPharmacy(parent, m);
+  const { pharmacist, packet: pharmacyPacket } = buildPharmacy(parent, m);
 
-  return {
-    doors,
-    curtains,
-    doctors,
-    swivelChairs,
-    pharmacist,
-    pharmacyPacket,
-    updatePharmacyCustomer,
-    disposePharmacyCustomer,
-  };
+  return { doors, curtains, doctors, swivelChairs, pharmacist, pharmacyPacket };
 }
