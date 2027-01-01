@@ -3,7 +3,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { MouthPose } from '@/lib/lip-sync';
 import {
   CAMERA_ARRIVAL, CAMERA_START, ENTRANCE, ENTRANCE_DOOR_COLLIDER, EYE_HEIGHT,
-  FIRST_FLOOR_COLLIDERS, FIRST_FLOOR_Y, RECEPTION, ROOMS, SEAT_SPOTS,
+  FIRST_FLOOR_COLLIDERS, FIRST_FLOOR_Y, PHARMACY_BOUNDS, RECEPTION, ROOMS, SEAT_SPOTS,
   SECOND_FLOOR_COLLIDERS, SECOND_FLOOR_Y, STAIRCASE, STAIRCASE_2F, STAIR_2F_RAMP_COLLIDERS, STAIR_RAMP_COLLIDERS, STATIC_COLLIDERS,
   onStair2FFootprint, onStairFootprint, stair2FElevationAt, stairElevationAt, zoneAt,
   type Collider, type HospitalRoom, type SeatSpot, type TriggerZone, type Vec2,
@@ -18,6 +18,7 @@ import { seatGynPatient } from './gynecology-chair';
 import type { DoctorRig3D } from './DoctorRig3D';
 import type { RoomCurtain } from './RoomCurtain';
 import { NurseCast } from './NurseCast';
+import { PharmacistPatrol } from './PharmacistPatrol';
 import { SlidingGlassDoor } from './SlidingGlassDoor';
 import { StaffCast, type StaffTarget } from './StaffCast';
 import { VisitorBody } from './VisitorBodyRig';
@@ -114,8 +115,10 @@ export class HospitalEngine {
   private readonly staff: StaffCast;
   private readonly pharmacist: DoctorRig3D;
   private readonly pharmacyPacket: THREE.Group;
+  private readonly pharmacistPatrol1: PharmacistPatrol;
   private readonly pharmacist2: DoctorRig3D;
   private readonly pharmacy2Packet: THREE.Group;
+  private readonly pharmacistPatrol2: PharmacistPatrol;
   private readonly guide = new FloorGuidePath(this.scene);
   private readonly environment: THREE.WebGLRenderTarget;
   private readonly raycaster = new THREE.Raycaster();
@@ -211,9 +214,11 @@ export class HospitalEngine {
     const firstFloor = buildFirstFloor(this.scene, materials);
     this.pharmacist = firstFloor.pharmacist;
     this.pharmacyPacket = firstFloor.pharmacyPacket;
+    this.pharmacistPatrol1 = new PharmacistPatrol(this.pharmacist, 0.8, 104729);
     const secondFloor = buildSecondFloor(this.scene, materials);
     this.pharmacist2 = secondFloor.pharmacist2;
     this.pharmacy2Packet = secondFloor.pharmacy2Packet;
+    this.pharmacistPatrol2 = new PharmacistPatrol(this.pharmacist2, 2.1, 224737);
     this.roomDoors = [...groundWing.doors, ...firstFloor.doors];
     this.curtains = [...groundWing.curtains, ...firstFloor.curtains];
     for (const curtain of this.curtains) this.curtainByCode.set(curtain.roomCode, curtain);
@@ -722,6 +727,30 @@ export class HospitalEngine {
     this.updateHover();
     this.updateGazeCallout(dt);
     this.staff.update(dt, time / 1000, this.camera.position, busyTargets);
+    let p1Occupied =
+      this.floor === 1 &&
+      player.x >= PHARMACY_BOUNDS.minX - 1.0 &&
+      player.x <= PHARMACY_BOUNDS.maxX &&
+      player.z >= PHARMACY_BOUNDS.minZ - 0.5 &&
+      player.z <= PHARMACY_BOUNDS.maxZ + 0.5;
+    let p2Occupied =
+      this.floor === 2 &&
+      player.x >= PHARMACY_BOUNDS.minX - 1.0 &&
+      player.x <= PHARMACY_BOUNDS.maxX &&
+      player.z >= PHARMACY_BOUNDS.minZ - 0.5 &&
+      player.z <= PHARMACY_BOUNDS.maxZ + 0.5;
+    const visitors = this.crowd.visitors;
+    for (let i = 0; i < visitors.length && !(p1Occupied && p2Occupied); i += 1) {
+      const v = visitors[i];
+      if (!p1Occupied && v.floor === 1 && (v.isInsidePharmacyZone || (v.activePharmacyTarget === 'pharmacy-counter' && v.x >= 3.5))) {
+        p1Occupied = true;
+      }
+      if (!p2Occupied && v.floor === 2 && (v.isInsidePharmacyZone || (v.activePharmacyTarget === '2f-pharmacy-counter' && v.x >= 3.5))) {
+        p2Occupied = true;
+      }
+    }
+    this.pharmacistPatrol1.update(dt, p1Occupied);
+    this.pharmacistPatrol2.update(dt, p2Occupied);
     this.pharmacist.update(dt, time / 1000, this.camera.position);
     this.pharmacist2.update(dt, time / 1000, this.camera.position);
     // Keep every seated doctor's swivel chair upper body (seat, backrest, armrests) locked to their facing angle
