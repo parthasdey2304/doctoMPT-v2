@@ -14,6 +14,7 @@ import { FirstPersonControls, type AutoWalkMode, type MoveKey } from './FirstPer
 import { FloorGuidePath } from './FloorGuidePath';
 import { GazeCalloutTracker, RECEPTIONIST_GAZE_TARGET, type GazeTarget, type GazeZone } from './gaze-callout';
 import { seatGynPatient } from './gynecology-chair';
+import type { DoctorRig3D } from './DoctorRig3D';
 import type { RoomCurtain } from './RoomCurtain';
 import { NurseCast } from './NurseCast';
 import { SlidingGlassDoor } from './SlidingGlassDoor';
@@ -109,6 +110,7 @@ export class HospitalEngine {
   private readonly nurses: NurseCast;
   private readonly crowd: VisitorCrowd;
   private readonly staff: StaffCast;
+  private readonly pharmacist: DoctorRig3D;
   private readonly guide = new FloorGuidePath(this.scene);
   private readonly environment: THREE.WebGLRenderTarget;
   private readonly raycaster = new THREE.Raycaster();
@@ -201,6 +203,7 @@ export class HospitalEngine {
     const { receptionist } = buildLobby(this.scene, materials);
     const groundWing = buildClinicWings(this.scene, materials);
     const firstFloor = buildFirstFloor(this.scene, materials);
+    this.pharmacist = firstFloor.pharmacist;
     this.roomDoors = [...groundWing.doors, ...firstFloor.doors];
     this.curtains = [...groundWing.curtains, ...firstFloor.curtains];
     for (const curtain of this.curtains) this.curtainByCode.set(curtain.roomCode, curtain);
@@ -558,6 +561,7 @@ export class HospitalEngine {
     this.controls.dispose();
     this.guide.clear();
     this.staff.dispose();
+    this.pharmacist.dispose();
     this.nurses.dispose();
     this.playerBodyExtraCleanup?.();
     this.playerBodyExtraCleanup = null;
@@ -701,6 +705,7 @@ export class HospitalEngine {
     this.updateHover();
     this.updateGazeCallout(dt);
     this.staff.update(dt, time / 1000, this.camera.position, busyTargets);
+    this.pharmacist.update(dt, time / 1000, this.camera.position);
     // Keep every seated doctor's swivel chair upper body (seat, backrest, armrests) locked to their facing angle
     // ONLY while the doctor is actually seated in the chair (stays neatly at the desk while walking to/from the bed).
     for (const [code, chair] of this.swivelChairs) {
