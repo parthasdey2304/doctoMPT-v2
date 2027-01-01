@@ -335,10 +335,10 @@ function buildSeatSpots(): SeatSpot[] {
         label: 'Sit on Sofa',
         floor: 1,
         floorY: FIRST_FLOOR_Y,
-        eye: { x: s * 5.83, y: FIRST_FLOOR_Y + 1.12, z: -11.2 + dz },
-        lookAt: { x: 0, y: FIRST_FLOOR_Y + 1.2, z: -11.2 + dz },
-        standPos: { x: s * 4.95, z: -11.2 + dz },
-        anchor: { x: s * 5.38, z: -11.2 + dz },
+        eye: { x: s * 5.83, y: FIRST_FLOOR_Y + 1.12, z: (s === 1 ? 0.25 : -11.2) + dz },
+        lookAt: { x: 0, y: FIRST_FLOOR_Y + 1.2, z: (s === 1 ? 0.25 : -11.2) + dz },
+        standPos: { x: s * 4.95, z: (s === 1 ? 0.25 : -11.2) + dz },
+        anchor: { x: s * 5.38, z: (s === 1 ? 0.25 : -11.2) + dz },
       });
     }
   }

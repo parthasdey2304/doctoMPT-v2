@@ -41,7 +41,7 @@ const SEEDS: Seed[] = [
   ['1f-hall-w', -4.3, -10.8, 'transit', ['1f-landing', '1f-hall-301', '1f-lounge-w'], undefined, 1],
   ['1f-hall-e', 4.3, -10.8, 'transit', ['1f-landing', '1f-hall-302', '1f-lounge-e'], undefined, 1],
   ['1f-lounge-w', -4.85, -11.2, 'lounge', ['1f-hall-w'], { x: 0, z: -11.2 }, 1],
-  ['1f-lounge-e', 4.85, -11.2, 'lounge', ['1f-hall-e'], { x: 0, z: -11.2 }, 1],
+  ['1f-lounge-e', 4.85, 0.25, 'lounge', ['1f-hall-e'], { x: 0, z: 0.25 }, 1],
 ];
 
 const hallSeeds: Seed[] = GROUND_ROOMS.flatMap((room): Seed[] => {

@@ -132,10 +132,10 @@ function makeSeats(): LoungeSeat[] {
         floor: 1,
         floorY: FIRST_FLOOR_Y,
         seatTopY: SOFA_TOP_Y,
-        seat: { x: s * 5.83, z: -11.2 + dz },
+        seat: { x: s * 5.83, z: (s === 1 ? 0.25 : -11.2) + dz },
         heading: upHeading,
-        approach: { x: s * 5.05, z: -11.2 + dz },
-        bypass: { x: s * 4.85, z: -11.2 },
+        approach: { x: s * 5.05, z: (s === 1 ? 0.25 : -11.2) + dz },
+        bypass: { x: s * 4.85, z: s === 1 ? 0.25 : -11.2 },
         occupant: null,
       });
     }
