@@ -86,6 +86,13 @@ function addSecondFloorStaircase(parent: THREE.Object3D, batch: StaticBatch, m: 
   sign.rotation.y = Math.PI / 2;
   parent.add(sign);
 
+  // Enclose the 1F->2F stairwell sides & west back landing (keeping the 2F north walkway at x < -13.0 wide open!)
+  const encH = FIRST_FLOOR_Y + WING_CEILING;
+  batch.box(m.wall, startX - endX, encH, 0.22, (startX + endX) / 2, FIRST_FLOOR_Y, minZ - 0.14, flat);
+  batch.box(m.wall, 1.8, FIRST_FLOOR_Y, 0.22, endX - 0.9, FIRST_FLOOR_Y, minZ - 0.14, flat);
+  batch.box(m.wall, startX - endX + 1.8, encH, 0.22, (startX + endX) / 2 - 0.8, FIRST_FLOOR_Y, maxZ + 0.14, flat);
+  batch.box(m.wall, 0.22, encH, maxZ - minZ + 0.5, endX - 1.65, FIRST_FLOOR_Y, midZ, flat);
+
   // Subtle green guide strip inviting visitors to the 1F->2F stairs
   batch.box(new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.5 }), 1.4, 0.012, 0.36, startX + 0.7, FIRST_FLOOR_Y + 0.008, midZ, flat);
 }
