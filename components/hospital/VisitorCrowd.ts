@@ -322,10 +322,21 @@ class Visitor implements Vec2 {
   private sitTimer = 0;
   private getUpProgress = 0;
   private examRoom: HospitalRoom | null = null;
+  /** True when this visitor is currently heading to or waiting inside the First Floor Pharmacy. */
+  get isAtOrHeadingToPharmacy(): boolean {
+    return this.needsPharmacy || (this.node === 'pharmacy-counter' && this.pause > 0);
+  }
+
+  /** True when inside the open Pharmacy doorway/store on 1F (so corridor wall clamp lets them walk right in!). */
+  get isInsidePharmacyZone(): boolean {
+    return this.floor === 1 && this.x >= 5.5 && this.z >= -12.6 && this.z <= -9.0;
+  }
+
   private wantsExam = false;
   private examDone = false;
   private needsPharmacy = false;
   private hasMedicineBag = false;
+  private canQueuePharmacy = true;
   private readonly medicineBag: THREE.Group;
   private readonly certMesh = new THREE.Group();
   private readonly forearmCast = new THREE.Group();
@@ -663,6 +674,7 @@ class Visitor implements Vec2 {
     }
 
     const leaving = here.role !== 'outside' && Math.random() < 0.42;
+    // Never let random wanderers crowd into the Pharmacy unless they have a prescription (`needsPharmacy`).
     const goals = [...WAYPOINTS.values()].filter((w) =>
       leaving
         ? w.role === 'outside'
@@ -771,6 +783,11 @@ class Visitor implements Vec2 {
     this.z += (dz / dist) * step;
     keepOutsideDesks(this, this.floor);
     return { moving: 1, facing: Math.atan2(dx, dz), arrived: dist - step <= stopDist };
+  }
+
+  /** Called by VisitorCrowd each tick so at most 2 visitors visit the Pharmacy at once. */
+  setCanQueuePharmacy(allow: boolean): void {
+    this.canQueuePharmacy = allow;
   }
 
   update(
@@ -988,8 +1005,8 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.mode = 'walking';
-        if (this.examDone && !this.isChild) {
-          // Carry the prescription straight to the First Floor Pharmacy!
+        if (this.examDone && !this.isChild && this.canQueuePharmacy) {
+          // Carry the prescription straight to the First Floor Pharmacy (capped at 2 visitors at a time).
           this.needsPharmacy = true;
         } else {
           this.certMesh.visible = false;
@@ -1027,8 +1044,8 @@ class Visitor implements Vec2 {
         if (res.arrived) this.seatPath.shift();
       } else {
         this.mode = 'walking';
-        if (this.examDone && !this.isChild) {
-          // Carry the prescription straight to the First Floor Pharmacy!
+        if (this.examDone && !this.isChild && this.canQueuePharmacy) {
+          // Carry the prescription straight to the First Floor Pharmacy (capped at 2 visitors at a time).
           this.needsPharmacy = true;
         } else {
           this.certMesh.visible = false;
@@ -1045,7 +1062,7 @@ class Visitor implements Vec2 {
     if (this.pause > 0) {
       this.pause -= dt;
       // While waiting at the Pharmacy counter, hand over the plastic medicine bag partway through.
-      if (this.node === 'pharmacy-counter' && this.needsPharmacy && this.pause < 2.2) {
+      if (this.node === 'pharmacy-counter' && this.needsPharmacy && this.pause < 1.8) {
         this.needsPharmacy = false;
         this.hasMedicineBag = true;
         this.certMesh.visible = false;
@@ -1195,7 +1212,7 @@ class Visitor implements Vec2 {
     this.route.shift();
     if (this.route.length === 0) {
       if (target.id === 'pharmacy-counter') {
-        this.pause = 4.8;
+        this.pause = 3.4;
         return;
       }
       if (target.role === 'outside') {
@@ -1516,8 +1533,14 @@ export class VisitorCrowd {
       if (code) occupiedRooms.add(code);
     }
 
+    let pharmacyCount = 0;
+    for (const v of this.visitors) {
+      if (v.isAtOrHeadingToPharmacy) pharmacyCount += 1;
+    }
+
     const playerY = player.y ?? 0;
     this.visitors.forEach((visitor, i) => {
+      visitor.setCanQueuePharmacy(pharmacyCount < 2);
       const start = STARTS[i];
       if (start && start.kind !== 'exam' && start.followIndex !== undefined) {
         const parentVisitor = this.visitors[start.followIndex];
@@ -1537,6 +1560,11 @@ export class VisitorCrowd {
         }
       }
       visitor.update(dt, others, this.seats, blockedRooms, occupiedRooms);
+      // Recompute live count so two visitors finishing on the same tick can't both claim the Pharmacy.
+      pharmacyCount = 0;
+      for (const v of this.visitors) {
+        if (v.isAtOrHeadingToPharmacy) pharmacyCount += 1;
+      }
       // Keep `occupiedRooms` live mid-frame so two walkers reaching doorways on the same tick can't both claim a room.
       const newlyClaimed = visitor.claimedRoom;
       if (newlyClaimed) occupiedRooms.add(newlyClaimed);
@@ -1574,9 +1602,11 @@ export class VisitorCrowd {
           b.x += nx * push;
           b.z += nz * push;
         }
-        // Keep free corridor walkers clear of glass walls & solid staircase cheek walls
+        // Keep free corridor walkers clear of glass walls & solid staircase cheek walls.
+        // Allow Pharmacy visitors on 1F (z in [-12.6, -9.0]) to pass straight through the open storefront!
         if (a.z < 2.6 && a.z > -13.6) {
-          a.x = Math.max(-5.9, Math.min(5.9, a.x));
+          const maxEastX = a.isInsidePharmacyZone ? 11.95 : 5.9;
+          a.x = Math.max(-5.9, Math.min(maxEastX, a.x));
           keepOutsideStairBox(a);
         }
         keepOutsideDesks(a, a.floor);
