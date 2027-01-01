@@ -619,7 +619,7 @@ export const TRIGGER_ZONES: readonly TriggerZone[] = [
     accent: '#0f766e', ...STAIRWELL,
   },
   {
-    id: 'pharmacy', kind: 'room', floor: 1, label: 'Medicine Store · Pharmacy (1F)', detail: 'Intern Pharmacist · Trolleys & Medicine Trays',
+    id: 'pharmacy', kind: 'room', floor: 1, label: 'Medicine Store · Pharmacy (1F)', detail: 'Intern Pharmacist · Prescription Pickup',
     accent: '#16a34a', ...PHARMACY_BOUNDS,
   },
   {

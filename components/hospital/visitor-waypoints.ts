@@ -41,9 +41,9 @@ const SEEDS: Seed[] = [
   ['1f-hall-w', -4.3, -10.8, 'transit', ['1f-landing', '1f-hall-301', '1f-lounge-w'], undefined, 1],
   ['1f-hall-e', 4.3, -10.8, 'transit', ['1f-landing', '1f-hall-302', '1f-lounge-e', 'pharmacy-door'], undefined, 1],
   ['pharmacy-door', 6.5, -10.8, 'transit', ['1f-hall-e', 'pharmacy-s', 'pharmacy-n'], undefined, 1],
-  ['pharmacy-s', 9.9, -9.85, 'transit', ['pharmacy-door', 'pharmacy-counter'], undefined, 1],
-  ['pharmacy-n', 9.9, -11.8, 'transit', ['pharmacy-door', 'pharmacy-counter'], undefined, 1],
-  ['pharmacy-counter', 11.45, -10.8, 'reception', ['pharmacy-s', 'pharmacy-n'], { x: 13.38, z: -10.8 }, 1],
+  ['pharmacy-s', 9.9, -9.65, 'transit', ['pharmacy-door', 'pharmacy-counter'], undefined, 1],
+  ['pharmacy-n', 9.9, -11.95, 'transit', ['pharmacy-door', 'pharmacy-counter'], undefined, 1],
+  ['pharmacy-counter', 11.45, -10.8, 'transit', ['pharmacy-n', 'pharmacy-s'], { x: 13.38, z: -10.8 }, 1],
   ['1f-lounge-w', -4.85, -11.2, 'lounge', ['1f-hall-w'], { x: 0, z: -11.2 }, 1],
   ['1f-lounge-e', 4.85, 0.25, 'lounge', ['1f-hall-e'], { x: 0, z: 0.25 }, 1],
 ];
