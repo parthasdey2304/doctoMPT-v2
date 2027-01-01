@@ -102,6 +102,41 @@ export default function HospitalExperience() {
   const [overlay, setOverlay] = useState<'reception' | 'chatModal' | 'rxModal' | null>(null);
   const [ocrModalOpen, setOcrModalOpen] = useState(false);
   const [pharmacyOpen, setPharmacyOpen] = useState(false);
+  const pharmacyGreetedRef = useRef(false);
+
+  useEffect(() => {
+    if (zone?.id !== 'pharmacy') {
+      pharmacyGreetedRef.current = false;
+      return;
+    }
+    if (!pharmacyGreetedRef.current) {
+      pharmacyGreetedRef.current = true;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(
+          'Hi! Welcome to the Medicine Store. Press E to hand over your prescription and I will pack your medicines.'
+        );
+        const voices = window.speechSynthesis.getVoices();
+        const female =
+          voices.find((v) => /female|zira|samantha|aria|aoede|heera/i.test(v.name) && v.lang.startsWith('en')) ??
+          voices.find((v) => v.lang.startsWith('en'));
+        if (female) utter.voice = female;
+        utter.rate = 1.0;
+        utter.pitch = 1.05;
+        window.speechSynthesis.speak(utter);
+      }
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isTyping(e.target) || pharmacyOpen || overlay) return;
+      if (e.key.toLowerCase() === 'e') {
+        e.preventDefault();
+        setPharmacyOpen(true);
+        engineRef.current?.setInputLocked(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [zone?.id, pharmacyOpen, overlay]);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const tutorialCheckedRef = useRef(false);
   const [mapExpanded, setMapExpanded] = useState(false);
@@ -789,7 +824,7 @@ export default function HospitalExperience() {
             }}
             className="pointer-events-auto cursor-pointer rounded-full bg-emerald-700/95 px-5 py-2.5 text-xs font-semibold text-white shadow-xl ring-1 ring-white/25 backdrop-blur-sm hover:bg-emerald-600"
           >
-            Talk to Pharmacist / Give Prescription
+            Talk to Pharmacist / Give Prescription [E]
           </button>
         </div>
       )}

@@ -182,7 +182,12 @@ function addMedicineTrayRack(
 export function buildPharmacy(
   parent: THREE.Object3D,
   m: HospitalMaterials,
-): { pharmacist: DoctorRig3D; packet: THREE.Group } {
+): {
+  pharmacist: DoctorRig3D;
+  packet: THREE.Group;
+  updateCustomer: (dt: number, elapsed: number) => void;
+  disposeCustomer: () => void;
+} {
   const batch = new StaticBatch();
   const y0 = FIRST_FLOOR_Y;
   const { minX, maxX, minZ, maxZ } = PHARMACY_BOUNDS;
@@ -311,9 +316,72 @@ export function buildPharmacy(
   pharmacist.captureRestPose();
   parent.add(pharmacist.object);
 
+  // Ambient customer who walks into the Pharmacy, waits at the counter, and leaves carrying a plastic bag of medicines
+  const customerLook: CharacterLook = {
+    gender: 'male',
+    role: 'nurse',
+    skin: '#b57d52',
+    lips: '#8f5446',
+    eyes: '#382214',
+    hair: '#17120f',
+    hairStyle: 'sidePart',
+    top: 'scrubs',
+    topColor: '#3b82f6',
+    trousers: '#334155',
+    pose: 'relaxed',
+    face: { width: 1, jaw: 1, chin: 1, cheek: 1, nose: 1, brow: 1 },
+  };
+  const customer = new DoctorRig3D('reception', 101, {
+    startSeated: false,
+    hasClipboard: false,
+    lookOverride: customerLook,
+  });
+  const carryBag = packet.clone();
+  carryBag.scale.setScalar(1.05);
+  carryBag.position.set(0.24, 0.72, 0.16);
+  carryBag.visible = false;
+  customer.object.add(carryBag);
+  parent.add(customer.object);
+
+  const cycle = 22; // 0-6 walk in, 6-10 wait at counter, 10-16 leave with plastic bag, 16-22 pause outside
+  const updateCustomer = (dt: number, elapsed: number) => {
+    const t = elapsed % cycle;
+    if (t < 6) {
+      const k = t / 6;
+      customer.object.visible = true;
+      carryBag.visible = false;
+      customer.object.position.set(5.4 + k * 5.9, y0, -9.85);
+      customer.object.rotation.y = Math.PI / 2;
+      customer.setWalking(true);
+    } else if (t < 10) {
+      customer.object.visible = true;
+      carryBag.visible = t > 8.6;
+      customer.object.position.set(11.3, y0, -9.85);
+      customer.object.rotation.y = Math.PI / 2;
+      customer.setWalking(false);
+    } else if (t < 16) {
+      const k = (t - 10) / 6;
+      customer.object.visible = true;
+      carryBag.visible = true;
+      customer.object.position.set(11.3 - k * 5.9, y0, -9.85);
+      customer.object.rotation.y = -Math.PI / 2;
+      customer.setWalking(true);
+    } else {
+      customer.object.visible = false;
+      carryBag.visible = false;
+      customer.setWalking(false);
+    }
+    if (customer.object.visible) {
+      customer.update(dt, elapsed);
+    }
+  };
+  const disposeCustomer = () => {
+    customer.dispose();
+  };
+
   // Unused import guard for collider sync verification
   void PHARMACY_FURNITURE_COLLIDERS;
   void addShoppingTrolley;
 
-  return { pharmacist, packet };
+  return { pharmacist, packet, updateCustomer, disposeCustomer };
 }
