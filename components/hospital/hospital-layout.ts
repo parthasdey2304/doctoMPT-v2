@@ -261,9 +261,9 @@ export const FURNITURE: readonly FurnitureItem[] = [...loungeSide(-1), ...lounge
 /** Waiting-area sofas & plants flanking both sides of the First Floor gallery outside Rooms 301 & 302. */
 export const FIRST_FLOOR_FURNITURE: readonly FurnitureItem[] = [
   { type: 'sofa', x: -5.92, z: -11.2, rotY: Math.PI / 2, sizeX: 0.85, sizeZ: 2.1 },
-  { type: 'sofa', x: 5.92, z: -11.2, rotY: -Math.PI / 2, sizeX: 0.85, sizeZ: 2.1 },
+  { type: 'sofa', x: 5.92, z: 0.25, rotY: -Math.PI / 2, sizeX: 0.85, sizeZ: 2.1 },
   { type: 'plant', x: -5.85, z: -13.15, rotY: 1, sizeX: 0.55, sizeZ: 0.55 },
-  { type: 'plant', x: 5.85, z: -13.15, rotY: 2, sizeX: 0.55, sizeZ: 0.55 },
+  { type: 'plant', x: 5.85, z: 1.95, rotY: 2, sizeX: 0.55, sizeZ: 0.55 },
 ];
 
 /* ----------------------------------------------------------- Seat spots */
