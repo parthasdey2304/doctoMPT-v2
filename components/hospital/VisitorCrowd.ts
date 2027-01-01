@@ -820,6 +820,36 @@ class Visitor implements Vec2 {
       this.applyPose(dt, 0, this.heading);
       return;
     }
+    // When the patient lies on the exam bed (e.g. Pediatrics 102), keep family members standing cleanly on the FLOOR
+    // beside the doctor at the bedside — NEVER climbing onto the patient's body!
+    const parentOnBed =
+      parent.mode === 'lying-exam' ||
+      parent.mode === 'getting-up-from-bed' ||
+      parent.mode === 'to-bed';
+    if (parentOnBed && parent.examRoom) {
+      const room = parent.examRoom;
+      const standX = room.couch.x + room.facing * 1.05;
+      const standZ = room.couch.z + (this.isChild ? 0.62 : 0.92);
+      const dx = standX - this.x;
+      const dz = standZ - this.z;
+      const dist = Math.hypot(dx, dz);
+      this.floor = room.floor;
+      this.y += (room.floorY - this.y) * Math.min(1, dt * 14);
+      if (dist > 0.14) {
+        const step = Math.min(dist, Math.max(0.85, parent.speed) * dt * 1.12);
+        this.x += (dx / dist) * step;
+        this.z += (dz / dist) * step;
+        this.applyPose(dt, 1, Math.atan2(dx, dz));
+      } else {
+        this.x = standX;
+        this.z = standZ;
+        this.y = room.floorY;
+        const faceBed = Math.atan2(room.couch.x - this.x, room.couch.z - this.z);
+        this.applyPose(dt, 0, faceBed);
+      }
+      return;
+    }
+
     const isSeatedCompanion = parent.mode === 'seated' || parent.mode === 'sitting-down';
     const inRoom = Math.abs(parent.x) > 7.0;
     // When parent is seated against a sofa/wall, keep the child IN FRONT (+forward) instead of behind the wall!
