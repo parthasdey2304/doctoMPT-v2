@@ -8,13 +8,20 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
+import { ROOM_BACK_X } from './hospital-layout';
 import type { HospitalMaterials } from './scene-kit';
 import { footwear, VISITOR_BUILDS, type VisitorGender } from './visitor-builds';
 import type { VisitorBody } from './VisitorBodyRig';
 
+export const GYN_SHORTS_COLOR = 0x194455;
+const hookZ = -11.98;
 /** Shared world coordinates for Room 103's examination station (single source of truth). */
 export const GYN_STATION = {
   chair: { x: -13.45, z: -10.35 },
+  // Facing -Z, the patient's left is the narrow aisle against the west wall.
+  stand: { x: -14.18, z: -10.16 },
+  change: { x: -ROOM_BACK_X + 0.61, z: hookZ },
+  hanger: { x: -ROOM_BACK_X + 0.095, y: 1.27, z: hookZ },
   seatTopY: 0.72,
   backrestTiltRad: 0.62,
   backPivot: { y: 0.68, z: 0.27 },
@@ -38,7 +45,8 @@ export interface GynecologyStationResult {
 
 /** Keep the rig's welded trouser seat and skin weights. Separate the fabric and
  * skin at a complete ring so the two surfaces share every vertex at the hem. */
-function fitExamShorts(body: VisitorBody, skin: number, scale: number): () => void {
+export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Object3D, floorY: number) {
+  const scale = VISITOR_BUILDS.female.height / SCULPT_HEIGHT;
   // VisitorBody batches skin, hair, top, trousers and footwear in that order.
   const [, , , pants, shoes] = body.root.children.filter((o): o is THREE.SkinnedMesh => o instanceof THREE.SkinnedMesh);
   const original = pants.geometry;
@@ -46,20 +54,30 @@ function fitExamShorts(body: VisitorBody, skin: number, scale: number): () => vo
   const geometry = original.clone();
   const position = geometry.getAttribute('position');
   const index = geometry.getIndex()!;
-  const shorts: number[] = [];
-  const legs: number[] = [];
-  const socks: number[] = [];
+  const rings = new Map<number, number[]>();
   for (let i = 0; i < index.count; i += 3) {
     const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
     const height = Math.min(position.getY(a), position.getY(b), position.getY(c)) / scale;
-    const panel = height >= 0.67 ? shorts : height >= 0.16 ? legs : socks;
-    panel.push(a, b, c);
+    const ring = rings.get(height) ?? [];
+    ring.push(a, b, c);
+    rings.set(height, ring);
   }
-  geometry.setIndex([...shorts, ...legs, ...socks]);
-  geometry.addGroup(0, shorts.length, 0);
-  geometry.addGroup(shorts.length, legs.length, 1);
-  geometry.addGroup(shorts.length + legs.length, socks.length, 2);
-
+  const heights = [...rings.keys()].sort((a, b) => b - a);
+  geometry.setIndex(heights.flatMap(y => rings.get(y)!));
+  // As the trousers come up over the knees, let the skinned legs carry the
+  // fabric. Moving the material boundary avoids a second mesh cutting through.
+  function dressTo(waistHeight: number) {
+    geometry.clearGroups();
+    let start = 0;
+    for (const y of heights) {
+      const count = rings.get(y)!.length;
+      const slot = y < waistHeight ? 3 : y >= 0.67 ? 0 : y >= 0.16 ? 1 : 2;
+      const last = geometry.groups.at(-1);
+      if (last?.materialIndex === slot) last.count += count;
+      else geometry.addGroup(start, count, slot);
+      start += count;
+    }
+  }
   const { legX } = BODY_SHAPES.female;
   const { smoothstep } = THREE.MathUtils;
   const { crotchY } = VISITOR_BUILDS.female.pelvis;
@@ -103,11 +121,11 @@ function fitExamShorts(body: VisitorBody, skin: number, scale: number): () => vo
       (z + (z + 0.0155) * fit - 0.049 * fold) * scale);
   }
   geometry.computeVertexNormals();
-  const cloth = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.88 });
+  const cloth = new THREE.MeshStandardMaterial({ color: GYN_SHORTS_COLOR, roughness: 0.88 });
   const bare = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.78 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95 });
   pants.geometry = geometry;
-  pants.material = [cloth, bare, white];
+  pants.material = [cloth, bare, white, Array.isArray(material) ? material[0] : material];
   shoes.visible = false;
   const slippers = body.feet.map((foot, i) => {
     const side = i === 0 ? -1 : 1;
@@ -122,7 +140,78 @@ function fitExamShorts(body: VisitorBody, skin: number, scale: number): () => vo
     foot.add(slipper);
     return slipper;
   });
-  return () => {
+  // Reuse this patient's original geometry and material in the unposed bind pose.
+  // Only the exam outfit owns temporary GPU resources.
+  const hanging = new THREE.Mesh(original, material);
+  hanging.name = 'room-103-trousers';
+  hanging.castShadow = true;
+  hanging.rotation.y = -Math.PI / 2;
+  parent.add(hanging);
+  const { hanger, change } = GYN_STATION;
+  const waist = (VISITOR_BUILDS.female.hem + 0.055) * scale;
+  const { lerp } = THREE.MathUtils;
+  // Play forward to hang up the trousers and in reverse to put them back on.
+  function moveTrousers(t: number) {
+    const lift = smoothstep(t, 0.36, 0.82);
+    const gather = smoothstep(t, 0, 0.36) - lift;
+    // Switch to the rig as the gathered fabric reaches the front of the knees.
+    hanging.visible = t > 0.49;
+    dressTo(hanging.visible ? 0 : lerp(1, 0.61, smoothstep(t, 0, 0.36)));
+    const size = body.root.scale;
+    hanging.scale.set(size.x * lerp(1.04, 0.90, lift), size.y * (1 - gather * 0.46),
+      size.z * lerp(1.06, 0.22, lift));
+    const top = lerp(waist * size.y, hanger.y, lift) - gather * 0.34;
+    hanging.position.set(lerp(change.x, hanger.x, lift) - gather * 0.14,
+      floorY + top - waist * hanging.scale.y, hanger.z);
+  }
+  moveTrousers(1);
+
+  const armrest = parent.getObjectByName('room-103-armrest-hinge');
+  const supports = parent.getObjectByName('room-103-cradle-hinge');
+  function foldChair(progress: number) {
+    if (armrest) armrest.rotation.x = 1.45 * smoothstep(progress, 0.08, 0.4);
+    if (supports) supports.rotation.x = -1.34 * smoothstep(progress, 0, 0.33);
+  }
+
+  function poseChange(t: number) {
+    foldChair(t);
+    moveTrousers(t);
+    const grip = smoothstep(t, 0, 0.11) - smoothstep(t, 0.82, 1);
+    const bend = smoothstep(t, 0, 0.36) - smoothstep(t, 0.36, 0.72);
+    body.chest.rotation.x = 0.74 * bend;
+    body.head.rotation.x = 0.33 * bend;
+    for (const i of [0, 1] as const) {
+      body.thighs[i].rotation.x = -0.55 * bend;
+      body.shins[i].rotation.x = 1.1 * bend;
+      body.feet[i].rotation.x = -0.55 * bend;
+    }
+    body.plantFeet();
+    // Solve both arms to the moving waistband in chest space. Keep the elbows
+    // outside the torso when the hands pass the hips.
+    for (const i of [0, 1] as const) {
+      const side = i ? 1 : -1;
+      const arm = body.arms[i], forearm = body.forearms[i];
+      const palm = new THREE.Vector3(-side * 0.015, -0.262 - 0.09 * BODY_SHAPES.female.handScale, 0.028)
+        .applyAxisAngle(new THREE.Vector3(0, 0, 1), side * VISITOR_BUILDS.female.armTilt).multiplyScalar(scale);
+      const target = new THREE.Vector3(side * 0.17 * scale, waist, 0);
+      body.chest.worldToLocal(hanging.localToWorld(target)).sub(arm.position);
+      const upper = forearm.position.length(), lower = palm.length();
+      const distance = Math.min(target.length(), upper + lower);
+      const along = (distance ** 2 + upper ** 2 - lower ** 2) / (2 * distance);
+      const axis = target.clone().normalize();
+      const outward = new THREE.Vector3(side * 0.45, -axis.z, axis.y);
+      outward.addScaledVector(axis, -axis.dot(outward)).normalize();
+      const elbow = axis.multiplyScalar(along).addScaledVector(outward, Math.sqrt(Math.max(0, upper ** 2 - along ** 2)));
+      const shoulder = new THREE.Quaternion().setFromUnitVectors(forearm.position.clone().normalize(), elbow.clone().normalize());
+      const wrist = new THREE.Quaternion().setFromUnitVectors(palm.normalize(), target.sub(elbow).normalize());
+      arm.quaternion.slerp(shoulder, grip);
+      forearm.quaternion.slerp(wrist.premultiply(shoulder.invert()), grip);
+    }
+  }
+
+  function restore() {
+    foldChair(0);
+    hanging.removeFromParent();
     pants.geometry = original;
     pants.material = material;
     shoes.visible = true;
@@ -134,12 +223,13 @@ function fitExamShorts(body: VisitorBody, skin: number, scale: number): () => vo
     cloth.dispose();
     bare.dispose();
     white.dispose();
-  };
+  }
+  return { poseChange, foldChair, restore };
 }
 
 /** Solve in metres relative to the chair, with +Z pointing towards the feet
  * (the patient's root turns 180 degrees in the room). Only run on entry. */
-export function seatGynPatient(body: VisitorBody, gender: VisitorGender, skin: number, floorY: number): () => void {
+export function seatGynPatient(body: VisitorBody, gender: VisitorGender, floorY: number) {
   const { chair, patientPelvis, seatTopY, armrest, backPivot, backrestTiltRad: tilt, cradle, cradleOffset } = GYN_STATION;
   const { root, pelvis, chest } = body;
   const build = VISITOR_BUILDS[gender];
@@ -193,13 +283,30 @@ export function seatGynPatient(body: VisitorBody, gender: VisitorGender, skin: n
     shin.quaternion.premultiply(channel).premultiply(thighRotation.invert());
     body.feet[i].rotation.set(-0.06, 0, 0);
   }
-  // Keep the patient's original trousers and shoes on consistently throughout the exam (no popping outfit swap).
-  void fitExamShorts;
-  void skin;
-  void scale;
-  void gender;
-  return () => {
-    pelvis.rotation.set(0, 0, 0);
+  // Blend the solved, size-specific pose through a seated turn to a planted stance.
+  const seatedY = pelvis.position.y;
+  const limbs = [...body.thighs, ...body.shins, ...body.feet, ...body.arms, ...body.forearms];
+  const seated = limbs.map(bone => bone.quaternion.clone());
+  const bent = limbs.map((_, i) => new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(i < 2 ? -1.45 : i < 4 ? 1.45 : i < 6 ? 0 : -0.28, 0, 0),
+  ));
+  const neutral = new THREE.Quaternion();
+  return (progress: number) => {
+    const { smoothstep, lerp } = THREE.MathUtils;
+    const turn = smoothstep(progress, 0.08, 0.76);
+    const sitUp = smoothstep(progress, 0, 0.5);
+    const rise = smoothstep(progress, 0.52, 1);
+    const slide = smoothstep(progress, 0.24, 1);
+    const { stand } = GYN_STATION;
+    root.rotation.y = Math.PI + turn * Math.PI / 2;
+    root.position.set(lerp(patientPelvis.x, stand.x, slide), floorY + seatTopY * (1 - slide),
+      lerp(patientPelvis.z, stand.z, slide));
+    pelvis.rotation.x = -tilt * (1 - sitUp);
+    limbs.forEach((bone, i) => bone.quaternion.copy(seated[i]).slerp(bent[i], sitUp).slerp(neutral, rise));
+    body.plantFeet();
+    const hipY = lerp(seatTopY + seatedY * root.scale.y, pelvis.position.y * root.scale.y, rise ** 2);
+    pelvis.position.y = (floorY + hipY - root.position.y) / root.scale.y;
+    body.head.rotation.x = 0.18 * (1 - sitUp);
   };
 }
 
@@ -299,6 +406,33 @@ export function buildGynecologyStation(
   const amberMat = mat(new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.28, metalness: 0.05 }));
   const chrome = m.steel;
 
+  // Wall peg, trouser bar and two spring clips past the foot of the chair.
+  const rack = new THREE.Group();
+  rack.name = 'room-103-trouser-hanger';
+  const { hanger } = GYN_STATION;
+  rack.position.set(hanger.x, floorY + hanger.y, hanger.z);
+  const plate = new THREE.Mesh(track(new RoundedBoxGeometry(0.024, 0.14, 0.09, 2, 0.01)), chassisWhite);
+  plate.position.set(-0.084, 0.125, 0);
+  const peg = new THREE.Mesh(track(new THREE.CylinderGeometry(0.013, 0.013, 0.12, 12)), chrome);
+  peg.rotation.z = Math.PI / 2;
+  peg.position.set(-0.023, 0.135, 0);
+  const knob = new THREE.Mesh(track(new THREE.SphereGeometry(0.021, 12, 8)), chrome);
+  knob.position.set(0.037, 0.135, 0);
+  const hook = new THREE.Mesh(track(new THREE.TorusGeometry(0.032, 0.005, 8, 18, Math.PI * 1.5)), chrome);
+  hook.rotation.y = Math.PI / 2;
+  hook.position.y = 0.112;
+  const stemClip = new THREE.Mesh(track(new THREE.CylinderGeometry(0.005, 0.005, 0.06, 8)), chrome);
+  stemClip.position.y = 0.055;
+  const bar = new THREE.Mesh(track(new RoundedBoxGeometry(0.03, 0.032, 0.4, 2, 0.008)), m.oakPlain);
+  bar.position.y = 0.025;
+  rack.add(plate, peg, knob, hook, stemClip, bar);
+  for (const side of [-1, 1]) {
+    const clip = new THREE.Mesh(track(new RoundedBoxGeometry(0.058, 0.074, 0.04, 2, 0.006)), chrome);
+    clip.position.set(0, 0.004, side * 0.123);
+    rack.add(clip);
+  }
+  group.add(rack);
+
   const chair = new THREE.Group();
   chair.position.set(GYN_STATION.chair.x, floorY, GYN_STATION.chair.z);
 
@@ -379,12 +513,30 @@ export function buildGynecologyStation(
     bolt.rotation.z = Math.PI / 2;
     bolt.position.set(-side * 0.05, post.position.y - 0.09, post.position.z);
     armPad.add(post, bolt);
-    backPivot.add(armPad);
+    if (side < 0) {
+      const hinge = new THREE.Group();
+      hinge.name = 'room-103-armrest-hinge';
+      hinge.position.copy(armPad.position);
+      const pivot = new THREE.Vector3(0, bolt.position.y, bolt.position.z).applyQuaternion(armPad.quaternion);
+      hinge.position.add(pivot);
+      armPad.position.copy(pivot).negate();
+      hinge.add(armPad);
+      backPivot.add(hinge);
+    } else {
+      backPivot.add(armPad);
+    }
   }
   chair.add(backPivot);
 
   // 4. Swept side-mounted chrome arms + elevated, wide-spread white padded knee/calf cradles
   const cradleGeom = track(createLegCradleGeometry());
+  const cradleHinge = new THREE.Group();
+  cradleHinge.name = 'room-103-cradle-hinge';
+  cradleHinge.position.set(0, 0.58, 0.08);
+  const supports = new THREE.Group();
+  supports.position.copy(cradleHinge.position).negate();
+  cradleHinge.add(supports);
+  chair.add(cradleHinge);
   for (const side of [-1, 1] as const) {
     const railClamp = new THREE.Mesh(track(new THREE.BoxGeometry(0.045, 0.08, 0.12)), chrome);
     railClamp.position.set(side * 0.29, 0.58, 0.08);
@@ -398,17 +550,17 @@ export function buildGynecologyStation(
     ]);
     const armTube = new THREE.Mesh(track(new THREE.TubeGeometry(curve, 18, 0.016, 10, false)), chrome);
     armTube.castShadow = true;
-    chair.add(armTube);
+    supports.add(armTube);
 
     const collar = new THREE.Mesh(track(new THREE.CylinderGeometry(0.026, 0.026, 0.036, 12)), darkTrim);
     collar.position.set(side * GYN_STATION.cradleOffset.x, GYN_STATION.cradleOffset.y - 0.104, GYN_STATION.cradleOffset.z);
-    chair.add(collar);
+    supports.add(collar);
 
     const cradle = new THREE.Mesh(cradleGeom, cradleWhite);
     cradle.position.set(side * GYN_STATION.cradleOffset.x, GYN_STATION.cradleOffset.y, GYN_STATION.cradleOffset.z);
     cradle.rotation.set(-GYN_STATION.cradle.pitch, -side * GYN_STATION.cradle.yaw, 0, 'YXZ');
     cradle.castShadow = true;
-    chair.add(cradle);
+    supports.add(cradle);
   }
 
   // Side coiled hand-pendant controller + wired dual-pedal foot switch on floor
@@ -436,15 +588,15 @@ export function buildGynecologyStation(
 
   // 5. Articulated overhead ring examination lamp arching beside the chair
   const lampPost = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(-0.48, 0.0, 0.24),
-    new THREE.Vector3(-0.48, 1.55, 0.24),
+    new THREE.Vector3(-0.48, 0.0, 0.78),
+    new THREE.Vector3(-0.48, 1.55, 0.78),
     new THREE.Vector3(-0.44, 1.98, 0.08),
     new THREE.Vector3(-0.18, 2.04, -0.22),
     new THREE.Vector3(0, 1.84, -0.42),
   ]);
   chair.add(new THREE.Mesh(track(new THREE.TubeGeometry(lampPost, 28, 0.02, 10, false)), chassisWhite));
   const lampBase = new THREE.Mesh(track(new THREE.CylinderGeometry(0.16, 0.18, 0.04, 18)), chassisWhite);
-  lampBase.position.set(-0.48, 0.02, 0.24);
+  lampBase.position.set(-0.48, 0.02, 0.78);
   chair.add(lampBase);
   const lampHead = new THREE.Mesh(track(new THREE.TorusGeometry(0.13, 0.022, 10, 24)), chassisWhite);
   lampHead.position.set(0, 1.8, -0.44);
