@@ -216,6 +216,7 @@ export default function HospitalExperience() {
   const gazeToastTimerRef = useRef<number | null>(null);
   const nurseToastTimerRef = useRef<number | null>(null);
   const lockedDoorRef = useRef<LockedDoorPrompt | null>(null);
+  const rxUploadRef = useRef<HTMLInputElement>(null);
   const sendLivePromptRef = useRef<(prompt: string) => void>(() => {});
 
   useEffect(() => {
@@ -1350,6 +1351,7 @@ export default function HospitalExperience() {
           onOpenChatModal={() =>
             setOverlay(activeSpeaker === 'reception' ? 'reception' : 'chatModal')
           }
+          onUploadPrescription={() => rxUploadRef.current?.click()}
           onReconnect={() => {
             if (activeSpeaker === 'reception') activateReceptionVoice(true);
             else activateDoctorVoice(activeSpeaker, true);
@@ -1455,6 +1457,20 @@ export default function HospitalExperience() {
           }}
         />
       )}
+
+      <input
+        ref={rxUploadRef}
+        type="file"
+        accept="image/*,.pdf"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          setOverlay('chatModal');
+          void askWithVision(`I uploaded my prescription/report file: "${file.name}". Please review it and guide me clearly.`);
+        }}
+      />
 
       {status === 'loading' && <HospitalLoadingScreen />}
       {ready && <MobileTutorial open={tutorialOpen} onClose={() => setTutorialOpen(false)} />}
