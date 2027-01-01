@@ -1732,10 +1732,12 @@ export class VisitorCrowd {
             a.x = Math.min(11.95, a.x);
             a.z = Math.max(-12.45, Math.min(-9.25, a.z));
           } else {
-            const onStair2Entry = a.floor === 1 && a.x <= -5.2 && a.z >= -12.3 && a.z <= -9.3;
-            const minX = onStair2Entry ? -14.2 : -5.9;
+            const onStair2Entry = a.floor === 1 && a.x <= -5.2 && a.z >= STAIRCASE_2F.minZ && a.z <= STAIRCASE_2F.maxZ;
+            const on2FWestWalkway = a.floor === 2 && a.x <= -5.2 && a.z >= STAIRCASE_2F.minZ && a.z <= -8.6;
+            const minX = onStair2Entry || on2FWestWalkway ? -14.2 : -5.9;
             a.x = Math.max(minX, Math.min(5.9, a.x));
-            a.z = Math.max(a.floor >= 1 ? -12.95 : -13.45, a.z);
+            const minZ = onStair2Entry || on2FWestWalkway ? STAIRCASE_2F.minZ + 0.3 : a.floor >= 1 ? -12.95 : -13.45;
+            a.z = Math.max(minZ, a.z);
           }
           keepOutsideStairBox(a);
           keepOutsideSofasAndChairs(a, a.floor);
