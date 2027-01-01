@@ -38,7 +38,7 @@ const LiveOcrModal = dynamic(
   { ssr: false }
 );
 
-const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203', '301', '302'];
+const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203', '301', '302', '303'];
 
 function placeMarker(marker: SVGGElement | null, { x, z }: Vec2, yaw: number): void {
   marker?.setAttribute(

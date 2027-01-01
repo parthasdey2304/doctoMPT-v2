@@ -21,6 +21,7 @@ import type { PrescriptionData } from '@/types/consultation';
 import type { HospitalDoctor, RoomCode } from './doctors-config';
 import {
   ROUTE_PATIENT_TO_DOCTOR_TOOL,
+  type PriorDepartmentVisit,
   buildHospitalDoctorInstruction,
   buildHospitalGreetingPrompt,
   buildReceptionistGreetingPrompt,
@@ -49,7 +50,7 @@ export interface HospitalConsultationProps {
 
 export type ActiveSpeaker = 'none' | 'reception' | HospitalDoctor;
 
-const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203', '301', '302'];
+const VALID_ROOMS: readonly RoomCode[] = ['101', '102', '103', '201', '202', '203', '301', '302', '303'];
 
 export const WALK_IN_INTAKE: PatientIntake = {
   name: 'Guest Patient',
@@ -96,7 +97,9 @@ export function useHospitalClinicalSession(params: {
   const [triageTier, setTriageTier] = useState<TriageTier | null>(null);
   const [safetyAlerts, setSafetyAlerts] = useState<SafetyAlert[]>([]);
   const [citations, setCitations] = useState<Citation[]>([]);
+  const [completedVisits, setCompletedVisits] = useState<PriorDepartmentVisit[]>([]);
 
+  const completedVisitsRef = useRef<PriorDepartmentVisit[]>([]);
   const connectedPersonaRef = useRef<'reception' | RoomCode>('reception');
   const activeSpeakerRef = useRef<ActiveSpeaker>('none');
   const pendingWakePromptRef = useRef<string | null>(null);
@@ -111,6 +114,9 @@ export function useHospitalClinicalSession(params: {
   useEffect(() => {
     activeSpeakerRef.current = activeSpeaker;
   }, [activeSpeaker]);
+  useEffect(() => {
+    completedVisitsRef.current = completedVisits;
+  }, [completedVisits]);
 
   const effectiveIntake = patientIntake ?? WALK_IN_INTAKE;
   const activeDoctor =
@@ -149,31 +155,38 @@ export function useHospitalClinicalSession(params: {
     () =>
       sessionPersona === 'reception'
         ? buildReceptionistInstruction()
-        : buildHospitalDoctorInstruction(sessionPersona, effectiveIntake),
-    [sessionPersona, effectiveIntake]
+        : buildHospitalDoctorInstruction(sessionPersona, effectiveIntake, completedVisits),
+    [sessionPersona, effectiveIntake, completedVisits]
   );
 
   const initialGreetingPrompt = useMemo(
     () =>
       sessionPersona === 'reception'
         ? buildReceptionistGreetingPrompt(patientIntake)
-        : buildHospitalGreetingPrompt(sessionPersona, effectiveIntake),
-    [sessionPersona, patientIntake, effectiveIntake]
+        : buildHospitalGreetingPrompt(sessionPersona, effectiveIntake, completedVisits),
+    [sessionPersona, patientIntake, effectiveIntake, completedVisits]
   );
 
   const externalPatientContext = useMemo(() => {
     if (sessionPersona === 'reception') {
-      return 'Role: Hospital Front-Desk AI Reception Assistant. Collect Name, Age, and Symptoms, then call route_patient_to_doctor.';
+      return 'Role: Hospital Front-Desk AI Reception Assistant. Ask ONE question per turn to collect Name, Age, and Symptoms, then call route_patient_to_doctor.';
     }
+    const priorRx = completedVisits
+      .filter((v) => v.roomCode !== sessionPersona.roomCode && v.hasPrescription)
+      .map((v) => v.department);
     return [
       `Active Specialist Room: ${sessionPersona.roomCode} — ${sessionPersona.department} (${sessionPersona.name})`,
       effectiveIntake.name ? `Patient Name: ${effectiveIntake.name}` : '',
       effectiveIntake.age ? `Patient Age: ${effectiveIntake.age}` : 'Patient Age: Unknown',
-      effectiveIntake.symptoms ? `Symptoms shared at Reception: ${effectiveIntake.symptoms}` : '',
+      priorRx.length > 0
+        ? `ALREADY prescribed in earlier visit(s): ${priorRx.join(', ')}. Do NOT issue a duplicate prescription or call request_draft_summary unless the patient describes a NEW ${sessionPersona.department} issue.`
+        : effectiveIntake.symptoms
+        ? `Symptoms shared at Reception: ${effectiveIntake.symptoms}`
+        : '',
     ]
       .filter(Boolean)
       .join('\n');
-  }, [sessionPersona, effectiveIntake]);
+  }, [sessionPersona, effectiveIntake, completedVisits]);
 
   const extraTools = useMemo(() => [ROUTE_PATIENT_TO_DOCTOR_TOOL], []);
 
@@ -329,7 +342,7 @@ export function useHospitalClinicalSession(params: {
         return;
       }
       const intake = patientIntakeRef.current ?? WALK_IN_INTAKE;
-      const prompt = buildHospitalGreetingPrompt(doctor, intake);
+      const prompt = buildHospitalGreetingPrompt(doctor, intake, completedVisitsRef.current);
       if (!sameActiveDoctor) {
         live.setMessages([]);
         setEncounterId(createHospitalEncounterId());
@@ -390,6 +403,13 @@ export function useHospitalClinicalSession(params: {
         : null;
     if (!doc || isGeneratingRx || live.messages.length === 0) return;
 
+    // Never issue an unsolicited prescription in a room before the patient has actually spoken here.
+    const hasPatientMessage = live.messages.some((m) => m.role === 'patient' && m.text.trim().length > 0);
+    if (!hasPatientMessage) {
+      setRxStatus(`No new ${doc.department} issue has been discussed yet — no prescription generated.`);
+      return;
+    }
+
     setIsGeneratingRx(true);
     setRxError(null);
     setRxStatus('Generating draft clinical summary via Clinical Core...');
@@ -435,6 +455,10 @@ export function useHospitalClinicalSession(params: {
         const { generatePrescriptionPdf } = await import('@/lib/prescription-pdf');
         generatePrescriptionPdf(rx, true);
         params.onOpenRxModal();
+        setCompletedVisits((prev) => {
+          const rest = prev.filter((v) => v.roomCode !== doc.roomCode);
+          return [...rest, { roomCode: doc.roomCode, department: doc.department, hasPrescription: true }];
+        });
         setRxStatus(`Draft summary (${rx.referenceCode || 'DRAFT'}) ready & saved to Clinical Core.`);
       }
       live.disconnectLive(true, true);
