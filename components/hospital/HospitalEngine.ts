@@ -162,7 +162,6 @@ export class HospitalEngine {
   private playerBodyGender: 'male' | 'female' = 'female';
   private playerBody: VisitorBody | null = null;
   private playerBodyBuiltKey: string | null = null;
-  private playerBodyExtraCleanup: (() => void) | null = null;
   private disposed = false;
   private lastTime = 0;
   private tickCount = 0;
@@ -340,8 +339,6 @@ export class HospitalEngine {
       return this.playerBody;
     }
     if (this.playerBody) {
-      this.playerBodyExtraCleanup?.();
-      this.playerBodyExtraCleanup = null;
       this.playerBody.dispose();
       this.playerBody = null;
     }
@@ -350,7 +347,7 @@ export class HospitalEngine {
       : { skin: 0xb9825c, hair: 0x1c1512, top: 0x2563eb, bottom: 0x334155, shoe: 0x1e1b18 };
     const body = new VisitorBody(this.playerBodyGender, colors, false);
     if (isGyn) {
-      this.playerBodyExtraCleanup = seatGynPatient(body, this.playerBodyGender, colors.skin, floorY);
+      seatGynPatient(body, this.playerBodyGender, floorY);
     }
     // Hide the head mesh so the first-person camera resting on the pillow never clips inside the face.
     body.head.scale.setScalar(0.0001);
@@ -585,8 +582,7 @@ export class HospitalEngine {
     this.pharmacist.dispose();
     this.pharmacist2.dispose();
     this.nurses.dispose();
-    this.playerBodyExtraCleanup?.();
-    this.playerBodyExtraCleanup = null;
+    this.crowd.dispose();
     this.playerBody?.dispose();
     this.playerBody = null;
     disposeScene(this.scene);
