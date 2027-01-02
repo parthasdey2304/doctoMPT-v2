@@ -11,6 +11,7 @@ import type { RoomCode } from './doctors-config';
 import type { GazeZone } from './gaze-callout';
 import { ROOMS, type HospitalRoom } from './hospital-layout';
 import type { RoomCurtain } from './RoomCurtain';
+import { urologyNursePath, type UrologyNurseStop } from './UrologySpecimenDelivery';
 
 type NurseState = 'idle' | 'to-curtain' | 'pulling' | 'blocking' | 'returning';
 
@@ -35,6 +36,23 @@ interface ChamberNurse {
 
 export class NurseCast {
   private readonly nurses: ChamberNurse[] = [];
+  chairAssistant?: DoctorRig3D;
+  supplyRoom: '302' | '103' = '302';
+  urologyAssistant?: DoctorRig3D;
+  private urologyStop?: UrologyNurseStop;
+  private urologyWaypoint = 0;
+  private urologyArrived = false;
+
+  setUrologySupplyStop(stop?: UrologyNurseStop): void {
+    if (stop === this.urologyStop) return;
+    this.urologyStop = stop;
+    this.urologyWaypoint = 0;
+    this.urologyArrived = false;
+  }
+
+  get urologySupplyStopReached(): boolean {
+    return this.urologyArrived;
+  }
 
   constructor(parent: THREE.Object3D, curtains: readonly RoomCurtain[]) {
     ROOMS.forEach((room, i) => {
@@ -50,6 +68,8 @@ export class NurseCast {
       rig.object.position.set(homeX, room.floorY + RUG_TOP, homeZ);
       rig.object.rotation.y = homeYaw;
       parent.add(rig.object);
+      if (room.code === '103') this.chairAssistant = rig;
+      if (room.code === '302') this.urologyAssistant = rig;
 
       this.nurses.push({
         room,
@@ -132,7 +152,12 @@ export class NurseCast {
       const wantClosed: 0 | 1 = examRooms.has(nurse.room.code) ? 1 : 0;
       const needsPull = Math.abs(nurse.curtain.currentProgress - wantClosed) > 0.01;
 
-      if (needsPull && nurse.pullTarget !== wantClosed) {
+      if (!needsPull && (nurse.state === 'pulling' || nurse.state === 'to-curtain')) {
+        // A patient can close the screen while the nurse is en route or opening it.
+        nurse.pullTarget = wantClosed;
+        nurse.rig.setCurtainPulling(false);
+        nurse.state = 'returning';
+      } else if (needsPull && nurse.pullTarget !== wantClosed) {
         nurse.pullTarget = wantClosed;
         if (nurse.state === 'idle' || nurse.state === 'returning') {
           nurse.state = 'to-curtain';
@@ -147,6 +172,31 @@ export class NurseCast {
       }
 
       const pos = nurse.rig.object.position;
+      if (nurse.room.code === this.supplyRoom && this.urologyStop && !needsPull &&
+          (nurse.state === 'idle' || nurse.state === 'returning')) {
+        const path = urologyNursePath(nurse.room, this.urologyStop, this.supplyRoom === '103' ? pos.x : Math.max(nurse.trackX, Math.min(pos.x, nurse.room.desk.x + 0.96)));
+        const waypoint = path[this.urologyWaypoint];
+        if (waypoint && this.stepToward(nurse, waypoint.x, waypoint.z, dt, 1.65, 0.035)) {
+          this.urologyWaypoint++;
+        }
+        this.urologyArrived = this.urologyWaypoint >= path.length;
+        nurse.state = 'returning';
+        nurse.rig.setCurtainPulling(false);
+        nurse.rig.setWalking(!this.urologyArrived, 1);
+        if (this.urologyArrived) {
+          const room = nurse.room;
+          const focus = this.urologyStop === 'desk' || this.urologyStop === 'store' ? room.desk
+            : room.code === '103' ? { x: -13.45, z: -10.91 }
+            : this.urologyStop === 'sink' ? { x: 12.2, z: room.bounds.minZ }
+            : this.urologyStop === 'tray' ? { x: room.couch.x - 0.79, z: room.couch.z + 0.43 }
+            : this.urologyStop === 'handoff' ? { x: room.couch.x + room.facing * 0.56, z: room.couch.z }
+              : room.couch;
+          this.turnToward(nurse, Math.atan2(focus.x - pos.x, focus.z - pos.z), dt, 8);
+        }
+        nurse.rig.update(dt, elapsed, this.urologyArrived ? viewer : undefined);
+        continue;
+      }
+      if (nurse.room.code === this.supplyRoom) this.urologyArrived = false;
       if (nurse.state === 'blocking') {
         const blockX = nurse.trackX;
         const blockZ = nurse.room.door.z;
@@ -248,12 +298,12 @@ export class NurseCast {
     }
   }
 
-  private stepToward(nurse: ChamberNurse, tx: number, tz: number, dt: number, speed: number): boolean {
+  private stepToward(nurse: ChamberNurse, tx: number, tz: number, dt: number, speed: number, tolerance = 0.14): boolean {
     const pos = nurse.rig.object.position;
     const dx = tx - pos.x;
     const dz = tz - pos.z;
     const dist = Math.hypot(dx, dz);
-    if (dist <= 0.14) {
+    if (dist <= tolerance) {
       pos.x = tx;
       pos.z = tz;
       return true;
@@ -262,7 +312,7 @@ export class NurseCast {
     pos.x += (dx / dist) * step;
     pos.z += (dz / dist) * step;
     this.turnToward(nurse, Math.atan2(dx, dz), dt, 9);
-    return dist - step <= 0.14;
+    return dist - step <= tolerance;
   }
 
   private turnToward(nurse: ChamberNurse, yaw: number, dt: number, rate: number): void {

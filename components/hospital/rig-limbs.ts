@@ -13,6 +13,7 @@ export interface ArmParts {
   shoulder: THREE.Group;
   elbow: THREE.Group;
   hand: THREE.Group;
+  setExamGrip?: (active: boolean) => void;
   rest: ArmPose;
 }
 
@@ -48,7 +49,7 @@ export function addLegs(batch: SculptBatch, m: RigMaterials, look: CharacterLook
 }
 
 /** Relaxed hand hanging along -Y with the palm facing the body and the thumb forward. */
-function buildHand(m: RigMaterials, look: CharacterLook, scale: number, side: number): THREE.Group {
+function buildHand(m: RigMaterials, look: CharacterLook, scale: number, side: number, grip = false, fittedWrist = false): THREE.Group {
   const hand = new THREE.Group();
   const batch = new SculptBatch();
   const skin = new THREE.Color(look.skin);
@@ -58,10 +59,14 @@ function buildHand(m: RigMaterials, look: CharacterLook, scale: number, side: nu
   const tone = (_x: number, y: number) => mix(skin, knuckle, smoothstep(-y, 0.07, 0.085) * (1 - smoothstep(-y, 0.09, 0.105)));
 
   // A single loft through the carpus and metacarpals continues well inside the shirt cuff.
-  const palm = new Profile([...PALM_RINGS, [0.005, 0.019, -0.027, 0.027],
-    [0.025, 0.021, -0.027, 0.026], [0.063, 0.024, -0.029, 0.029]], 2.15);
+  const wristRings: readonly Ring[] = fittedWrist
+    ? [[-0.003, 0.012, -0.017, 0.017], [0.008, 0.009, -0.013, 0.013], [0.019, 0.004, -0.006, 0.006]]
+    : [[0.005, 0.019, -0.027, 0.027], [0.025, 0.021, -0.027, 0.026], [0.063, 0.024, -0.029, 0.029]];
+  const wristEnd = fittedWrist ? 0.019 : 0.063;
+  const palm = new Profile([...PALM_RINGS, ...wristRings], 2.15);
   batch.add(m.skin, loft((u, v) => {
-    const p = palm.point(u * 2 * Math.PI, lerp(-0.097, 0.063, v ** 1.45));
+    if (fittedWrist && v === 1) return new THREE.Vector3(0, wristEnd, 0);
+    const p = palm.point(u * 2 * Math.PI, lerp(-0.097, wristEnd, v ** 1.45));
     p.x += inward * 0.004 * bump(p.y + 0.041, 0.022) * bump(p.z - 0.022, 0.019);
     return p;
   }, 22, 20), tone);
@@ -70,8 +75,9 @@ function buildHand(m: RigMaterials, look: CharacterLook, scale: number, side: nu
   for (const { y, z, length, curl, girth, splay } of FINGERS) {
     const p = new THREE.Vector3(0, y, z);
     const joints = [p.clone()];
+    const fingerCurl = grip ? 2.6 : curl;
     for (const [share, bend] of [[0.42, 0.14], [0.33, 0.48], [0.25, 0.79]]) {
-      const angle = bend * curl;
+      const angle = bend * fingerCurl;
       p.x += inward * Math.sin(angle) * length * share;
       p.y -= Math.cos(angle) * length * share;
       p.z += share * splay;
@@ -81,28 +87,33 @@ function buildHand(m: RigMaterials, look: CharacterLook, scale: number, side: nu
     const cap = rounded(1, 0.14);
     batch.add(m.skin, taperedTube(joints, 15, 8, t =>
       radius * cap(t) * (1 - 0.22 * t + 0.055 * bump(t - 0.43, 0.07))), tone);
-    const angle = 0.79 * curl;
+    const angle = 0.79 * fingerCurl;
     const back = new THREE.Vector3(side * Math.cos(angle), -Math.sin(angle), 0);
     const seat = p.clone().lerp(joints[2], 0.5).addScaledVector(back, radius * 0.75);
     batch.add(m.skin, ellipsoid(0.0013, 0.0054, 0.0045 * girth, 0, 0, 0, 10)
       .rotateZ(inward * angle).translate(seat.x, seat.y, seat.z), nail);
   }
 
-  const thumb = [[0.002, -0.018, 0.022], [0.007, -0.043, 0.042], [0.013, -0.068, 0.051], [0.019, -0.092, 0.05]]
+  const thumbPath = grip
+    ? [[0.002, -0.018, 0.022], [0.015, -0.045, 0.042], [0.033, -0.063, 0.047], [0.045, -0.073, 0.036]]
+    : [[0.002, -0.018, 0.022], [0.007, -0.043, 0.042], [0.013, -0.068, 0.051], [0.019, -0.092, 0.05]];
+  const thumb = thumbPath
     .map(([x, y, z]) => new THREE.Vector3(inward * x, y, z));
   const thumbShape = rounded(1, 0.1);
   batch.add(m.skin, taperedTube(thumb, 16, 9, (t) => 0.0108 * (1 - 0.15 * t) * thumbShape(t)), skin);
   batch.add(m.skin, ellipsoid(0.0016, 0.006, 0.005, 0, 0, 0, 10)
-    .rotateZ(inward * 0.24).translate(inward * 0.0084, -0.081, 0.051), nail);
+    .rotateZ(inward * 0.24).translate(inward * (grip ? 0.036 : 0.0084),
+      grip ? -0.066 : -0.081, grip ? 0.046 : 0.051), nail);
   batch.flush(hand);
   hand.scale.setScalar(scale);
   return hand;
 }
 
 export function buildArm(
-  parent: THREE.Object3D, m: RigMaterials, look: CharacterLook, body: BodyShape, side: number, rest: ArmPose,
+  parent: THREE.Object3D, m: RigMaterials, look: CharacterLook, body: BodyShape, side: number, rest: ArmPose, examHand?: 'grip' | 'inspect',
 ): ArmParts {
   const { sleeve, cuff } = jacketColors(look);
+  const scrubs = look.role === 'nurse';
   const girth = body.armGirth;
   const shoulder = new THREE.Group();
   shoulder.position.set(side * body.shoulder.x, body.shoulder.y, -0.006);
@@ -110,15 +121,33 @@ export function buildArm(
   elbow.position.y = -UPPER_ARM;
   elbow.rotation.order = 'YXZ';
   const lower = new SculptBatch();
-  const cuffBand = limb([[-0.247, 0.037], [-0.241, 0.0385], [-0.205, 0.039], [-0.2, 0.0372]], girth);
+  // Room 302 uses a deeper wrist bend, so leave space beneath the coat and shirt cuffs.
+  const clearance = examHand ? 0.011 : 0;
+  const cuffBand = limb([
+    [-0.247, 0.037 + clearance], [-0.241, 0.0385 + clearance],
+    [-0.205, 0.039 + clearance * 0.6], [-0.2, 0.0372 + clearance * 0.6],
+  ], girth);
   lower.add(m.cloth, loftProfile(cuffBand, -0.247, -0.2, 28, 6), cuff);
   if (look.top !== 'scrubs') {
-    const shirtCuff = limb([[-0.258, 0.03], [-0.22, 0.032]], girth);
+    const shirtCuff = limb([[-0.258, 0.03 + clearance * 1.6], [-0.22, 0.032 + clearance]], girth);
     lower.add(m.cloth, loftProfile(shirtCuff, -0.258, -0.22, 24, 2), new THREE.Color(look.topColor));
   }
   lower.flush(elbow);
 
-  const hand = buildHand(m, look, body.handScale, side);
+  const hand = buildHand(m, look, body.handScale, side, false, Boolean(examHand));
+  let setExamGrip: ArmParts['setExamGrip'];
+  if (examHand === 'grip') {
+    const relaxed = [...hand.children];
+    const closed = buildHand(m, look, body.handScale, side, true, true);
+    closed.scale.setScalar(1);
+    closed.visible = false;
+    hand.add(closed);
+    setExamGrip = (active) => {
+      if (closed.visible === active) return;
+      closed.visible = active;
+      for (const part of relaxed) part.visible = !active;
+    };
+  }
   hand.position.y = -FOREARM;
   elbow.add(hand);
   shoulder.add(elbow);
@@ -130,19 +159,19 @@ export function buildArm(
   shoulder.add(upperBone);
   elbow.add(lowerBone);
   const sleeveProfile = limb([
-    [-0.236, 0.035], [-0.18, 0.038], [-0.09, 0.045], [0, 0.046], [0.11, 0.05],
+    [-0.236, 0.035 + clearance], [-0.18, 0.038], [-0.09, 0.045], [0, 0.046], [0.11, 0.05],
     [0.195, 0.056], [0.252, 0.059], [0.283, 0.056], [0.308, 0.046], [0.327, 0.029], [0.341, 0.002],
   ], girth);
   const shell = loft((u, v) => {
     const y = lerp(-0.236, 0.341, 1 - (1 - v) ** 1.25);
     const p = sleeveProfile.point(2 * Math.PI * u, y);
-    p.x -= side * (0.013 * smoothstep(y, 0.17, 0.28) + 0.042 * smoothstep(y, 0.26, 0.35));
+    if (!scrubs) p.x -= side * (0.013 * smoothstep(y, 0.17, 0.28) + 0.042 * smoothstep(y, 0.26, 0.35));
     p.y -= UPPER_ARM;
     return p;
   }, 26, 36);
   const vertices = shell.getAttribute('position');
   const normals = shell.getAttribute('normal');
-  const jacket = createJacket(look, body).surface;
+  const garment = createJacket(look, body).surface;
   const orientation = new THREE.Quaternion().setFromEuler(new THREE.Euler(rest[0], 0, side * rest[1]));
   const inverse = orientation.clone().invert();
   const weights: number[] = [];
@@ -151,16 +180,16 @@ export function buildArm(
   for (let i = 0; i < vertices.count; i += 1) {
     // Match the coat normal where the moving sleeve enters the shoulder yoke.
     // Evaluate once in the arm's own neutral pose.
-    if (vertices.getY(i) > -0.115) {
+    if (!scrubs && vertices.getY(i) > -0.115) {
       const p = new THREE.Vector3().fromBufferAttribute(vertices, i).applyQuaternion(orientation).add(shoulder.position);
-      const half = jacket.point(Math.PI / 2, p.y).x;
-      const front = jacket.point(0, p.y).z;
-      const back = jacket.point(Math.PI, p.y).z;
+      const half = garment.point(Math.PI / 2, p.y).x;
+      const front = garment.point(0, p.y).z;
+      const back = garment.point(Math.PI, p.y).z;
       const nx = p.x / half;
       const nz = (2 * p.z - front - back) / (front - back);
       const angle = Math.atan2(Math.sign(nx) * Math.abs(nx) ** 1.175, Math.sign(nz) * Math.abs(nz) ** 1.175);
-      const target = jacket.normal(angle, p.y);
-      const distance = p.sub(jacket.point(angle, p.y)).dot(target);
+      const target = garment.normal(angle, p.y);
+      const distance = p.sub(garment.point(angle, p.y)).dot(target);
       const blend = (1 - smoothstep(distance, 0, 0.025)) * smoothstep(vertices.getY(i), -0.115, -0.025);
       const normal = new THREE.Vector3().fromBufferAttribute(normals, i)
         .lerp(target.applyQuaternion(inverse), blend).normalize();
@@ -175,12 +204,20 @@ export function buildArm(
   shell.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
   shell.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   const mesh = new THREE.SkinnedMesh(shell, m.cloth);
-  mesh.bind(new THREE.Skeleton([upperBone, lowerBone], [
-    new THREE.Matrix4(), new THREE.Matrix4().makeTranslation(0, UPPER_ARM, 0),
-  ]), new THREE.Matrix4());
+  const joints = [upperBone, lowerBone];
+  const inverses = [new THREE.Matrix4(), new THREE.Matrix4().makeTranslation(0, UPPER_ARM, 0)];
+  if (scrubs) {
+    // The rounded yoke overlaps the torso and sleeve at every arm rotation.
+    // Keep it on the chest so forearm twists cannot collapse the shoulder.
+    const yoke = new SculptBatch();
+    yoke.add(m.cloth, ellipsoid(0.071, 0.064, 0.064,
+      shoulder.position.x - side * 0.017, shoulder.position.y - 0.003, shoulder.position.z), sleeve);
+    yoke.flush(parent);
+  }
+  mesh.bind(new THREE.Skeleton(joints, inverses), new THREE.Matrix4());
   mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, -0.21, 0), 0.43);
   mesh.castShadow = true;
   shoulder.add(mesh);
   parent.add(shoulder);
-  return { side, shoulder, elbow, hand, rest };
+  return { side, shoulder, elbow, hand, rest, setExamGrip };
 }

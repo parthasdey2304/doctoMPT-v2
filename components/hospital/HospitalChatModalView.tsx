@@ -6,6 +6,7 @@ import {
   Camera,
   CameraOff,
   CheckCircle2,
+  FlaskConical,
   Loader2,
   Mic,
   MicOff,
@@ -64,6 +65,7 @@ interface HospitalChatModalViewProps {
   onConfirmDraftGeneration: () => void;
   onDismissDraftConfirmation: () => void;
   onOpenOcrModal: () => void;
+  onOpenSpecimen?: () => void;
   isGeneratingRx: boolean;
   rxStatus: string | null;
   rxError: string | null;
@@ -102,6 +104,7 @@ export function HospitalChatModalView({
   onConfirmDraftGeneration,
   onDismissDraftConfirmation,
   onOpenOcrModal,
+  onOpenSpecimen,
   isGeneratingRx,
   rxStatus,
   rxError,
@@ -318,6 +321,17 @@ export function HospitalChatModalView({
                 </button>
               </div>
             </div>
+
+            {onOpenSpecimen && (
+              <button
+                type="button"
+                onClick={onOpenSpecimen}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 px-2.5 py-1 text-xs font-semibold hover:bg-slate-100 dark:border-neutral-700 dark:hover:bg-neutral-800"
+              >
+                <FlaskConical className="size-3.5" aria-hidden />
+                Sample collection
+              </button>
+            )}
 
             {(patientIntake.name || patientIntake.symptoms) && (
               <div className="rounded-xl bg-teal-50 dark:bg-teal-500/10 border border-teal-200/70 dark:border-teal-500/30 px-3 py-2 text-[11px] text-teal-900 dark:text-teal-200 space-y-0.5">

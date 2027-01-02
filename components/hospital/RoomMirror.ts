@@ -33,15 +33,14 @@ export class RoomMirror {
       const body = this.player;
       if (!body) return;
       const visible = body.root.visible;
-      const scale = body.head.scale.x;
+      const headVisible = body.head.visible;
       body.root.visible = true;
-      body.head.scale.setScalar(1);
+      body.head.visible = true;
       try {
         reflect(...args);
       } finally {
         body.root.visible = visible;
-        body.head.scale.setScalar(scale);
-        body.head.updateMatrixWorld(true);
+        body.head.visible = headVisible;
       }
     };
   }

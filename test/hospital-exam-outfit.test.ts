@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import * as THREE from 'three';
-import { EXAM_HOOKS, examView, fitExamShorts, seatGynPatient } from '../components/hospital/gynecology-chair';
+import { EXAM_HOOKS, examView, fitExamShorts, GYN_SHORTS_COLOR, seatGynPatient } from '../components/hospital/gynecology-chair';
 import { FIRST_FLOOR_Y, ROOMS, SEAT_SPOTS } from '../components/hospital/hospital-layout';
 import { VisitorBody } from '../components/hospital/VisitorBodyRig';
 
@@ -21,10 +21,10 @@ test('both Room 302 hooks place the trousers on the first floor and release them
     expect(trousers.position.y).toBeGreaterThan(FIRST_FLOOR_Y);
     expect(body.pelvis.getObjectByName('adult-exam-model')).toBeUndefined();
     const variant = hook === hooks[0];
-    outfit.setExamVisible(true, variant);
+    outfit.setExamPose('exam', variant);
     const model = body.pelvis.getObjectByName('adult-exam-model')!;
     expect(model.getObjectByName(variant ? 'glans' : 'foreskin')).toBeDefined();
-    outfit.setExamVisible(false, variant);
+    outfit.setExamPose('covered', variant);
     expect(model.visible).toBe(false);
     outfit.restore();
     expect(model.parent).toBeNull();
@@ -40,8 +40,8 @@ test('Room 103 player outfit and visitor outfit remain independent', () => {
   const hook = EXAM_HOOKS.find(h => h.room === '103' && h.player);
   const visitorOutfit = fitExamShorts(visitor, colors.skin, scene, 0);
   const outfit = fitExamShorts(player, colors.skin, scene, 0, 'female', hook);
-  visitorOutfit.setExamVisible(true, false);
-  outfit.setExamVisible(true, false);
+  visitorOutfit.setExamPose('exam', false);
+  outfit.setExamPose('exam', false);
   expect(visitor.pelvis.getObjectByName('adult-exam-model')).toBeUndefined();
   expect(player.pelvis.getObjectByName('vestibule')).toBeDefined();
   expect(player.portraitHead?.parent).toBe(player.head);
@@ -78,6 +78,37 @@ test('seated thighs rest on the cushion in both outfits', () => {
   }
 });
 
+test('looking back at either headrest keeps the attached face in frame', () => {
+  for (const gender of ['female', 'male'] as const) {
+    for (const code of ['103', '302']) {
+      const room = ROOMS.find(r => r.code === code)!;
+      const seat = SEAT_SPOTS.find(s => s.kind === 'bed' && s.roomCode === code)!;
+      const body = new VisitorBody(gender, colors, false, 0, true);
+      if (code === '103') seatGynPatient(body, gender, room.floorY);
+      else {
+        body.root.position.set(room.couch.x, room.floorY + 0.81, room.couch.z + 0.8);
+        body.root.rotation.x = -Math.PI / 2;
+        body.plantFeet();
+      }
+      const camera = new THREE.PerspectiveCamera(64, 1.6, 0.08, 260);
+      const yaw = code === '103' ? Math.PI : 0;
+      const face = body.portraitHead!;
+      expect(face.parent).toBe(body.head);
+      for (const privateExam of [false, true]) {
+        const pitch = examView(seat, -1.15, camera.position, yaw, privateExam);
+        camera.rotation.set(pitch, yaw, 0, 'YXZ');
+        camera.updateMatrixWorld();
+        const crown = face.localToWorld(new THREE.Vector3(0, 0.24, 0)).project(camera);
+        const chin = face.localToWorld(new THREE.Vector3(0, 0.01, 0.08)).project(camera);
+        expect(crown.y).toBeLessThan(1);
+        expect(chin.y).toBeGreaterThan(-1);
+        expect(crown.y - chin.y).toBeGreaterThan(0.5);
+      }
+      body.dispose();
+    }
+  }
+});
+
 test('looking down in either private exam pose leaves both landmarks unobstructed', () => {
   for (const code of ['103', '302']) {
     const scene = new THREE.Scene();
@@ -94,12 +125,17 @@ test('looking down in either private exam pose leaves both landmarks unobstructe
       body.thighs.forEach((thigh, i) => { thigh.rotation.z = i ? 0.14 : -0.14; });
       body.plantFeet();
     }
-    outfit.setExamVisible(true, false);
+    const legs = body.root.children.find(child => child instanceof THREE.SkinnedMesh &&
+      Array.isArray(child.material)) as THREE.SkinnedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial[]>;
+    expect(legs.material[0].color.getHex()).toBe(GYN_SHORTS_COLOR);
+    outfit.setExamPose('exam', false);
+    expect(legs.material[0].color.getHex()).toBe(colors.skin);
     scene.updateMatrixWorld(true);
     const surface = body.pelvis.getObjectByName('vestibule') as THREE.Mesh;
     const camera = new THREE.PerspectiveCamera(64, 1, 0.08, 260);
-    const pitch = examView(seat, -1.15, camera.position);
-    camera.rotation.set(pitch, code === '103' ? 0 : Math.PI, 0, 'YXZ');
+    const yaw = code === '103' ? 0 : Math.PI;
+    const pitch = examView(seat, -1.15, camera.position, yaw, true);
+    camera.rotation.set(pitch, yaw, 0, 'YXZ');
     camera.updateMatrixWorld();
     for (const y of [0.009, -0.012]) {
       const ray = new THREE.Raycaster(surface.localToWorld(new THREE.Vector3(0, y, 0.1)),
@@ -109,8 +145,9 @@ test('looking down in either private exam pose leaves both landmarks unobstructe
       ray.set(camera.position, point.clone().sub(camera.position).normalize());
       expect(ray.intersectObject(body.root, true)[0].object === surface).toBe(true);
     }
-    outfit.setExamVisible(false, false);
+    outfit.setExamPose('covered', false);
     expect(surface.parent?.visible).toBe(false);
+    expect(legs.material[0].color.getHex()).toBe(GYN_SHORTS_COLOR);
     outfit.restore();
     body.dispose();
   }

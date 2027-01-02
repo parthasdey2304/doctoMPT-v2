@@ -104,7 +104,7 @@ export class StaffCast {
       return;
     }
     // `+facing` steps toward the interior of the room (in front of the bed), never into the back wall!
-    this.doctorRig(roomCode)?.setExamining(examining, bedPos, facing * 0.78);
+    this.doctorRig(roomCode)?.setExamining(examining, bedPos, facing * (roomCode === '302' ? 0.56 : 0.78));
   }
 
   /** `viewer` is the player camera; `busyTargets` redirects busy doctors to look & talk toward their dummy patient. */

@@ -108,6 +108,13 @@ export class RoomCurtain {
     return this.progress;
   }
 
+  /** Changing must start in privacy even if the nurse is across the room. */
+  closeForChanging(): void {
+    if (this.progress === 1) return;
+    this.progress = 1;
+    this.applyPose();
+  }
+
   /** World Z coordinate of the curtain's leading edge where the nurse grabs and slides it. */
   get leadingEdgeZ(): number {
     const eased = THREE.MathUtils.smootherstep(this.progress, 0, 1);

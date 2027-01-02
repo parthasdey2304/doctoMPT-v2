@@ -132,14 +132,17 @@ export function addFurniture(batch: StaticBatch, m: HospitalMaterials, items: re
 
 /** Upholstered four-leg chair used by patients in consultation rooms. */
 export function addVisitorChair(
-  batch: StaticBatch, m: HospitalMaterials, x: number, z: number, rotY: number,
+  batch: StaticBatch, m: HospitalMaterials, x: number, z: number, rotY: number, rise = 0,
 ): void {
   const box = localBoxes(batch, x, z, rotY);
-  box(m.fabricGrey, 0.48, 0.08, 0.46, 0, 0.42, 0, 0.03);
-  box(m.fabricGrey, 0.46, 0.42, 0.06, 0, 0.5, -0.22, 0.025);
+  box(m.fabricGrey, 0.48, 0.08, 0.46, 0, 0.42 + rise, 0, 0.03);
+  box(m.fabricGrey, 0.46, 0.42, 0.06, 0, 0.5 + rise, -0.22, 0.025);
   for (const lx of [-0.2, 0.2]) {
-    box(m.oakPlain, 0.035, 0.42, 0.035, lx, 0, 0.19);
-    box(m.oakPlain, 0.035, 0.5, 0.035, lx, 0, -0.2);
+    box(m.oakPlain, 0.035, 0.42 + rise, 0.035, lx, 0, 0.19);
+    box(m.oakPlain, 0.035, 0.5 + rise, 0.035, lx, 0, -0.2);
+  }
+  if (rise > 0) {
+    box(m.oakPlain, 0.41, rise, 0.29, 0, 0, 0.38, 0.016);
   }
 }
 

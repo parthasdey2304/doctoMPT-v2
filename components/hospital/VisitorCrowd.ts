@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import type { RoomCode } from './doctors-config';
 import { buildPlasticMedicineBag } from './build-pharmacy';
-import { fitExamShorts, GYN_STATION, seatGynPatient } from './gynecology-chair';
+import { EXAM_HOOKS, fitExamShorts, GYN_STATION, seatGynPatient, type ExamHook } from './gynecology-chair';
+import type { RoomCurtain } from './RoomCurtain';
 import {
   FIRST_FLOOR_FURNITURE, FIRST_FLOOR_Y, FURNITURE, ROOMS, SECOND_FLOOR_Y, STAIRCASE, STAIRCASE_2F,
   onStair2FFootprint, onStairFootprint, stair2FElevationAt, type HospitalRoom, type Vec2,
@@ -365,6 +366,7 @@ class Visitor implements Vec2 {
   private readonly skinColor: number;
   private gynTransfer?: ReturnType<typeof seatGynPatient>;
   private gynOutfit?: ReturnType<typeof fitExamShorts>;
+  private urologyOutfit?: ReturnType<typeof fitExamShorts>;
   private changeTime = 0;
   private readonly shadow: THREE.Mesh;
   private readonly genderScale: number;
@@ -566,6 +568,31 @@ class Visitor implements Vec2 {
 
   get seatedGynPatient() {
     return !this.isChild && this.mode === 'lying-exam' && this.examRoom?.code === '103' ? this.root : null;
+  }
+
+  get occupiedUrologyHook() {
+    return this.urologyOutfit?.station?.name;
+  }
+
+  /** Only a settled adult patient behind a closed curtain uses the private exam pose. */
+  syncExamPrivacy(curtains: ReadonlyMap<RoomCode, Pick<RoomCurtain, 'currentProgress'>>, playerHook?: ExamHook) {
+    if (this.isChild) return;
+    const room = this.mode === 'lying-exam' ? this.examRoom : null;
+    const screened = room && (curtains.get(room.code)?.currentProgress ?? 0) >= 0.99;
+    this.gynOutfit?.setExamPose(screened && room.code === '103' ? 'exam' : 'covered', false);
+    // Room 302 uses a flat bed and lacks the chair's separate changing sequence.
+    if (screened && room.code === '302') {
+      if (!this.urologyOutfit) {
+        const hook = EXAM_HOOKS.find(h => h.room === '302' && h.name !== playerHook?.name);
+        if (!hook) return;
+        this.urologyOutfit = fitExamShorts(this.body, this.skinColor, this.scene, room.floorY,
+          this.gender, { ...hook, player: false });
+        this.urologyOutfit.setExamPose('exam', false);
+      }
+    } else if (this.urologyOutfit) {
+      this.urologyOutfit.restore();
+      this.urologyOutfit = undefined;
+    }
   }
 
   get activeExamRoom(): RoomCode | null {
@@ -937,7 +964,7 @@ class Visitor implements Vec2 {
     // Turn to face the wall before reaching for the clips.
     if (this.changeTime < 0.55) return;
     const t = Math.min(1, (this.changeTime - 0.55) / 2.1);
-    this.gynOutfit ??= fitExamShorts(this.body, this.skinColor, this.scene, this.y);
+    this.gynOutfit ??= fitExamShorts(this.body, this.skinColor, this.scene, this.y, this.gender, EXAM_HOOKS[0]);
     this.gynOutfit.poseChange(dressing ? 1 - t : t);
     if (t < 1) return;
     if (dressing) {
@@ -1424,13 +1451,14 @@ class Visitor implements Vec2 {
     if (this.mode === 'lying-exam' || (this.mode === 'getting-up-from-bed' && this.getUpProgress === 0)) {
       if (!this.isChild && this.examRoom?.code === '103') {
         this.forearmCast.visible = false;
-        this.gynOutfit ??= fitExamShorts(this.body, this.skinColor, this.scene, this.examRoom.floorY);
+        this.gynOutfit ??= fitExamShorts(this.body, this.skinColor, this.scene, this.examRoom.floorY, this.gender, EXAM_HOOKS[0]);
         this.gynTransfer ??= seatGynPatient(this.body, this.gender, this.examRoom.floorY);
         this.shadow.visible = false;
         this.body.head.rotation.set(0.18, Math.sin(this.elapsed * 0.4 + this.phase) * 0.06, 0);
         return;
       }
-      this.forearmCast.visible = true;
+      const urology = !this.isChild && this.examRoom?.code === '302';
+      this.forearmCast.visible = !urology;
       this.root.rotation.order = 'XYZ';
       this.root.position.set(this.x, this.y, this.z);
       // Head rests cleanly ON TOP of the soft north pillow, face looking up at the ceiling.
@@ -1443,7 +1471,7 @@ class Visitor implements Vec2 {
       for (const i of [0, 1] as const) {
         const side = i === 0 ? -1 : 1;
         this.body.thighs[i].rotation.order = 'XYZ';
-        this.body.thighs[i].rotation.set(0, 0, 0);
+        this.body.thighs[i].rotation.set(0, 0, urology ? side * 0.14 : 0);
         this.body.shins[i].rotation.set(0, 0, 0);
         this.body.feet[i].rotation.set(0.25, 0, 0);
         this.body.arms[i].rotation.set(0, 0, side * 0.14);
@@ -1596,6 +1624,7 @@ class Visitor implements Vec2 {
   dispose(): void {
     if (this.seat && this.seat.occupant === this) this.seat.occupant = null;
     this.gynOutfit?.restore();
+    this.urologyOutfit?.restore();
     if (this.prescription) {
       this.prescription.geometry.dispose();
       this.prescription.material.map?.dispose();
