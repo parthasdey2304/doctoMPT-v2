@@ -41,8 +41,8 @@ const LOOKS: Look[] = [
   { gender: 'female', skin: 0xe6bea3, hair: 0x2b1a13, top: 0x2f8f83, bottom: 0x23303d, shoe: 0xd8d3ca, scale: 0.99, build: 'average', belly: 0 },
   // 3: boy walking with mom toward Pediatrics 102 (flat child body, light wheatish)
   { gender: 'male', skin: 0xd8a888, hair: 0x201714, top: 0x38bdf8, bottom: 0x1e3a8a, shoe: 0xf8fafc, scale: 0.62, build: 'slim', isChild: true },
-  // 4: female walking upstairs to 1F (tall, chubby build, rich deep brown / South Indian tone)
-  { gender: 'female', skin: 0x683e26, hair: 0x140e0c, top: 0xd98e3f, bottom: 0x7a3f55, shoe: 0x2b2326, scale: 1.04, build: 'chubby', belly: 0 },
+  // 4: male walking upstairs to 1F Urology (tall, chubby build, rich deep brown / South Indian tone)
+  { gender: 'male', skin: 0x683e26, hair: 0x140e0c, top: 0xd98e3f, bottom: 0x7a3f55, shoe: 0x2b2326, scale: 1.04, build: 'chubby', belly: 0 },
   // 5: female descending from 1F (short, slim, fair ivory skin)
   { gender: 'female', skin: 0xefd0ba, hair: 0x4b2e1f, top: 0x8a6fb0, bottom: 0x2e2b3a, shoe: 0x4a4450, scale: 0.94, build: 'slim', belly: 0 },
   // 6: lobby sofa mom (average-tall, chubby, medium brown / wheatish)
@@ -779,7 +779,22 @@ class Visitor implements Vec2 {
       }
     }
 
-    const freeDoctorRooms = freeSeats.filter((s) => s.kind === 'doctor' && s.loungeNode !== here.id);
+    const isAdultMale = this.gender === 'male' && !this.isChild;
+    // Adult male visitors prioritize Urology (Room 302) whenever it is open.
+    if (isAdultMale && isRoomFree('302') && here.id !== 'door-302' && Math.random() < 0.7) {
+      const toUrology = findRoute(this.node, 'door-302');
+      if (toUrology.length > 0) {
+        this.route = toUrology;
+        return;
+      }
+    }
+
+    const freeDoctorRooms = freeSeats.filter(
+      (s) =>
+        s.kind === 'doctor' &&
+        s.loungeNode !== here.id &&
+        (s.roomCode !== '302' || isAdultMale || Math.random() < 0.12),
+    );
     if (here.role !== 'outside' && freeDoctorRooms.length > 0 && Math.random() < 0.58) {
       const pick = freeDoctorRooms[Math.floor(Math.random() * freeDoctorRooms.length)];
       this.route = findRoute(this.node, pick.loungeNode);
@@ -800,7 +815,7 @@ class Visitor implements Vec2 {
       const upperTargets = (['door-301', 'door-302', '1f-landing'] as const).filter(
         (id) =>
           !(id === 'door-301' && !isRoomFree('301')) &&
-          !(id === 'door-302' && !isRoomFree('302')),
+          !(id === 'door-302' && (!isRoomFree('302') || !isAdultMale)),
       );
       if (upperTargets.length > 0) {
         this.route = findRoute(this.node, upperTargets[Math.floor(Math.random() * upperTargets.length)]);
@@ -817,7 +832,8 @@ class Visitor implements Vec2 {
           w.role !== 'transit' &&
           w.role !== 'stair' &&
           w.id !== here.id &&
-          !(w.id.startsWith('door-') && !isRoomFree(w.id.slice(5) as RoomCode)),
+          !(w.id.startsWith('door-') && !isRoomFree(w.id.slice(5) as RoomCode)) &&
+          !(w.id === 'door-302' && !isAdultMale),
     );
     if (goals.length === 0) return;
     this.route = findRoute(this.node, goals[Math.floor(Math.random() * goals.length)].id);
