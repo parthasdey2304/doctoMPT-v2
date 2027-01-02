@@ -13,6 +13,7 @@ import {
   getSimulatedGreeting,
 } from '@/lib/constants';
 import { formatErrorMessage } from '@/lib/error-utils';
+import { requestLiveToken } from '@/lib/request-live-token';
 import type {
   Citation,
   ClinicalDraft,
@@ -442,10 +443,7 @@ export function useGeminiLive({
         headers['x-gemini-api-key'] = customApiKey.trim();
       }
 
-      const res = await fetch('/api/live-token', {
-        method: 'POST',
-        headers,
-      });
+      const res = await requestLiveToken(headers);
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

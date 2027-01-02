@@ -7,6 +7,7 @@ import {
   buildSystemInstructionWithLanguage,
 } from '@/lib/constants';
 import { buildChatReconnectContext } from '@/lib/patient-memory';
+import { requestLiveToken } from '@/lib/request-live-token';
 import type { PatientContext } from '@/lib/schemas/clinical-core';
 import type { PrescriptionData } from '@/types/consultation';
 import { LIVE_DOCTOR_SYSTEM_AWARENESS, type LiveDoctorMessage } from './types';
@@ -123,7 +124,7 @@ export function useSessionResumption(customApiKey: string) {
     const keySnapshot = customApiKey.trim();
     const headers: Record<string, string> = {};
     if (keySnapshot) headers['x-gemini-api-key'] = keySnapshot;
-    const res = await fetch('/api/live-token', { method: 'POST', headers });
+    const res = await requestLiveToken(headers);
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || 'Failed to obtain Gemini Live token.');
