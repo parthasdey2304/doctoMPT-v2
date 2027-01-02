@@ -1,11 +1,13 @@
 /**
  * Sculpted boy/girl base bodies for the visitor crowd. Each gender is sculpted once and cached;
  * every visitor reuses those geometries with their own colours and a small skeleton, so shoulders,
- * elbows, hips and knees bend as one continuous surface. Faces are deliberately left featureless.
+ * elbows, hips and knees bend as one continuous surface. The player uses an articulated face for close-up reflections.
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { BODY_SHAPES, SCULPT_HEIGHT } from './DoctorBodyProfiles';
+import { buildHead, LID_OPEN, LID_SHUT, type HeadParts } from './rig-head';
+import { createRigMaterials } from './rig-materials';
+import { BODY_SHAPES, CHARACTER_LOOKS, SCULPT_HEIGHT } from './DoctorBodyProfiles';
 import {
   Profile, bump, curveAt, ellipsoid, lerp, loft, loftProfile, rounded, smoothstep, taperedTube, type Ring,
 } from './rig-sculpt';
@@ -88,7 +90,7 @@ class BodyBatch {
 
   bake(scale: number): Record<VisitorSlot, THREE.BufferGeometry> {
     const bakeSlot = (slot: VisitorSlot) => mergeGeometries(this.parts[slot]).scale(scale, scale, scale);
-    return { skin: bakeSlot('skin'), hair: bakeSlot('hair'), top: bakeSlot('top'), bottom: bakeSlot('bottom'), shoe: bakeSlot('shoe') };
+    return { skin: bakeSlot('skin'), hair: this.parts.hair.length ? bakeSlot('hair') : new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3)), top: bakeSlot('top'), bottom: bakeSlot('bottom'), shoe: bakeSlot('shoe') };
   }
 }
 
@@ -120,7 +122,7 @@ function trunkRings(gender: VisitorGender): Ring[] {
   ];
 }
 
-type TemplateKey = VisitorGender | 'boy' | 'girl';
+type TemplateKey = VisitorGender | 'boy' | 'girl' | `player-${VisitorGender}`;
 
 function trunkProfile(gender: VisitorGender, isChild = false): Profile {
   const bust = isChild || gender === 'male' ? 0 : BODY_SHAPES[gender].bust;
@@ -384,10 +386,10 @@ function armMatrix(gender: VisitorGender, side: number): THREE.Matrix4 {
   return new THREE.Matrix4().makeRotationZ(side * armTilt).setPosition(side * (shoulder.x + shoulderOut), shoulder.y, -0.006);
 }
 
-function addLegs(batch: BodyBatch, gender: VisitorGender): void {
+function addLegs(batch: BodyBatch, gender: VisitorGender, player: boolean): void {
   const { legX } = BODY_SHAPES[gender];
   const cuffY = CUFF_RINGS[0][0];
-  batch.add('bottom', trousers(gender, VISITOR_BUILDS[gender].hem + 0.055), (x, y, z) => {
+  batch.add('bottom', trousers(gender, VISITOR_BUILDS[gender].hem + 0.055, player), (x, y, z) => {
     const index = x < 0 ? 0 : 1;
     if (y < 0.58) return [SHIN + index, THIGH + index, smoothstep(y, KNEE_Y - 0.065, KNEE_Y + 0.065)];
     const front = smoothstep(z, -0.08, 0.09);
@@ -421,8 +423,8 @@ interface Template {
 
 const templates = new Map<TemplateKey, Template>();
 
-function visitorTemplate(gender: VisitorGender, isChild = false): Template {
-  const key: TemplateKey = isChild ? (gender === 'female' ? 'girl' : 'boy') : gender;
+function visitorTemplate(gender: VisitorGender, isChild: boolean, player: boolean): Template {
+  const key: TemplateKey = player ? `player-${gender}` : isChild ? (gender === 'female' ? 'girl' : 'boy') : gender;
   const cached = templates.get(key);
   if (cached) return cached;
   // Children use the neutral straight/flat-chested torso & hips (zero bust, zero adult curves)
@@ -432,8 +434,8 @@ function visitorTemplate(gender: VisitorGender, isChild = false): Template {
   const trunk = trunkProfile(bodyGender, isChild);
   const joins = [new ShoulderJoin(bodyGender, SIDES[0], trunk), new ShoulderJoin(bodyGender, SIDES[1], trunk)] as const;
   addTrunk(batch, bodyGender, trunk, joins);
-  addHead(batch, gender);
-  addLegs(batch, bodyGender);
+  if (!player) addHead(batch, gender);
+  addLegs(batch, bodyGender, player && !isChild);
   SIDES.forEach((side, index) => addArm(batch, bodyGender, side, index, joins[index]));
 
   const scale = VISITOR_BUILDS[bodyGender].height / SCULPT_HEIGHT;
@@ -473,8 +475,11 @@ export class VisitorBody {
   private readonly scale: number;
   private readonly shoeScale: number;
 
-  constructor(gender: VisitorGender, colors: VisitorColors, isChild = false, belly = 0) {
-    const { geometries, joints, scale } = visitorTemplate(gender, isChild);
+  private readonly playerHead?: HeadParts;
+  private blinkTime = 0;
+
+  constructor(gender: VisitorGender, colors: VisitorColors, isChild = false, belly = 0, player = false) {
+    const { geometries, joints, scale } = visitorTemplate(gender, isChild, player);
     const bodyGender: VisitorGender = isChild ? 'male' : gender;
     const bones = joints.map(() => new THREE.Bone());
     bones.forEach((bone, i) => {
@@ -528,12 +533,36 @@ export class VisitorBody {
       }
       const material = new THREE.MeshStandardMaterial({ color: colors[slot], roughness: ROUGHNESS[slot], vertexColors: true });
       const mesh = new THREE.SkinnedMesh(geom, material);
+      // Preserve the wardrobe slot order even when the articulated head owns the hair.
+      mesh.visible = !(player && slot === 'hair');
       mesh.bind(skeleton, new THREE.Matrix4());
       // Fixed bounds: a walking pose never leaves this sphere, so no per-vertex bounds are needed.
       mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.88, 0), 1.15);
       this.root.add(mesh);
       return material;
     });
+
+    this.materials[0].addEventListener('dispose', () => skeleton.dispose());
+    if (player) {
+      const materials = createRigMaterials();
+      const female = gender === 'female';
+      const base = CHARACTER_LOOKS[female ? '303' : '101'];
+      this.playerHead = buildHead({
+        ...base,
+        skin: '#' + new THREE.Color(colors.skin).getHexString(),
+        hair: '#' + new THREE.Color(colors.hair).getHexString(),
+      }, materials);
+      const { group } = this.playerHead;
+      group.scale.setScalar(scale);
+      // The visitor neck pivot sits 10 mm behind the sculpt origin.
+      group.position.z = 0.014 * scale;
+      this.head.add(group);
+      this.extraMaterials.push(...Object.values(materials));
+      group.traverse(part => {
+        if (part instanceof THREE.Mesh) this.extraGeometries.push(part.geometry);
+      });
+      return;
+    }
 
     // Natural eyes, irises, pupils, eyebrows, and lips sitting cleanly ON the sculpted head surface (never sunken inside!).
     const { nose, brow: browStrength } = VISITOR_BUILDS[bodyGender];
@@ -593,9 +622,31 @@ export class VisitorBody {
     lowerLip.position.set(0, 1.585 - headPivotY, mouthZ - 0.0005);
     faceGroup.add(upperLip, lowerLip);
     this.head.add(faceGroup);
+  }
 
-    // Also releases the bone texture when a scene teardown only disposes materials.
-    this.materials[0].addEventListener('dispose', () => skeleton.dispose());
+  get portraitHead() {
+    return this.playerHead?.group;
+  }
+
+  updateReflectionFace(dt: number): void {
+    if (!this.playerHead) return;
+    this.blinkTime = (this.blinkTime + dt) % 4.3;
+    const blink = 1 - THREE.MathUtils.smoothstep(Math.abs(this.blinkTime - 3.7), 0, 0.105);
+    for (const lid of this.playerHead.upperLids) {
+      lid.rotation.x = THREE.MathUtils.lerp(LID_OPEN, LID_SHUT, blink);
+    }
+  }
+
+  /** The seated hip joint is above the underside of the bent thighs. */
+  sitOnCushion(top: number): void {
+    const bend = Math.PI / 2 - 0.16;
+    for (const i of [0, 1] as const) {
+      this.thighs[i].rotation.set(-bend, 0, 0, 'XYZ');
+      this.shins[i].rotation.set(bend, 0, 0);
+      this.feet[i].rotation.set(0.32, 0, 0);
+    }
+    // Both player builds extend 197–200 mm below the pivot in this pose.
+    this.pelvis.position.y = top + 0.203;
   }
 
   /** Raises or lowers the pelvis so the lowest sole of the current leg pose rests exactly on the floor. */

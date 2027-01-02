@@ -1,89 +1,85 @@
 import { describe, expect, test } from 'bun:test';
-import { shouldAutoTriggerRx } from '../lib/constants';
+import {
+  REQUEST_DRAFT_SUMMARY_TOOL,
+  canExecuteConfirmedDraft,
+  createDraftConfirmationState,
+  dispatchLiveToolCalls,
+  sanitizeDoctorTranscript,
+} from '../hooks/live-doctor/toolDispatcher';
+import type { PendingDraftConfirmation } from '../hooks/live-doctor/types';
 
-describe('shouldAutoTriggerRx strict confirmation gating', () => {
-  test('does NOT trigger on Screenshot 1: "No, it\'s okay." after symptom wrap-up mentioning prescription', () => {
-    expect(
-      shouldAutoTriggerRx([
-        {
-          role: 'doctor',
-          text: "Chunki chot ko 15 din ho gaye hain, main aapke prescription mein ek Complete Blood Count aur wound site culture test add kar raha hoon. Do you have any other symptoms or health issues you'd like to discuss?",
-        },
-        { role: 'patient', text: "No, it's okay." },
-      ])
-    ).toBe(false);
+describe('Explicit Draft Summary Confirmation Gating (Replaces Regex Auto-Rx)', () => {
+  test('REQUEST_DRAFT_SUMMARY_TOOL prompts explicit UI confirmation instead of auto-generating Rx', () => {
+    expect(REQUEST_DRAFT_SUMMARY_TOOL.name).toBe('request_draft_summary');
   });
 
-  test('does NOT trigger when doctor only asks to prepare prescription', () => {
-    expect(
-      shouldAutoTriggerRx([
-        {
-          role: 'doctor',
-          text: "Chunki chot ko 15 din ho gaye hain, main aapke prescription mein ek Complete Blood Count add kar raha hoon. Do you have any other symptoms or health issues you'd like to discuss?",
-        },
-        { role: 'patient', text: "No, it's okay." },
-        {
-          role: 'doctor',
-          text: 'Perfect. Would you like me to prepare your medical prescription now?',
-        },
-      ])
-    ).toBe(false);
+  test('canExecuteConfirmedDraft strictly blocks execution until pending confirmation AND explicit user click', () => {
+    expect(canExecuteConfirmedDraft(null, false)).toBe(false);
+    expect(canExecuteConfirmedDraft(null, true)).toBe(false);
+
+    const pending = createDraftConfirmationState('Patient confirmed readiness', 'tool');
+    expect(pending.source).toBe('tool');
+    expect(pending.reason).toBe('Patient confirmed readiness');
+
+    // Tool call alone MUST NOT fire draft generation
+    expect(canExecuteConfirmedDraft(pending, false)).toBe(false);
+
+    // Only explicit user UI click confirms and unlocks draft generation
+    expect(canExecuteConfirmedDraft(pending, true)).toBe(true);
   });
 
-  test('does NOT trigger when patient declines the prescription offer', () => {
-    const base = [
+  test('dispatchLiveToolCalls routes request_draft_summary and generate_prescription to pendingDraftConfirmation', () => {
+    const toolResponses: Array<Record<string, unknown>> = [];
+    const requested: PendingDraftConfirmation[] = [];
+
+    dispatchLiveToolCalls(
+      [
+        {
+          id: 'call-1',
+          name: 'request_draft_summary',
+          args: { reason: 'Patient finished describing fever symptoms' },
+        },
+        {
+          id: 'call-2',
+          name: 'generate_prescription',
+          args: { reason: 'Legacy alias routed to UI confirmation' },
+        },
+      ],
       {
-        role: 'doctor' as const,
-        text: 'Would you like me to prepare your medical prescription now?',
-      },
-    ];
-    expect(shouldAutoTriggerRx([...base, { role: 'patient', text: "No, it's okay." }])).toBe(false);
-    expect(shouldAutoTriggerRx([...base, { role: 'patient', text: 'Not yet, wait.' }])).toBe(false);
-    expect(shouldAutoTriggerRx([...base, { role: 'patient', text: 'No thanks, skip it.' }])).toBe(false);
-    expect(shouldAutoTriggerRx([...base, { role: 'patient', text: 'Nahi abhi nahi.' }])).toBe(false);
-    expect(shouldAutoTriggerRx([...base, { role: 'patient', text: "Don't generate my prescription." }])).toBe(false);
+        sessionRef: {
+          current: {
+            sendToolResponse: (payload: Record<string, unknown>) => {
+              toolResponses.push(payload);
+            },
+          },
+        },
+        patientIdRef: { current: 'pat_demo_1' },
+        patientNameRef: { current: 'Demo Patient' },
+        patientAgeRef: { current: '30' },
+        setPatientName: () => {},
+        setPatientAge: () => {},
+        setLoadedHistorySummary: () => {},
+        loadedHistorySummaryRef: { current: '' },
+        takeClinicalSnapshotRef: {
+          current: () => ({ ok: false, reason: 'camera_off' }),
+        },
+        onDraftRequested: (pending) => {
+          requested.push(pending);
+        },
+        onCustomToolCallRef: { current: undefined },
+      }
+    );
+
+    expect(toolResponses.length).toBe(1);
+    const responses = (toolResponses[0] as { functionResponses: Array<{ response: { status: string } }> })
+      .functionResponses;
+    expect(responses.length).toBe(2);
+    expect(responses[0].response.status).toBe('awaiting_ui_confirmation');
+    expect(responses[1].response.status).toBe('awaiting_ui_confirmation');
   });
 
-  test('DOES trigger when patient explicitly says yes to prescription offer', () => {
-    const base = [
-      {
-        role: 'doctor' as const,
-        text: 'Would you like me to prepare your medical prescription now?',
-      },
-    ];
-    expect(shouldAutoTriggerRx([...base, { role: 'patient', text: 'Yes, please.' }])).toBe(true);
-    expect(shouldAutoTriggerRx([...base, { role: 'patient', text: 'Haan, bana do.' }])).toBe(true);
-    expect(shouldAutoTriggerRx([...base, { role: 'patient', text: 'Sure, go ahead.' }])).toBe(true);
-    expect(shouldAutoTriggerRx([...base, { role: 'patient', text: 'Okay please.' }])).toBe(true);
-    expect(shouldAutoTriggerRx([...base, { role: 'patient', text: 'হ্যাঁ, বানিয়ে দিন' }])).toBe(true);
-  });
-
-  test('DOES trigger when patient directly requests prescription', () => {
-    const doc = { role: 'doctor' as const, text: 'How long have you had the fever?' };
-    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'Please generate my medical prescription.' }])).toBe(true);
-    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'Can you make me a prescription?' }])).toBe(true);
-    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'I want my prescription please.' }])).toBe(true);
-    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'Prescription bana do.' }])).toBe(true);
-    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'No other symptoms, please make my prescription.' }])).toBe(true);
-    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: 'Presciption please.' }])).toBe(true);
-    expect(shouldAutoTriggerRx([doc, { role: 'patient', text: "No thanks, don't generate my prescription." }])).toBe(false);
-  });
-
-  test('Case 3 only triggers when patient previously confirmed and doctor is not asking a question', () => {
-    expect(
-      shouldAutoTriggerRx([
-        { role: 'doctor', text: 'Would you like me to prepare your medical prescription now?' },
-        { role: 'patient', text: 'No, not now.' },
-        { role: 'doctor', text: 'Certainly, I am preparing and downloading your medical prescription right now.' },
-      ])
-    ).toBe(false);
-
-    expect(
-      shouldAutoTriggerRx([
-        { role: 'doctor', text: 'Would you like me to prepare your medical prescription now?' },
-        { role: 'patient', text: 'Yes please.' },
-        { role: 'doctor', text: 'Certainly, I am preparing and downloading your medical prescription right now.' },
-      ])
-    ).toBe(true);
+  test('sanitizeDoctorTranscript strips leaked UI/tool JSON suffixes', () => {
+    const dirty = 'I have noted your symptoms. focusable": false}], "type": "Button"}';
+    expect(sanitizeDoctorTranscript(dirty)).toBe('I have noted your symptoms.');
   });
 });

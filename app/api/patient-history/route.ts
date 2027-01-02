@@ -1,87 +1,99 @@
+import { randomUUID } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import * as fs from 'fs';
-import * as path from 'path';
-import type { SavedConsultation } from '@/types/consultation';
-import { isFirebaseConfigured, listConsultationsFromFirestore } from '@/lib/firebase-db';
 import {
-  formatPatientHistoryForDoctor,
-  matchConsultationsByPatient,
-} from '@/lib/patient-memory';
+  AuthError,
+  assertPatientOwnership,
+  authErrorResponse,
+  requireAuthDynamic,
+} from '@/lib/auth';
+import {
+  ClinicalCoreClientError,
+  getPatientHistoryFromClinicalCore,
+} from '@/lib/clinical-core-client';
+import { emitClinicalSpan } from '@/lib/observability';
+import type { Encounter } from '@/lib/schemas/clinical-core';
 
-function loadLocalFallback(): SavedConsultation[] {
-  try {
-    const dbFile = path.join(process.cwd(), '.data', 'consultations.json');
-    if (!fs.existsSync(dbFile)) return [];
-    const content = fs.readFileSync(dbFile, 'utf8');
-    const parsed = JSON.parse(content || '[]');
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+function formatEncounterHistorySummary(encounters: Encounter[]): string {
+  if (!encounters.length) return '';
+  return encounters
+    .map((enc, idx) => {
+      const draft = enc.clinicalDraft;
+      const meds = (draft?.medications || [])
+        .map((m) => [m.brandName, m.dosage, m.frequency].filter(Boolean).join(' '))
+        .filter(Boolean)
+        .join('; ');
+      return [
+        `Visit #${idx + 1} (${enc.createdAt || 'Previous'}) — Channel: ${enc.channel}`,
+        `Chief Complaint: ${draft?.chiefComplaint || 'General Consultation'}`,
+        draft?.clinicalImpression ? `Impression: ${draft.clinicalImpression}` : null,
+        meds ? `Prior Draft Medications: ${meds}` : null,
+      ]
+        .filter(Boolean)
+        .join('\n');
+    })
+    .join('\n\n');
 }
 
 export async function GET(req: NextRequest) {
+  const traceId = req.headers.get('x-trace-id') || randomUUID();
   try {
+    const auth = await requireAuthDynamic(req);
     const { searchParams } = new URL(req.url);
-    const name = (searchParams.get('name') || '').trim();
-    const age = (searchParams.get('age') || '').trim();
-    const excludeId = (searchParams.get('excludeId') || '').trim() || undefined;
+    const requestedPatientId = (searchParams.get('patientId') || '').trim();
+    const excludeId = (searchParams.get('excludeId') || '').trim();
     const limitRaw = Number(searchParams.get('limit') || '5');
-    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.floor(limitRaw), 1), 10) : 5;
+    const limit = Number.isFinite(limitRaw)
+      ? Math.min(Math.max(Math.floor(limitRaw), 1), 10)
+      : 5;
 
-    let allConsultations: SavedConsultation[] = [];
-    let source: 'firebase' | 'local' = 'local';
+    const scopedPatientId = assertPatientOwnership(auth, requestedPatientId || undefined);
 
-    if (isFirebaseConfigured()) {
-      try {
-        allConsultations = await listConsultationsFromFirestore();
-        source = 'firebase';
-      } catch (err) {
-        console.warn('Patient history Firestore lookup failed, falling back to local:', err);
-        allConsultations = loadLocalFallback();
-        source = 'local';
-      }
-    } else {
-      allConsultations = loadLocalFallback();
-      source = 'local';
-    }
-
-    if (!name) {
-      return NextResponse.json({
-        source,
-        totalFound: 0,
-        matches: [],
-        summary: '',
-        message: 'Provide a patient name to search previous consultations.',
-      });
-    }
-
-    const matches = matchConsultationsByPatient(allConsultations, name, age || undefined, {
-      excludeId,
+    const encounters = await getPatientHistoryFromClinicalCore(
+      auth,
+      scopedPatientId,
       limit,
+      traceId
+    );
+    const filtered = excludeId
+      ? encounters.filter((e) => e.encounterId !== excludeId)
+      : encounters;
+
+    const summary = formatEncounterHistorySummary(filtered);
+
+    emitClinicalSpan('api.patient_history.read', {
+      traceId,
+      metadata: { count: filtered.length, role: auth.role },
     });
 
-    const summary = formatPatientHistoryForDoctor(matches);
-
     return NextResponse.json({
-      source,
-      totalFound: matches.length,
-      matches: matches.map((m) => ({
-        id: m.id,
-        createdAt: m.createdAt,
-        patientName: m.patientName,
-        patientAge: m.patientAge,
-        primaryCondition: m.primaryCondition,
-        chiefComplaint: m.chiefComplaint,
-        symptoms: m.symptoms || [],
-        clinicalImpression: m.clinicalImpression,
-        photoCount: (m.transcript || []).filter((t) => Boolean(t.imagePreview || t.imageCaption)).length,
-        hasPrescription: Boolean(m.prescription),
-        referenceCode: m.prescription?.referenceCode,
+      source: 'clinical_core',
+      patientId: scopedPatientId,
+      totalFound: filtered.length,
+      matches: filtered.map((e) => ({
+        id: e.encounterId,
+        createdAt: e.createdAt,
+        patientId: e.patientId,
+        patientName: e.patientContext.displayName || 'Unknown',
+        ageYears: e.patientContext.ageYears,
+        channel: e.channel,
+        chiefComplaint: e.clinicalDraft?.chiefComplaint || 'General Consultation',
+        clinicalImpression: e.clinicalDraft?.clinicalImpression,
+        hasPrescription: Boolean(e.clinicalDraft),
+        triageTier: e.clinicalDraft?.triageTier,
+        referenceCode: e.clinicalDraft?.draftId,
       })),
       summary,
     });
   } catch (error: unknown) {
+    if (error instanceof AuthError) {
+      return authErrorResponse(error);
+    }
+    if (error instanceof ClinicalCoreClientError) {
+      return NextResponse.json(
+        { error: error.message, code: error.code, retryable: error.retryable },
+        { status: error.status }
+      );
+    }
     const message = error instanceof Error ? error.message : 'Failed to load patient history';
     return NextResponse.json({ error: message }, { status: 500 });
   }

@@ -1,15 +1,20 @@
+import { randomUUID } from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
+import { AuthError, authErrorResponse, requireAuthDynamic } from '@/lib/auth';
+import { emitClinicalSpan } from '@/lib/observability';
 
-const AYUSH_VOICE_ID = 'HqRQSXEwwdjbY3dgUSzb'; // Ayush M - Deep Mythology Narrator
-const BILL_VOICE_ID = 'pqHfZKP75CvOlQylNhV4';   // Bill - Wise, Mature, Balanced (Elderly Male Premade)
+const AYUSH_VOICE_ID = 'HqRQSXEwwdjbY3dgUSzb';
+const BILL_VOICE_ID = 'pqHfZKP75CvOlQylNhV4';
 
 export async function POST(req: NextRequest) {
+  const traceId = req.headers.get('x-trace-id') || randomUUID();
   try {
+    const auth = await requireAuthDynamic(req);
     const {
       text,
       voiceId = AYUSH_VOICE_ID,
       modelId = 'eleven_v3',
-      stability = 0.0, // Creative
+      stability = 0.0,
       similarityBoost = 0.75,
     } = await req.json();
 
@@ -17,17 +22,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Text is required for TTS' }, { status: 400 });
     }
 
-    const apiKey =
-      process.env.ELEVENLABS_API_KEY ||
-      'sk_f89f04ce19ba005aaee91f9498dc48d010a75e11a30d924f';
+    const apiKey = process.env.ELEVENLABS_API_KEY;
     if (!apiKey) {
       return NextResponse.json(
-        { error: 'ELEVENLABS_API_KEY is not configured in server environment' },
-        { status: 500 }
+        {
+          error: 'ELEVENLABS_API_KEY is not configured in server environment',
+          code: 'TTS_UNAVAILABLE',
+        },
+        { status: 503 }
       );
     }
 
-    // Helper function to call ElevenLabs TTS stream
     const synthesize = async (targetVoiceId: string) => {
       const url = `https://api.elevenlabs.io/v1/text-to-speech/${targetVoiceId}/stream`;
       return await fetch(url, {
@@ -48,19 +53,15 @@ export async function POST(req: NextRequest) {
       });
     };
 
+    const startedAt = Date.now();
     let response = await synthesize(voiceId);
 
-    // If using a library voice on a free tier, ElevenLabs returns 402/payment_required.
-    // Fall back to Bill (Wise, mature elderly male doctor premade voice) seamlessly.
     if (!response.ok && (response.status === 402 || response.status === 400)) {
       const errJson = await response.json().catch(() => ({}));
       if (
         errJson?.detail?.code === 'paid_plan_required' ||
         errJson?.detail?.status === 'payment_required'
       ) {
-        console.warn(
-          `[ElevenLabs TTS] Library voice ${voiceId} requires paid tier. Falling back to premade doctor voice (Bill).`
-        );
         response = await synthesize(BILL_VOICE_ID);
       } else {
         return NextResponse.json(
@@ -78,7 +79,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Return streaming MP3 response
+    emitClinicalSpan('api.elevenlabs_tts', {
+      traceId,
+      modelVersion: modelId,
+      latencyMs: Date.now() - startedAt,
+      metadata: { role: auth.role },
+    });
+
     const audioStream = response.body;
     return new Response(audioStream, {
       headers: {
@@ -87,8 +94,11 @@ export async function POST(req: NextRequest) {
         'Cache-Control': 'no-cache',
       },
     });
-  } catch (err: any) {
-    console.error('[ElevenLabs TTS Route Error]:', err);
-    return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
+  } catch (err: unknown) {
+    if (err instanceof AuthError) {
+      return authErrorResponse(err);
+    }
+    const message = err instanceof Error ? err.message : 'Server error';
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }

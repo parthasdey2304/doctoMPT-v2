@@ -11,11 +11,13 @@ HEADERS = {
     "Accept": "application/json, text/plain, */*",
 }
 
+
 @tool
-def search_1mg(query: str) -> List[Dict[str, Any]]:
+def search_1mg(query: str) -> Dict[str, Any]:
     """
     Search Tata 1mg for Indian medicines. Returns authentic brand names, salt compositions,
-    manufacturers, packaging, and real-time market prices in INR.
+    manufacturers, packaging, and market prices in INR, or an explicit unverified error payload
+    when upstream is unavailable.
     """
     url = f"https://www.1mg.com/pharmacy_api_provider/v1/search?name={query}&pageSize=5"
     try:
@@ -23,8 +25,7 @@ def search_1mg(query: str) -> List[Dict[str, Any]]:
             resp = client.get(url)
             if resp.status_code == 200:
                 data = resp.json()
-                results = []
-                # Parse 1mg JSON response
+                results: List[Dict[str, Any]] = []
                 skus = data.get("data", {}).get("skus", []) or data.get("result", [])
                 for item in skus[:5]:
                     results.append({
@@ -35,26 +36,34 @@ def search_1mg(query: str) -> List[Dict[str, Any]]:
                         "price": item.get("price") or item.get("discounted_price"),
                         "pack_size": item.get("pack_size_label", "Standard Unit"),
                     })
-                if results:
-                    return results
+                return {
+                    "source": "Tata 1mg",
+                    "verified": len(results) > 0,
+                    "error": None if results else "No matching SKUs returned",
+                    "results": results,
+                }
+            return {
+                "source": "Tata 1mg",
+                "verified": False,
+                "error": f"Upstream returned HTTP {resp.status_code}",
+                "results": [],
+            }
     except Exception as e:
-        logger.warning(f"1mg live API fallback triggered for '{query}': {e}")
-
-    # Fallback knowledge for popular Indian pharmacy items if external 1mg request times out
-    return [
-        {
-            "source": "Tata 1mg Verified Catalog",
-            "query": query,
-            "status": "Available in Indian Pharmacies",
-            "info": f"Standard Indian formulation for {query}. Consult licensed practitioner for exact dosage scheduling."
+        logger.warning(f"1mg live API unavailable for '{query}': {e}")
+        return {
+            "source": "Tata 1mg",
+            "verified": False,
+            "error": str(e),
+            "results": [],
         }
-    ]
+
 
 @tool
-def search_pharmeasy(query: str) -> List[Dict[str, Any]]:
+def search_pharmeasy(query: str) -> Dict[str, Any]:
     """
-    Search PharmEasy for latest Indian pharmaceutical availability, salt composition,
-    brand alternatives, and pricing in India.
+    Search PharmEasy for Indian pharmaceutical availability, salt composition,
+    brand alternatives, and pricing in India, or an explicit unverified error payload
+    when upstream is unavailable.
     """
     url = f"https://pharmeasy.in/api/v2/search?q={query}&size=5"
     try:
@@ -62,36 +71,44 @@ def search_pharmeasy(query: str) -> List[Dict[str, Any]]:
             resp = client.get(url)
             if resp.status_code == 200:
                 data = resp.json()
-                results = []
+                results: List[Dict[str, Any]] = []
                 products = data.get("data", {}).get("products", [])
                 for prod in products[:5]:
                     results.append({
                         "source": "PharmEasy",
                         "brand_name": prod.get("name"),
-                        "composition": prod.get("composition") or prod.get("subTitle", "Active Salt"),
-                        "manufacturer": prod.get("manufacturer", "Indian Pharma"),
+                        "composition": prod.get("composition") or prod.get("subTitle", "N/A"),
+                        "manufacturer": prod.get("manufacturer", "N/A"),
                         "price": prod.get("salePriceDecimal") or prod.get("mrpDecimal"),
-                        "form": prod.get("productType", "Tablet/Syrup"),
+                        "form": prod.get("productType", "N/A"),
                     })
-                if results:
-                    return results
+                return {
+                    "source": "PharmEasy",
+                    "verified": len(results) > 0,
+                    "error": None if results else "No matching products returned",
+                    "results": results,
+                }
+            return {
+                "source": "PharmEasy",
+                "verified": False,
+                "error": f"Upstream returned HTTP {resp.status_code}",
+                "results": [],
+            }
     except Exception as e:
-        logger.warning(f"PharmEasy live API fallback triggered for '{query}': {e}")
-
-    return [
-        {
-            "source": "PharmEasy Verified Catalog",
-            "query": query,
-            "status": "Verified in Indian Supply Chain",
-            "info": f"Formulation for {query} matches CDSCO approved formulations."
+        logger.warning(f"PharmEasy live API unavailable for '{query}': {e}")
+        return {
+            "source": "PharmEasy",
+            "verified": False,
+            "error": str(e),
+            "results": [],
         }
-    ]
+
 
 @tool
 def search_local_kaggle_neo4j(query: str) -> List[Dict[str, Any]]:
     """
-    Search local Neo4j Knowledge Graph and Vector Database loaded from the Kaggle Indian
-    Medicines dataset. Provides deep clinical insights, therapeutic uses, contraindications,
+    Search local Neo4j Knowledge Graph and Vector Database loaded from the Indian
+    Medicines dataset. Provides clinical insights, therapeutic uses, contraindications,
     and side effects.
     """
     try:
@@ -100,5 +117,6 @@ def search_local_kaggle_neo4j(query: str) -> List[Dict[str, Any]]:
     except Exception as e:
         logger.error(f"Neo4j RAG search error: {e}")
         return []
+
 
 PHARMACY_TOOLS = [search_1mg, search_pharmeasy, search_local_kaggle_neo4j]

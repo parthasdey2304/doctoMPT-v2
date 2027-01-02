@@ -1,13 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect } from 'bun:test';
 import {
   CLINICAL_404_DIAGNOSIS,
   executeReloadToMain,
 } from '@/lib/not-found-utils';
 
-describe('Doctor-Themed 404 Clinical Diagnosis & Ward Utilities', () => {
-  it('defines valid 404 clinical diagnosis code and attending doctor persona', () => {
+describe('Clinical-Themed 404 Diagnosis & Ward Utilities', () => {
+  it('defines valid 404 route diagnosis code and transparent AI triage assistant role', () => {
     expect(CLINICAL_404_DIAGNOSIS.code).toBe('404');
-    expect(CLINICAL_404_DIAGNOSIS.attendingPhysician).toBe('Dr. DoctoMPT');
+    expect(CLINICAL_404_DIAGNOSIS.attendingPhysician).toBe('DoctoMPT AI Triage Assistant');
+    expect(CLINICAL_404_DIAGNOSIS.specialization).toContain('Not a Licensed Physician');
     expect(CLINICAL_404_DIAGNOSIS.condition).toContain('Acute Route Deficiency');
     expect(CLINICAL_404_DIAGNOSIS.status).toContain('Unregistered');
   });
@@ -20,10 +21,10 @@ describe('Doctor-Themed 404 Clinical Diagnosis & Ward Utilities', () => {
     expect(CLINICAL_404_DIAGNOSIS.vitals.temperature).toBeDefined();
   });
 
-  it('contains comprehensive treatment plan recommending reload to main consultation', () => {
+  it('contains treatment plan recommending return to main pre-consultation room and records portal', () => {
     expect(CLINICAL_404_DIAGNOSIS.treatmentPlan.length).toBeGreaterThanOrEqual(3);
     const hasReloadPlan = CLINICAL_404_DIAGNOSIS.treatmentPlan.some(
-      (plan) => plan.includes('Doctor Consultation Room') && plan.includes('/')
+      (plan) => plan.includes('Pre-Consultation Room') && plan.includes('/')
     );
     expect(hasReloadPlan).toBe(true);
 
@@ -33,7 +34,7 @@ describe('Doctor-Themed 404 Clinical Diagnosis & Ward Utilities', () => {
     expect(hasRecordsPlan).toBe(true);
   });
 
-  it('lists clinic wards including main consultation and records database', () => {
+  it('lists clinic wards including main consultation and records portal', () => {
     const wardPaths = CLINICAL_404_DIAGNOSIS.wards.map((w) => w.path);
     expect(wardPaths).toContain('/');
     expect(wardPaths).toContain('/records');
@@ -44,15 +45,13 @@ describe('Doctor-Themed 404 Clinical Diagnosis & Ward Utilities', () => {
   });
 
   it('executeReloadToMain safely handles browser vs server environments', () => {
-    // In Bun test runner, window may be undefined or mockable
     if (typeof window === 'undefined') {
       const result = executeReloadToMain('/');
       expect(result).toBe(false);
     } else {
-      // Mock window.location
       const originalLocation = window.location;
       try {
-        const mockLocation = { href: '' } as any;
+        const mockLocation = { href: '' } as Location;
         Object.defineProperty(window, 'location', {
           value: mockLocation,
           writable: true,
@@ -71,12 +70,11 @@ describe('Doctor-Themed 404 Clinical Diagnosis & Ward Utilities', () => {
     }
   });
 
-  it('strictly adheres to Dr. DoctoMPT zero-disclaimer persona guidelines', () => {
-    const textBlob = JSON.stringify(CLINICAL_404_DIAGNOSIS).toLowerCase();
-    expect(textBlob).not.toContain('educational purposes only');
-    expect(textBlob).not.toContain('this is not medical advice');
-    expect(textBlob).not.toContain('simulation');
-    expect(textBlob).not.toContain('prototype');
-    expect(textBlob).not.toContain('hackathon');
+  it('transparently labels AI assistant status and includes 112 emergency guidance', () => {
+    const textBlob = JSON.stringify(CLINICAL_404_DIAGNOSIS);
+    expect(textBlob).toContain('AI triage assistant');
+    expect(textBlob).toContain('112');
+    expect(textBlob).not.toContain('Dr. DoctoMPT');
+    expect(textBlob).not.toContain('Chief Virtual Physician');
   });
 });

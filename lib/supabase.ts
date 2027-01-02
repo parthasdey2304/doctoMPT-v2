@@ -2,6 +2,8 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 
 export interface DbConsultation {
   id?: string;
+  owner_id?: string;
+  patient_id?: string;
   patient_name?: string | null;
   patient_age?: string | null;
   primary_condition?: string | null;
@@ -13,8 +15,6 @@ export interface DbConsultation {
   language?: string | null;
   voice_profile?: string | null;
   audio_device?: string | null;
-  client_ip?: string | null;
-  user_agent?: string | null;
   status?: string;
   created_at?: string;
   updated_at?: string;

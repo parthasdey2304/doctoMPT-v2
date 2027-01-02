@@ -1,8 +1,8 @@
+import type { TriageTier } from '@/lib/schemas/clinical-core';
 import { HOSPITAL_DOCTORS, type HospitalDoctor, type RoomCode } from './doctors-config';
 
 interface TriageRule {
   room: RoomCode;
-  /** Whole-word patterns with the weight each one adds. */
   patterns: readonly (readonly [RegExp, number])[];
 }
 
@@ -10,7 +10,6 @@ const GENERAL_ROOM: RoomCode = '101';
 const PEDIATRIC_ROOM: RoomCode = '102';
 const CHILD_AGE_LIMIT = 13;
 
-/** Ordered by priority: on equal scores the earlier department wins. */
 const RULES: readonly TriageRule[] = [
   {
     room: PEDIATRIC_ROOM,
@@ -21,7 +20,6 @@ const RULES: readonly TriageRule[] = [
     patterns: [
       [/\bpregnan(t|cy)\b/, 6],
       [/\b(periods?|pcos|pcod|menstrua(l|tion)|menopause|gyn\w*|pelvic)\b/, 3],
-      // Often only describes the patient ("a woman with migraine"), so any real symptom outranks it.
       [/\bwom[ae]n('?s)?\b/, 1],
     ],
   },
@@ -66,16 +64,24 @@ const RULES: readonly TriageRule[] = [
   },
 ];
 
-const URGENT = /\bchest (pain|tightness|pressure)\b|\bpain in (my |the )?chest\b|\b(strokes?|seizures?|breathless(ness)?|short(ness)? of breath)\b/;
+const EMERGENCY_RE =
+  /\bchest (pain|tightness|pressure)\b|\bpain in (my |the )?chest\b|\b(strokes?|seizures?|breathless(ness)?|short(ness)? of breath|anaphylaxis|tongue swelling|unconscious|suicid(e|al)|fainting|syncope)\b/;
+
+const URGENT_TODAY_RE =
+  /\b(high fever|103|104|fracture|blood in urine|severe pain|persistent vomiting|dehydration|dengue)\b/;
+
+const SELF_CARE_RE =
+  /\b(mild cold|runny nose|sneezing|diet|meal plan|vitamin|fitness)\b/;
 
 export function doctorByRoom(room: RoomCode): HospitalDoctor {
   return HOSPITAL_DOCTORS.find((doctor) => doctor.roomCode === room) ?? HOSPITAL_DOCTORS[0];
 }
 
-/** Matches free-text symptoms to a department; anything unrecognised goes to General Medicine. */
 export function triage(symptoms: string, age: string): HospitalDoctor {
   const text = symptoms.toLowerCase();
-  if (age.trim() !== '' && Number(age) < CHILD_AGE_LIMIT) return doctorByRoom(PEDIATRIC_ROOM);
+  if (age.trim() !== '' && Number.isFinite(Number(age)) && Number(age) < CHILD_AGE_LIMIT) {
+    return doctorByRoom(PEDIATRIC_ROOM);
+  }
   let best: { room: RoomCode; score: number } = { room: GENERAL_ROOM, score: 0 };
   for (const { room, patterns } of RULES) {
     const score = patterns.reduce((sum, [pattern, weight]) => sum + (pattern.test(text) ? weight : 0), 0);
@@ -84,7 +90,14 @@ export function triage(symptoms: string, age: string): HospitalDoctor {
   return doctorByRoom(best.room);
 }
 
-/** Symptoms that may need an ambulance rather than an appointment. */
 export function mayBeEmergency(symptoms: string): boolean {
-  return URGENT.test(symptoms.toLowerCase());
+  return EMERGENCY_RE.test(symptoms.toLowerCase());
+}
+
+export function triageUrgencyTier(symptoms: string): TriageTier {
+  const text = symptoms.toLowerCase();
+  if (EMERGENCY_RE.test(text)) return 'emergency_112_er';
+  if (URGENT_TODAY_RE.test(text)) return 'urgent_clinic_today';
+  if (SELF_CARE_RE.test(text)) return 'self_care';
+  return 'schedule_gp_48h';
 }

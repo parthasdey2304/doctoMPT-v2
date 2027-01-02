@@ -13,9 +13,11 @@ import {
   ChevronRight,
   FileText,
   Sparkles,
+  ShieldAlert,
 } from 'lucide-react';
 import { PrescriptionData, MedicationItem } from '@/types/consultation';
 import { normalizeMedication } from '@/lib/medication-utils';
+import { DRAFT_BANNER_TEXT } from '@/lib/prescription-pdf';
 
 interface LivePrescriptionModalProps {
   prescription: PrescriptionData | null;
@@ -40,41 +42,18 @@ interface PrescriptionPage {
   showSignature: boolean;
 }
 
-const DEFAULT_TESTS = [
-  'Complete Blood Count (CBC) with Differential',
-  'Routine Clinical Vitals Monitoring (Blood Pressure, SpO2, Temperature)',
-];
+const DEFAULT_TESTS = ['No diagnostic tests specified in this summary'];
 
 const DEFAULT_ADVICE = [
-  'Maintain adequate hydration by drinking plenty of fluids and electrolytes.',
-  'Get sufficient bed rest and avoid strenuous physical activity.',
-  'Monitor body temperature and record symptom progression.',
+  'Maintain adequate hydration and rest as appropriate.',
+  'Review this draft summary with a licensed physician before starting medications.',
 ];
 
 const DEFAULT_FOLLOW_UP =
-  'Review with Dr. DoctoMPT or return for clinical re-evaluation if fever or pain persists beyond 48 hours, or seek emergency medical care immediately for severe symptoms.';
+  'Consult a licensed physician for clinical evaluation and sign-off, or call 112 / go to the Emergency Room immediately if severe red-flag symptoms develop.';
 
-/**
- * Matches lib/prescription-pdf.ts: standard prescriptions render on a single
- * crisp A4 portrait sheet; only very long medication lists spill onto page 2+.
- */
 function paginatePrescription(rx: PrescriptionData): PrescriptionPage[] {
-  const rawMeds =
-    rx.medications && rx.medications.length > 0
-      ? rx.medications
-      : [
-          {
-            name: 'Dolo 650',
-            brandName: 'Dolo 650',
-            genericName: 'Paracetamol',
-            dosage: '650mg',
-            frequency: '3 times a day',
-            timing: 'After meals',
-            duration: '3 to 5 days',
-            reason: 'For reducing fever and easing body aches',
-            instructions: 'Take with plenty of water',
-          },
-        ];
+  const rawMeds = Array.isArray(rx.medications) ? rx.medications : [];
   const meds = rawMeds.map(normalizeMedication);
 
   const firstPageMedLimit = 6;
@@ -153,6 +132,10 @@ export function LivePrescriptionCard({
     pageRefs.current[clamped]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const signOff = prescription?.physicianSignOff;
+  const isApproved =
+    signOff?.status === 'approved' && Boolean(signOff?.doctorName?.trim());
+
   const testsList =
     prescription?.recommendedTests && prescription.recommendedTests.length > 0
       ? prescription.recommendedTests.slice(0, 4)
@@ -169,14 +152,14 @@ export function LivePrescriptionCard({
     ? prescription.referenceCode.startsWith('Ref:')
       ? prescription.referenceCode
       : `Ref: ${prescription.referenceCode}`
-    : `Ref: RX-${prescription?.date ? prescription.date.replace(/-/g, '') : '2026'}`;
+    : `Ref: DRAFT-${prescription?.date ? prescription.date.replace(/-/g, '') : 'SUMMARY'}`;
 
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col bg-slate-950/75 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
-      aria-label="Clinical Prescription Document"
+      aria-label="Clinical Summary Document"
     >
       {/* Top Floating Toolbar */}
       <div className="shrink-0 px-3 sm:px-6 py-3 bg-white/95 dark:bg-neutral-900/95 border-b border-slate-200 dark:border-neutral-800 flex items-center justify-between gap-2 shadow-sm">
@@ -186,11 +169,11 @@ export function LivePrescriptionCard({
           </div>
           <div className="min-w-0">
             <h3 className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-              Official Prescription (Portrait)
+              {isApproved ? 'Signed Clinical Prescription (Portrait)' : 'Draft Clinical Summary (Portrait)'}
             </h3>
             {prescription && (
               <p className="text-[11px] text-slate-500 dark:text-neutral-400 truncate">
-                {prescription.patientName} · {totalPages} {totalPages === 1 ? 'page' : 'pages'} · A4
+                {prescription.patientName || 'Unknown'} · {totalPages} {totalPages === 1 ? 'page' : 'pages'} · A4
                 Portrait
               </p>
             )}
@@ -243,7 +226,7 @@ export function LivePrescriptionCard({
             type="button"
             onClick={onClose}
             className="p-2 rounded-xl bg-slate-100 dark:bg-neutral-800 hover:bg-slate-200 dark:hover:bg-neutral-700 text-slate-700 dark:text-neutral-200 cursor-pointer"
-            aria-label="Close Prescription"
+            aria-label="Close Clinical Summary"
           >
             <X className="w-4 h-4" />
           </button>
@@ -277,10 +260,10 @@ export function LivePrescriptionCard({
               <Sparkles className="w-7 h-7 text-teal-600 dark:text-teal-400" />
             </div>
             <h4 className="text-base font-bold text-slate-900 dark:text-white mb-1.5">
-              Ready to draft your prescription
+              Ready to prepare draft clinical summary
             </h4>
             <p className="text-xs text-slate-500 dark:text-neutral-400 mb-5 leading-relaxed">
-              Generated in A4 portrait format and automatically downloaded as a PDF.
+              Generated as an A4 draft summary for licensed physician review and sign-off.
             </p>
             <button
               type="button"
@@ -291,18 +274,18 @@ export function LivePrescriptionCard({
               {isGenerating ? (
                 <>
                   <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                  Drafting Prescription...
+                  Preparing Draft Summary...
                 </>
               ) : (
                 <>
                   <FileText className="w-4 h-4" />
-                  Generate Prescription PDF
+                  Generate Draft Summary PDF
                 </>
               )}
             </button>
             {!canGenerate && (
               <p className="mt-3 text-[11px] text-amber-600 dark:text-amber-400">
-                Have at least one exchange with Dr. DoctoMPT first.
+                Have at least one exchange in the consultation first.
               </p>
             )}
           </div>
@@ -315,22 +298,49 @@ export function LivePrescriptionCard({
               }}
               className="w-full max-w-[740px] bg-white text-[#0f172a] shadow-2xl border border-slate-200 p-5 sm:p-8 flex flex-col gap-4"
             >
-              {/* Top Brand Header Bar — exact match to lib/prescription-pdf.ts */}
+              {/* Prominent Draft Banner */}
+              {!isApproved && (
+                <div className="rounded-md bg-red-50 border border-red-400 px-3 py-2 flex items-center justify-center gap-2 text-[10.5px] font-bold text-red-800 text-center">
+                  <ShieldAlert className="w-4 h-4 shrink-0 text-red-600" />
+                  <span>{DRAFT_BANNER_TEXT}</span>
+                </div>
+              )}
+
+              {/* Top Brand Header Bar */}
               <div className="bg-[#0f172a] text-white px-5 py-4 flex items-center justify-between gap-4">
                 <div>
                   <h4 className="text-base sm:text-lg font-bold tracking-wide leading-tight">
-                    DOCTOMPT MEDICAL CLINIC
+                    DOCTOMPT CLINICAL DECISION SUPPORT
                   </h4>
                   <p className="text-[11px] text-[#cbd5e1] mt-1">
-                    Virtual Healthcare &amp; Comprehensive Consultation Services
+                    {isApproved
+                      ? 'Physician-Reviewed Clinical Consultation Record'
+                      : 'AI-Assisted Pre-Consultation Summary (Draft Pending Physician Review)'}
                   </p>
                 </div>
                 <div className="text-right shrink-0">
-                  <div className="text-xs sm:text-[13px] font-bold leading-tight">Dr. DoctoMPT</div>
-                  <div className="text-[10px] text-[#94a3b8] mt-0.5">
-                    General Physician &amp; Medical Consultant
-                  </div>
-                  <div className="text-[10px] text-[#94a3b8]">Reg: MED-2026-DOCMPT</div>
+                  {isApproved && signOff?.doctorName ? (
+                    <>
+                      <div className="text-xs sm:text-[13px] font-bold leading-tight">
+                        {signOff.doctorName}
+                      </div>
+                      <div className="text-[10px] text-[#94a3b8] mt-0.5">
+                        Licensed Reviewing Physician
+                      </div>
+                      {signOff.regNo && (
+                        <div className="text-[10px] text-[#94a3b8]">Reg: {signOff.regNo}</div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className="text-xs sm:text-[13px] font-bold leading-tight text-amber-300">
+                        DRAFT SUMMARY
+                      </div>
+                      <div className="text-[10px] text-red-300 mt-0.5">
+                        Pending Physician Review
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -344,7 +354,7 @@ export function LivePrescriptionCard({
                           Patient Name:
                         </span>
                         <span className="font-bold text-[#0f172a]">
-                          {prescription.patientName || 'Patient'}
+                          {prescription.patientName || 'Unknown'}
                         </span>
                       </div>
                       <div className="grid grid-cols-[105px_1fr] items-baseline gap-1">
@@ -352,7 +362,7 @@ export function LivePrescriptionCard({
                           Age / Gender:
                         </span>
                         <span className="text-[#0f172a]">
-                          {prescription.patientAge || 'Not specified'}
+                          {prescription.patientAge || 'Unknown'}
                         </span>
                       </div>
                       <div className="grid grid-cols-[105px_1fr] items-baseline gap-1">
@@ -379,7 +389,7 @@ export function LivePrescriptionCard({
                     </h5>
                     <p className="text-[11px] text-[#334155] leading-relaxed">
                       {prescription.assessmentNotes ||
-                        'Patient evaluated via virtual clinical consultation.'}
+                        'Preliminary AI-assisted pre-consultation summary.'}
                     </p>
                   </div>
                 </>
@@ -392,20 +402,26 @@ export function LivePrescriptionCard({
                 </div>
               )}
 
-              {/* Prescribed Medications 6-Column Table — exact match to PDF */}
-              {page.medications.length > 0 && (
-                <div>
-                  <div className="flex items-baseline gap-2.5 mb-2">
-                    <span className="font-serif italic font-bold text-[26px] text-[#0d9488] leading-none">
-                      Rx
-                    </span>
-                    <span className="text-[12px] font-bold text-[#0f172a] uppercase tracking-wide">
-                      {page.isFirstPage
+              {/* Medications Table */}
+              <div>
+                <div className="flex items-baseline gap-2.5 mb-2">
+                  <span className="font-serif italic font-bold text-[26px] text-[#0d9488] leading-none">
+                    Rx
+                  </span>
+                  <span className="text-[12px] font-bold text-[#0f172a] uppercase tracking-wide">
+                    {page.isFirstPage
+                      ? isApproved
                         ? 'PRESCRIBED MEDICATIONS & REGIMEN'
-                        : 'PRESCRIBED MEDICATIONS (CONTINUED)'}
-                    </span>
-                  </div>
+                        : 'SUGGESTED MEDICATIONS (DRAFT — PENDING PHYSICIAN REVIEW)'
+                      : 'SUGGESTED MEDICATIONS (CONTINUED)'}
+                  </span>
+                </div>
 
+                {page.medications.length === 0 ? (
+                  <div className="rounded border border-[#e2e8f0] bg-[#f8fafc] px-4 py-3 text-center text-[11px] italic text-[#475569]">
+                    No medications prescribed — non-pharmacological / diagnostic plan only
+                  </div>
+                ) : (
                   <div className="overflow-x-auto border border-[#e2e8f0]">
                     <table className="w-full min-w-[560px] border-collapse text-left table-fixed">
                       <colgroup>
@@ -469,7 +485,7 @@ export function LivePrescriptionCard({
                                 {med.timing || 'After food'}
                               </td>
                               <td className="px-2 py-2.5 border-r border-[#e2e8f0] text-[10px] text-[#0f172a] leading-snug">
-                                {med.duration || '3-5 days'}
+                                {med.duration || 'As directed'}
                               </td>
                               <td className="px-2 py-2.5 border-r border-[#e2e8f0] text-[10px] text-[#334155] leading-snug">
                                 {med.reason || 'Supportive care'}
@@ -483,8 +499,8 @@ export function LivePrescriptionCard({
                       </tbody>
                     </table>
                   </div>
-                </div>
-              )}
+                )}
+              </div>
 
               {/* Recommended Diagnostic Tests & Lab Investigations */}
               {page.showTests && (
@@ -524,25 +540,44 @@ export function LivePrescriptionCard({
                 </div>
               )}
 
-              {/* Signature Block — matches PDF right-aligned signature */}
+              {/* Signature / Physician Sign-off Block */}
               {page.showSignature && (
-                <div className="pt-4 pb-2 flex justify-end">
-                  <div className="w-[210px] text-center">
-                    <div
-                      className="text-[36px] text-[#0d9488] leading-none select-none pb-1"
-                      style={{
-                        fontFamily:
-                          "var(--font-mrs-saint-delafield), 'Mrs Saint Delafield', cursive",
-                      }}
-                    >
-                      Dr. DoctoMPT
-                    </div>
-                    <div className="border-t border-[#94a3b8] pt-1.5">
-                      <div className="text-[10.5px] font-bold text-[#0f172a]">
-                        Verified Digital Signature
+                <div className="pt-4 pb-2 flex items-end justify-between gap-4">
+                  <div className="text-[9.5px] text-[#94a3b8] font-mono">{displayRef}</div>
+                  <div className="w-[240px] text-right">
+                    {isApproved && signOff?.doctorName ? (
+                      <>
+                        <div
+                          className="text-[34px] text-[#0d9488] leading-none select-none pb-1"
+                          style={{
+                            fontFamily:
+                              "var(--font-mrs-saint-delafield), 'Mrs Saint Delafield', cursive",
+                          }}
+                        >
+                          {signOff.doctorName}
+                        </div>
+                        <div className="border-t border-[#94a3b8] pt-1.5">
+                          <div className="text-[10.5px] font-bold text-[#0f172a]">
+                            Signed: {signOff.doctorName}
+                            {signOff.regNo ? ` (${signOff.regNo})` : ''}
+                          </div>
+                          {signOff.signedAt && (
+                            <div className="text-[9.5px] text-[#64748b] mt-0.5">
+                              Signed At: {signOff.signedAt}
+                            </div>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="border-t border-[#94a3b8] pt-1.5">
+                        <div className="text-[10px] font-bold text-red-700">
+                          UNSIGNED DRAFT — PENDING PHYSICIAN SIGN-OFF
+                        </div>
+                        <div className="text-[9.5px] text-[#64748b] mt-0.5">
+                          Not valid for dispensing until signed by a licensed physician
+                        </div>
                       </div>
-                      <div className="text-[9.5px] text-[#94a3b8] mt-0.5">{displayRef}</div>
-                    </div>
+                    )}
                   </div>
                 </div>
               )}

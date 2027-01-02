@@ -7,30 +7,95 @@ import {
   UploadCloud,
   X,
   Loader2,
-  CheckCircle2,
   AlertCircle,
-  Pill,
 } from 'lucide-react';
-import { PhysicalPrescriptionOCR, LabReportOCR } from '@/types/consultation';
+import type {
+  Encounter,
+  OcrResult,
+} from '@/lib/schemas/clinical-core';
+import type { PhysicalPrescriptionOCR, LabReportOCR } from '@/types/consultation';
+import { VerifiedOcrReviewModal } from '@/components/ocr/VerifiedOcrReviewModal';
 
 interface LiveOcrModalProps {
-  apiKey?: string;
-  onPrescriptionScanned: (rx: PhysicalPrescriptionOCR) => void;
-  onLabReportScanned: (report: LabReportOCR) => void;
+  encounterId?: string;
+  patientId?: string;
+  onOcrConfirmed?: (ocrResult: OcrResult, encounter?: Encounter) => void;
+  onPrescriptionScanned?: (rx: PhysicalPrescriptionOCR) => void;
+  onLabReportScanned?: (report: LabReportOCR) => void;
   onClose: () => void;
 }
 
+function fileToBase64(file: File): Promise<{ base64Data: string; dataUrl: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const base64Data = dataUrl.replace(/^data:[^;]+;base64,/, '');
+      resolve({ base64Data, dataUrl });
+    };
+    reader.onerror = () => reject(new Error('Failed to read selected file'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function toLegacyPrescriptionOcr(res: Extract<OcrResult, { kind: 'prescription' }>): PhysicalPrescriptionOCR {
+  return {
+    medications: res.medications.map((m) => ({
+      name: m.name,
+      genericName: m.genericName ?? undefined,
+      dosage: m.dosage ?? undefined,
+      form: m.form ?? undefined,
+      frequency: m.frequency ?? undefined,
+      timing: m.timing ?? undefined,
+      duration: m.duration ?? undefined,
+      instructions: m.instructions ?? undefined,
+    })),
+    handwritingAnalysisSummary: 'Verified by patient/clinician via Verified OCR review.',
+    confidence: res.overallConfidence >= 0.85 ? 'high' : res.overallConfidence >= 0.65 ? 'medium' : 'low',
+    pageCount: res.pageCount,
+  };
+}
+
+function toLegacyLabOcr(res: Extract<OcrResult, { kind: 'lab_report' }>): LabReportOCR {
+  const abnormal = res.tests
+    .filter((t) => t.status !== 'normal')
+    .map((t) => `${t.testName}: ${t.observedValue} (${t.status})`);
+  return {
+    overallImpression: abnormal.length
+      ? `${abnormal.length} abnormal finding(s) confirmed via Verified OCR.`
+      : 'All extracted lab values marked normal and confirmed.',
+    abnormalFindings: abnormal,
+    tests: res.tests.map((t) => ({
+      testName: t.testName,
+      category: t.category ?? undefined,
+      observedValue: t.observedValue,
+      unit: t.unit ?? undefined,
+      referenceRange: t.referenceRange ?? undefined,
+      status: t.status,
+      clinicalSignificance: t.clinicalSignificance ?? undefined,
+    })),
+    criticalAlerts: res.criticalAlerts,
+    confidence: res.overallConfidence >= 0.85 ? 'high' : res.overallConfidence >= 0.65 ? 'medium' : 'low',
+    pageCount: res.pageCount,
+  };
+}
+
 export function LiveOcrModal({
-  apiKey = '',
+  encounterId = 'enc_live_active',
+  patientId,
+  onOcrConfirmed,
   onPrescriptionScanned,
   onLabReportScanned,
   onClose,
 }: LiveOcrModalProps) {
-  const [tab, setTab] = useState<'prescription' | 'lab'>('prescription');
+  const [tab, setTab] = useState<'prescription' | 'lab_report'>('prescription');
   const [isProcessing, setIsProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [lastPrescription, setLastPrescription] = useState<PhysicalPrescriptionOCR | null>(null);
-  const [lastLabReport, setLastLabReport] = useState<LabReportOCR | null>(null);
+  const [pendingOcr, setPendingOcr] = useState<{
+    result: OcrResult;
+    previewUrl: string;
+    filename: string;
+  } | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -42,32 +107,31 @@ export function LiveOcrModal({
     setIsProcessing(true);
 
     try {
-      const formData = new FormData();
-      formData.append('file', file);
-
-      const headers: Record<string, string> = {};
-      if (apiKey.trim()) {
-        headers['x-gemini-api-key'] = apiKey.trim();
-      }
-
-      const endpoint = tab === 'prescription' ? '/api/ocr-prescription' : '/api/ocr-lab-report';
-      const res = await fetch(endpoint, {
+      const { base64Data, dataUrl } = await fileToBase64(file);
+      const res = await fetch('/api/clinical-core/ocr/upload', {
         method: 'POST',
-        headers,
-        body: formData,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          encounterId,
+          patientId,
+          kind: tab,
+          mimeType: file.type || 'application/pdf',
+          filename: file.name,
+          base64Data,
+        }),
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || 'Could not process document.');
+        throw new Error(data.error || 'Could not process document via Clinical Core OCR.');
       }
 
-      if (tab === 'prescription' && data.prescription) {
-        setLastPrescription(data.prescription);
-        onPrescriptionScanned(data.prescription);
-      } else if (tab === 'lab' && data.labReport) {
-        setLastLabReport(data.labReport);
-        onLabReportScanned(data.labReport);
+      if (data.ocrResult) {
+        setPendingOcr({
+          result: data.ocrResult as OcrResult,
+          previewUrl: data.mediaUrl || dataUrl,
+          filename: file.name,
+        });
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to scan document.');
@@ -76,17 +140,42 @@ export function LiveOcrModal({
     }
   };
 
+  if (pendingOcr) {
+    return (
+      <VerifiedOcrReviewModal
+        ocrResult={pendingOcr.result}
+        encounterId={encounterId}
+        mediaPreviewUrl={pendingOcr.previewUrl}
+        filename={pendingOcr.filename}
+        onConfirmed={(confirmed, encounter) => {
+          setPendingOcr(null);
+          onOcrConfirmed?.(confirmed, encounter);
+          if (confirmed.kind === 'prescription') {
+            onPrescriptionScanned?.(toLegacyPrescriptionOcr(confirmed));
+          } else {
+            onLabReportScanned?.(toLegacyLabOcr(confirmed));
+          }
+          onClose();
+        }}
+        onRejected={() => {
+          setPendingOcr(null);
+        }}
+        onClose={() => setPendingOcr(null)}
+      />
+    );
+  }
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label="Share Medical Documents with Dr. DoctoMPT"
+      aria-label="Share Medical Documents for Verified OCR"
     >
       <input
         ref={fileRef}
         type="file"
-        accept="image/*,application/pdf"
+        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/bmp,image/tiff,application/pdf"
         className="hidden"
         onChange={handleUpload}
       />
@@ -95,10 +184,10 @@ export function LiveOcrModal({
         <div className="px-5 py-4 border-b border-slate-200 dark:border-neutral-800 flex items-center justify-between">
           <div>
             <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
-              Share Past Records with Dr. DoctoMPT
+              Upload Medical Records (Verified OCR)
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-neutral-400">
-              Upload a previous doctor&apos;s prescription or lab test report (PDF / Image)
+              Upload a prescription or lab report (PDF / Image) — requires side-by-side confirmation
             </p>
           </div>
           <button
@@ -111,7 +200,6 @@ export function LiveOcrModal({
           </button>
         </div>
 
-        {/* Tabs */}
         <div className="px-5 pt-4 flex gap-2">
           <button
             type="button"
@@ -131,11 +219,11 @@ export function LiveOcrModal({
           <button
             type="button"
             onClick={() => {
-              setTab('lab');
+              setTab('lab_report');
               setError(null);
             }}
             className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
-              tab === 'lab'
+              tab === 'lab_report'
                 ? 'bg-teal-600 text-white border-teal-600'
                 : 'bg-slate-50 dark:bg-neutral-800 border-slate-200 dark:border-neutral-700 text-slate-700 dark:text-neutral-300'
             }`}
@@ -156,7 +244,7 @@ export function LiveOcrModal({
               <>
                 <Loader2 className="w-7 h-7 animate-spin text-teal-600 dark:text-teal-400" />
                 <span className="text-xs font-semibold text-teal-800 dark:text-teal-200">
-                  Scanning {tab === 'prescription' ? 'prescription handwriting' : 'lab values'}...
+                  Extracting {tab === 'prescription' ? 'prescription' : 'lab report'} for verification...
                 </span>
               </>
             ) : (
@@ -166,7 +254,7 @@ export function LiveOcrModal({
                   Click to upload {tab === 'prescription' ? 'Previous Prescription' : 'Lab Report'}
                 </span>
                 <span className="text-[11px] text-slate-500 dark:text-neutral-400">
-                  Supports JPG, PNG, WEBP, or PDF — automatically shared with Dr. DoctoMPT
+                  Supports JPG, PNG, WEBP, HEIC, TIFF, or PDF · Verified before entering clinical context
                 </span>
               </>
             )}
@@ -176,40 +264,6 @@ export function LiveOcrModal({
             <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-500/30 text-rose-800 dark:text-rose-200 text-xs flex items-start gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
-            </div>
-          )}
-
-          {tab === 'prescription' && lastPrescription && (
-            <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-700/50 text-xs space-y-1.5">
-              <div className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-200">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Prescription scanned &amp; shared with Dr. DoctoMPT</span>
-              </div>
-              {lastPrescription.diagnosis && (
-                <p className="text-slate-700 dark:text-neutral-300">
-                  <strong>Diagnosis:</strong> {lastPrescription.diagnosis}
-                </p>
-              )}
-              <div className="flex items-center gap-1 text-slate-700 dark:text-neutral-300">
-                <Pill className="w-3.5 h-3.5 text-teal-600" />
-                <span>{lastPrescription.medications?.length || 0} medications extracted</span>
-              </div>
-            </div>
-          )}
-
-          {tab === 'lab' && lastLabReport && (
-            <div className="p-3.5 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-700/50 text-xs space-y-1.5">
-              <div className="flex items-center gap-1.5 font-bold text-emerald-800 dark:text-emerald-200">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Lab report scanned &amp; shared with Dr. DoctoMPT</span>
-              </div>
-              <p className="text-slate-700 dark:text-neutral-300">
-                <strong>Impression:</strong> {lastLabReport.overallImpression}
-              </p>
-              <p className="text-slate-600 dark:text-neutral-400">
-                {lastLabReport.tests?.length || 0} tests analyzed ·{' '}
-                {lastLabReport.abnormalFindings?.length || 0} abnormal findings
-              </p>
             </div>
           )}
         </div>

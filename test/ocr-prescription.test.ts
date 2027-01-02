@@ -1,30 +1,25 @@
 import { test, expect, describe } from 'bun:test';
+import { NextRequest } from 'next/server';
 import {
   INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION,
   PHYSICAL_PRESCRIPTION_SCHEMA,
-  synthesizeFallbackOcr,
+  OcrServiceError,
   processPrescriptionWithOcr,
+  verifyOcrBufferMagicBytes,
 } from '../lib/prescription-ocr';
 import { POST as ocrRouteHandler } from '../app/api/ocr-prescription/route';
-import { DEFAULT_DOCTOR_SYSTEM_INSTRUCTION } from '../lib/constants';
-import { NextRequest } from 'next/server';
+import { createTestAuthHeader } from '../lib/auth';
 
 describe('Physical Doctor Prescription & Indian Handwriting OCR Integration', () => {
-  test('INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION specifies Indian medical handwriting abbreviations and symbols', () => {
-    // 1. Rx and Clinical abbreviations
+  test('INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION specifies Indian medical handwriting abbreviations and prohibits fabrication', () => {
     expect(INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION).toContain('Rx');
     expect(INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION).toContain('c/o');
     expect(INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION).toContain('O/E');
-
-    // 2. Dosage notation: 1-0-1, 1-1-1, SOS
     expect(INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION).toContain('1-0-1');
     expect(INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION).toContain('1-1-1');
     expect(INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION).toContain('SOS');
-
-    // 3. Common Indian medications
     expect(INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION).toContain('Dolo 650');
-    expect(INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION).toContain('Pan 40');
-    expect(INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION).toContain('Augmentin 625');
+    expect(INDIAN_DOCTOR_OCR_SYSTEM_INSTRUCTION).toContain('Never invent missing registration numbers');
   });
 
   test('PHYSICAL_PRESCRIPTION_SCHEMA enforces structured medication, vitals, and handwriting analysis', () => {
@@ -40,69 +35,39 @@ describe('Physical Doctor Prescription & Indian Handwriting OCR Integration', ()
     expect(PHYSICAL_PRESCRIPTION_SCHEMA.required).toContain('handwritingAnalysisSummary');
   });
 
-  test('synthesizeFallbackOcr returns high-fidelity Indian clinical prescription for respiratory/fever case', () => {
-    const ocr = synthesizeFallbackOcr('sample-prescription.pdf');
-    expect(ocr.doctorName).toContain('Dr. Rajesh Sharma');
-    expect(ocr.doctorDegree).toContain('MBBS');
-    expect(ocr.clinicOrHospital).toContain('Apollo');
-    expect(ocr.registrationNumber).toBeDefined();
-    expect(ocr.diagnosis).toContain('Pharyngitis');
-    expect(Array.isArray(ocr.medications)).toBe(true);
-    expect(ocr.medications.length).toBeGreaterThanOrEqual(3);
+  test('processPrescriptionWithOcr throws typed OcrServiceError (503) when API key is missing', async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevGoogleKey = process.env.GOOGLE_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
 
-    // Verify Indian standard dosage format in deciphered medications
-    const augmentin = ocr.medications.find((m) => m.name.includes('Augmentin'));
-    expect(augmentin).toBeDefined();
-    expect(augmentin?.frequency).toContain('1-0-1');
-
-    const dolo = ocr.medications.find((m) => m.name.includes('Dolo'));
-    expect(dolo).toBeDefined();
-    expect(dolo?.frequency).toContain('SOS');
-
-    expect(ocr.handwritingAnalysisSummary).toBeDefined();
-    expect(ocr.confidence).toBe('high');
+    try {
+      const dummyPdf = Buffer.from('%PDF-1.4 mock content for OCR testing');
+      await expect(
+        processPrescriptionWithOcr({
+          buffer: dummyPdf,
+          mimeType: 'application/pdf',
+          fileName: 'doctor-slip.pdf',
+          apiKey: '',
+        })
+      ).rejects.toThrow(OcrServiceError);
+    } finally {
+      if (prevKey) process.env.GEMINI_API_KEY = prevKey;
+      if (prevGoogleKey) process.env.GOOGLE_API_KEY = prevGoogleKey;
+    }
   });
 
-  test('synthesizeFallbackOcr returns specialized GI prescription when filename indicates gastric issues', () => {
-    const ocr = synthesizeFallbackOcr('stomach-slip.jpg');
-    expect(ocr.doctorName).toContain('Banerjee');
-    expect(ocr.diagnosis).toContain('Dyspepsia');
-    const pan40 = ocr.medications.find((m) => m.name.includes('Pan 40'));
-    expect(pan40).toBeDefined();
-    expect(pan40?.frequency).toContain('1-0-0');
-    expect(pan40?.timing?.toLowerCase()).toContain('breakfast');
-  });
-
-  test('processPrescriptionWithOcr safely parses base64 buffer and handles fallback when API key is missing', async () => {
-    // Generate a small dummy PDF header buffer
-    const dummyPdf = Buffer.from('%PDF-1.4 mock content for optical character recognition testing');
-    const result = await processPrescriptionWithOcr({
-      buffer: dummyPdf,
-      mimeType: 'application/pdf',
-      fileName: 'doctor-slip.pdf',
-      apiKey: '', // Empty key triggers clinical fallback
-    });
-
-    expect(result).toBeDefined();
-    expect(result.doctorName).toBeDefined();
-    expect(result.medications.length).toBeGreaterThan(0);
-    expect(result.fileName).toBe('doctor-slip.pdf');
-  });
-
-  test('DEFAULT_DOCTOR_SYSTEM_INSTRUCTION mandates physical doctor inquiry and prescription upload workflow', () => {
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain('PHYSICAL DOCTOR CONSULTATION & PRESCRIPTION INGESTION');
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('physical doctor');
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('prescription');
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION.toLowerCase()).toContain('handwriting');
-
-    // Invariants preserved:
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain('Dr. DoctoMPT');
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain(
-      "Do you have any other symptoms or health issues you'd like to discuss?"
-    );
-    expect(DEFAULT_DOCTOR_SYSTEM_INSTRUCTION).toContain(
-      'Would you like me to prepare your medical prescription now?'
-    );
+  test('verifyOcrBufferMagicBytes validates PDF, PNG, JPEG headers and rejects mismatched payloads', () => {
+    expect(verifyOcrBufferMagicBytes(Buffer.from('%PDF-1.4 test'), 'application/pdf')).toBe(true);
+    expect(verifyOcrBufferMagicBytes(Buffer.from('plain text'), 'application/pdf')).toBe(false);
+    expect(
+      verifyOcrBufferMagicBytes(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
+        'image/png'
+      )
+    ).toBe(true);
+    expect(verifyOcrBufferMagicBytes(Buffer.from('<svg></svg>'), 'image/png')).toBe(false);
+    expect(verifyOcrBufferMagicBytes(Buffer.from([0xff, 0xd8, 0xff, 0xe0]), 'image/jpeg')).toBe(true);
   });
 });
 
@@ -111,6 +76,7 @@ describe('POST /api/ocr-prescription Route Handler', () => {
     const formData = new FormData();
     const req = new NextRequest('http://localhost:3000/api/ocr-prescription', {
       method: 'POST',
+      headers: createTestAuthHeader({ role: 'patient', userId: 'pat-ocr-1' }),
       body: formData,
     });
 
@@ -120,58 +86,76 @@ describe('POST /api/ocr-prescription Route Handler', () => {
     expect(data.error).toContain('No prescription file provided');
   });
 
-  test('returns 400 for unsupported MIME types', async () => {
-    const formData = new FormData();
-    const blob = new Blob(['plain text slip'], { type: 'text/plain' });
-    formData.append('file', blob, 'slip.txt');
+  test('returns 400 for unsupported or disallowed MIME types (including image/svg+xml and image/hiem)', async () => {
+    for (const badMime of ['text/plain', 'image/svg+xml', 'image/hiem']) {
+      const formData = new FormData();
+      const blob = new Blob(['<svg></svg>'], { type: badMime });
+      formData.append('file', blob, 'slip.dat');
 
+      const req = new NextRequest('http://localhost:3000/api/ocr-prescription', {
+        method: 'POST',
+        headers: createTestAuthHeader({ role: 'patient', userId: 'pat-ocr-1' }),
+        body: formData,
+      });
+
+      const res = await ocrRouteHandler(req);
+      expect(res.status).toBe(400);
+      const data = await res.json();
+      expect(data.error).toContain('Unsupported file format');
+    }
+  });
+
+  test('returns 400 when file magic bytes do not match declared MIME type', async () => {
+    const spoofedBase64 = Buffer.from('not really a pdf').toString('base64');
     const req = new NextRequest('http://localhost:3000/api/ocr-prescription', {
       method: 'POST',
-      body: formData,
+      headers: {
+        'Content-Type': 'application/json',
+        ...createTestAuthHeader({ role: 'patient', userId: 'pat-ocr-1' }),
+      },
+      body: JSON.stringify({
+        fileBase64: spoofedBase64,
+        mimeType: 'application/pdf',
+        fileName: 'spoof.pdf',
+      }),
     });
 
     const res = await ocrRouteHandler(req);
     expect(res.status).toBe(400);
     const data = await res.json();
-    expect(data.error).toContain('Unsupported file format');
+    expect(data.error).toContain('does not match declared format');
   });
 
-  test('successfully processes valid JSON base64 prescription payload', async () => {
-    const dummyBase64 = Buffer.from('%PDF-1.4 dummy prescription').toString('base64');
-    const req = new NextRequest('http://localhost:3000/api/ocr-prescription', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        fileBase64: dummyBase64,
-        mimeType: 'application/pdf',
-        fileName: 'prescription-page-1.pdf',
-      }),
-    });
+  test('returns 503 OCR_UNAVAILABLE instead of fake fallback when GEMINI_API_KEY is unconfigured', async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    const prevGoogleKey = process.env.GOOGLE_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GOOGLE_API_KEY;
 
-    const res = await ocrRouteHandler(req);
-    expect(res.status).toBe(200);
-    const data = await res.json();
-    expect(data.success).toBe(true);
-    expect(data.prescription).toBeDefined();
-    expect(data.prescription.doctorName).toBeDefined();
-    expect(data.prescription.medications.length).toBeGreaterThan(0);
-  });
+    try {
+      const dummyBase64 = Buffer.from('%PDF-1.4 dummy prescription').toString('base64');
+      const req = new NextRequest('http://localhost:3000/api/ocr-prescription', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...createTestAuthHeader({ role: 'patient', userId: 'pat-ocr-1' }),
+        },
+        body: JSON.stringify({
+          fileBase64: dummyBase64,
+          mimeType: 'application/pdf',
+          fileName: 'prescription-page-1.pdf',
+        }),
+      });
 
-  test('successfully processes multipart/form-data PDF upload', async () => {
-    const formData = new FormData();
-    const pdfBlob = new Blob(['%PDF-1.5 doctor prescription scan'], { type: 'application/pdf' });
-    formData.append('file', pdfBlob, 'clinic-visit.pdf');
-
-    const req = new NextRequest('http://localhost:3000/api/ocr-prescription', {
-      method: 'POST',
-      body: formData,
-    });
-
-    const res = await ocrRouteHandler(req);
-    expect(res.status).toBe(200);
-    const data = await res.json();
-    expect(data.success).toBe(true);
-    expect(data.prescription).toBeDefined();
-    expect(data.prescription.medications).toBeDefined();
+      const res = await ocrRouteHandler(req);
+      expect(res.status).toBe(503);
+      const data = await res.json();
+      expect(data.code).toBe('OCR_UNAVAILABLE');
+      expect(data.retryable).toBe(true);
+      expect(data.prescription).toBeUndefined();
+    } finally {
+      if (prevKey) process.env.GEMINI_API_KEY = prevKey;
+      if (prevGoogleKey) process.env.GOOGLE_API_KEY = prevGoogleKey;
+    }
   });
 });

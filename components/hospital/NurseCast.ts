@@ -132,7 +132,12 @@ export class NurseCast {
       const wantClosed: 0 | 1 = examRooms.has(nurse.room.code) ? 1 : 0;
       const needsPull = Math.abs(nurse.curtain.currentProgress - wantClosed) > 0.01;
 
-      if (needsPull && nurse.pullTarget !== wantClosed) {
+      if (!needsPull && (nurse.state === 'pulling' || nurse.state === 'to-curtain')) {
+        // A patient can close the screen while the nurse is en route or opening it.
+        nurse.pullTarget = wantClosed;
+        nurse.rig.setCurtainPulling(false);
+        nurse.state = 'returning';
+      } else if (needsPull && nurse.pullTarget !== wantClosed) {
         nurse.pullTarget = wantClosed;
         if (nurse.state === 'idle' || nurse.state === 'returning') {
           nurse.state = 'to-curtain';

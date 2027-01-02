@@ -1,6 +1,6 @@
 /**
- * Doctor-Themed 404 Not Found Clinical Diagnosis & Ward Utilities
- * For Dr. DoctoMPT Virtual Health Consultation
+ * Clinical-Themed 404 Not Found Route Triage & Navigation Utilities
+ * For DoctoMPT AI Clinical Triage Assistant
  */
 
 export interface ClinicalVitals {
@@ -34,8 +34,8 @@ export const CLINICAL_404_DIAGNOSIS: Clinical404Diagnosis = {
   code: '404',
   condition: 'Acute Route Deficiency & Missing Clinical Ward',
   status: 'Unregistered Digital Endpoint',
-  attendingPhysician: 'Dr. DoctoMPT',
-  specialization: 'Chief Virtual Physician & Clinical Triage Lead',
+  attendingPhysician: 'DoctoMPT AI Triage Assistant',
+  specialization: 'AI Clinical Pre-Consultation Triage Assistant (Not a Licensed Physician)',
   vitals: {
     pulse: '0 bpm (Flatline)',
     bloodPressure: '0/0 mmHg',
@@ -43,28 +43,28 @@ export const CLINICAL_404_DIAGNOSIS: Clinical404Diagnosis = {
     temperature: '98.6°F (Room Temp)',
   },
   clinicalImpression:
-    'The requested URL or clinical file was examined by Dr. DoctoMPT. No active medical chart, patient prescription, or active consultation session exists at this digital ward. The route may have been discharged, relocated, or mistyped.',
+    'The requested URL was checked by the DoctoMPT AI triage assistant. No active medical chart, clinical summary, or consultation session exists at this route. For urgent medical emergencies, contact 112 or visit the nearest Emergency Room.',
   treatmentPlan: [
-    'Administer immediate reload to the primary Doctor Consultation Room (/)',
-    'Verify registered patient consultations in the EMR Prescription Database (/records)',
-    'Initiate a live two-way voice consultation with Dr. DoctoMPT for personalized medical guidance',
+    'Return to the primary AI Pre-Consultation Room (/)',
+    'Review saved consultations and physician sign-offs in the Patient Records Portal (/records)',
+    'Start a structured AI-assisted intake session to prepare a draft summary for licensed physician review',
   ],
   wards: [
     {
       id: 'consultation',
-      title: 'Main Doctor Consultation Room',
+      title: 'Main AI Consultation Room',
       path: '/',
-      badge: 'Active Clinic',
+      badge: 'Active Triage',
       description:
-        'Live two-way doctor voice consultation, clinical examination, and instant PDF prescription generation.',
+        'Live AI-assisted voice and vision pre-consultation intake and draft clinical summary preparation.',
     },
     {
       id: 'records',
-      title: 'Patient EMR & Prescription Archive',
+      title: 'Patient EMR & Clinical Records Portal',
       path: '/records',
-      badge: 'Database',
+      badge: 'Records',
       description:
-        'Inspect saved patient consultation histories, doctor clinical impressions, and download PDF prescriptions.',
+        'Inspect saved consultation histories, safety alerts, and licensed physician sign-offs.',
     },
   ],
 };

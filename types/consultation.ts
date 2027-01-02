@@ -1,3 +1,19 @@
+import type {
+  Citation,
+  ClinicalChannel,
+  MediaRef,
+  PhysicianSignOff as CanonicalPhysicianSignOff,
+  SafetyAlert,
+  TriageTier,
+} from '@/lib/schemas/clinical-core';
+
+export type {
+  Citation,
+  ClinicalChannel,
+  MediaRef,
+  TriageTier,
+};
+
 export interface TranscriptItem {
   id: string;
   role: 'patient' | 'doctor';
@@ -6,6 +22,7 @@ export interface TranscriptItem {
   imagePreview?: string;
   imageFormat?: 'webp' | 'jpeg' | 'png';
   imageCaption?: string;
+  mediaRef?: MediaRef;
 }
 
 export interface MedicationItem {
@@ -20,7 +37,21 @@ export interface MedicationItem {
   instructions: string;
 }
 
+export interface DraftSafetyAlert {
+  id: string;
+  severity: string;
+  category: string;
+  message: string;
+  blocking: boolean;
+  ruleId?: string;
+  medicationsAffected?: string[];
+  citations?: Citation[];
+}
+
+export type PhysicianSignOff = CanonicalPhysicianSignOff;
+
 export interface PrescriptionData {
+  patientId?: string;
   patientName: string;
   patientAge: string;
   date: string;
@@ -33,6 +64,11 @@ export interface PrescriptionData {
   doctorName?: string;
   clinicName?: string;
   referenceCode?: string;
+  isDraft?: boolean;
+  triageTier?: TriageTier;
+  safetyAlerts?: Array<DraftSafetyAlert | SafetyAlert>;
+  citations?: Citation[];
+  physicianSignOff?: PhysicianSignOff;
 }
 
 export type DoctorVisualState = 'idle' | 'listening' | 'speaking' | 'writing';
@@ -110,6 +146,9 @@ export interface LabReportOCR {
 export interface SavedConsultation {
   id: string;
   createdAt: string;
+  patientId?: string;
+  tenantId?: string;
+  channel?: ClinicalChannel;
   patientName: string;
   patientAge: string;
   transcript: TranscriptItem[];
@@ -125,7 +164,14 @@ export interface SavedConsultation {
   language?: string;
   voiceProfile?: string;
   audioDevice?: string;
-  clientIp?: string;
-  userAgent?: string;
   status?: string;
+  isDraft?: boolean;
+  triageTier?: TriageTier;
+  safetyAlerts?: Array<DraftSafetyAlert | SafetyAlert>;
+  citations?: Citation[];
+  physicianSignOff?: PhysicianSignOff;
+  mediaRefs?: MediaRef[];
+  auditRefId?: string;
 }
+
+export type ConsultationRecord = SavedConsultation;

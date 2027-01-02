@@ -2,11 +2,26 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDoctorOrAdmin() {
+      return isAuthenticated()
+        && request.auth.token.role in ['doctor', 'admin'];
+    }
+
+    function isOwner(data) {
+      return isAuthenticated() && data.ownerId == request.auth.uid;
+    }
+
     function isValidConsultation(data) {
-      return data.keys().hasAll(['id', 'createdAt', 'patientName'])
+      return data.keys().hasAll(['id', 'createdAt', 'patientName', 'ownerId'])
         && data.id is string
         && data.id.size() > 0
         && data.id.size() <= 128
+        && data.ownerId is string
+        && data.ownerId == request.auth.uid
         && (data.createdAt is timestamp || (data.createdAt is string && data.createdAt.size() > 0))
         && data.patientName is string
         && data.patientName.size() >= 1
@@ -24,13 +39,20 @@ service cloud.firestore {
     }
 
     match /consultations/{consultationId} {
-      allow read: if true;
-      allow create, update: if isValidConsultation(request.resource.data);
+      allow read: if isOwner(resource.data) || isDoctorOrAdmin();
+      allow create: if isAuthenticated() && isValidConsultation(request.resource.data);
+      allow update: if (isOwner(resource.data) || isDoctorOrAdmin())
+        && request.resource.data.ownerId == resource.data.ownerId;
       allow delete: if false;
 
       match /transcripts/{turnId} {
-        allow read: if true;
-        allow create, update: if isValidTranscriptTurn(request.resource.data);
+        allow read: if isDoctorOrAdmin()
+          || (isAuthenticated()
+              && get(/databases/$(database)/documents/consultations/$(consultationId)).data.ownerId == request.auth.uid);
+        allow create, update: if isAuthenticated()
+          && isValidTranscriptTurn(request.resource.data)
+          && (isDoctorOrAdmin()
+              || get(/databases/$(database)/documents/consultations/$(consultationId)).data.ownerId == request.auth.uid);
         allow delete: if false;
       }
     }

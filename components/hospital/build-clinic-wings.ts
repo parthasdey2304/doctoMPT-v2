@@ -6,7 +6,7 @@ import {
 } from './hospital-layout';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { addMedicalCupboard, addMonitor, addOfficeChair, addOfficeChairBase, addVisitorChair, buildOfficeChairUpper } from './furniture';
-import { buildGynecologyStation } from './gynecology-chair';
+import { buildExamHook, buildGynecologyStation, EXAM_HOOKS } from './gynecology-chair';
 import { RoomCurtain } from './RoomCurtain';
 import { StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
 
@@ -203,6 +203,12 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
 
   // Stocked medical supply cupboard on the left side of the bed, front facing the bed directly.
   addMedicalCupboard(batch, m, room.cupboard.x, y0, room.cupboard.z, room.cupboard.rotY);
+
+  if (room.code === '302') {
+    for (const hook of EXAM_HOOKS) {
+      if (hook.room === room.code) parent.add(buildExamHook(m, hook, y0));
+    }
+  }
 
   // Storage on the north partition, consultation rug and LED panel.
   batch.box(m.white, 1.5, 0.85, 0.36, side * 12.2, y0, bounds.minZ + 0.18);
