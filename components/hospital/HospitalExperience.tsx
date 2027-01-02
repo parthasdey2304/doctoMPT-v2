@@ -84,6 +84,7 @@ export default function HospitalExperience() {
   const lastMinimapMsRef = useRef(0);
   const lastPlayerDrawRef = useRef({ x: NaN, z: NaN, yaw: NaN });
   const endedRoomRef = useRef<RoomCode | null>(null);
+  const lastRoutedTextRef = useRef<string | null>(null);
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [phase, setPhase] = useState<HospitalPhase>('outside');
@@ -443,6 +444,7 @@ export default function HospitalExperience() {
           onOpenReception: () => wakeReceptionRef.current(),
           onOpenConsultation: (doctor) => {
             seatedConsultationRef.current = true;
+            setWaypoint((curr) => (curr === doctor.roomCode ? null : curr));
             wakeDoctorRef.current(doctor);
             setOverlay('chatModal');
           },
@@ -499,11 +501,19 @@ export default function HospitalExperience() {
   }, [waypoint]);
 
   useEffect(() => {
+    if (waypoint && zone?.id === waypoint) {
+      setWaypoint(null);
+    }
+  }, [zone, waypoint]);
+
+  useEffect(() => {
     if (session.sessionPersona !== 'reception' || live.messages.length === 0) return;
     const latest = [...live.messages].reverse().find((m) => m.role === 'doctor' && m.text.trim());
     if (!latest) return;
+    if (lastRoutedTextRef.current === latest.text) return;
     const matched = extractRoutedRoomFromText(latest.text);
     if (!matched) return;
+    lastRoutedTextRef.current = latest.text;
     setReceptionCheckedIn(true);
     engineRef.current?.setCheckedIn(true);
     setNurseToast(null);
@@ -744,7 +754,10 @@ export default function HospitalExperience() {
               else session.activateDoctorVoice(activeSpeaker, true);
             }}
             onEnd={() => {
-              if (activeSpeaker !== 'reception') endedRoomRef.current = activeSpeaker.roomCode;
+              if (activeSpeaker !== 'reception') {
+                endedRoomRef.current = activeSpeaker.roomCode;
+                setWaypoint((curr) => (curr === activeSpeaker.roomCode ? null : curr));
+              }
               session.silenceToStandby(true);
             }}
           />
