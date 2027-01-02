@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { DoctorRig3D } from './DoctorRig3D';
 import {
-  GROUND_ROOMS, ROOM_DOOR_WIDTH, STAIRWELL, WING_CEILING, roomDoorCollider,
+  GROUND_ROOMS, ROOM_DOOR_WIDTH, STAIRWELL, UROLOGY_SIDE_CHAIR_RISE, WING_CEILING, doctorChairYaw, roomDoorCollider,
   type Collider, type HospitalRoom,
 } from './hospital-layout';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { addMedicalCupboard, addMonitor, addOfficeChair, addOfficeChairBase, addVisitorChair, buildOfficeChairUpper } from './furniture';
 import { buildExamHook, buildGynecologyStation, EXAM_HOOKS } from './gynecology-chair';
 import { RoomCurtain } from './RoomCurtain';
+import { UROLOGY_BEDSIDE_TRAY } from './UrologySpecimenDelivery';
 import { StaticBatch, fitText, signMesh, type HospitalMaterials } from './scene-kit';
 
 export interface FloorPerson {
@@ -151,6 +152,89 @@ export function addGlassFront(batch: StaticBatch, m: HospitalMaterials, safetyBa
   batch.box(m.aluminium, 0.13, 0.05, depth, x, y0 + GLASS_TOP, door.z, flat);
 }
 
+function addUrologyDeskSupplies(parent: THREE.Object3D, room: HospitalRoom): void {
+  const supplies = new THREE.Group();
+  supplies.name = 'room-' + room.code + '-desk-supplies';
+  supplies.position.set(room.desk.x + 0.18, room.floorY + 0.76, room.desk.z + 0.07);
+
+  const tray = new THREE.Mesh(new RoundedBoxGeometry(0.37, 0.014, 0.36, 2, 0.006),
+    new THREE.MeshStandardMaterial({ color: 0xb7c8cc, roughness: 0.74 }));
+  tray.position.y = 0.007;
+  tray.receiveShadow = true;
+  supplies.add(tray);
+
+  const jarBody = new THREE.CylinderGeometry(0.035, 0.031, 0.076, 20);
+  const jarLid = new THREE.CylinderGeometry(0.039, 0.039, 0.017, 24);
+  const jarPlastic = new THREE.MeshStandardMaterial({
+    color: 0xd9eef0, transparent: true, opacity: 0.64, depthWrite: false, roughness: 0.43,
+  });
+  const lidPlastic = new THREE.MeshStandardMaterial({ color: 0x177a79, roughness: 0.68 });
+  const labelPaper = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+  const jarLabel = new THREE.BoxGeometry(0.002, 0.023, 0.042);
+
+  for (const [index, [x, z]] of [[0.096, -0.112], [0.099, -0.001], [-0.01, -0.093]].entries()) {
+    const jar = new THREE.Group();
+    jar.name = 'room-' + room.code + '-specimen-container-' + (index + 1);
+    jar.position.set(x, 0.014, z);
+    const body = new THREE.Mesh(jarBody, jarPlastic);
+    body.position.y = 0.038;
+    const lid = new THREE.Mesh(jarLid, lidPlastic);
+    lid.name = 'sample-lid';
+    if (!index) {
+      const fill = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.029, 1, 24),
+        new THREE.MeshStandardMaterial({ color: 0xfffdf2 }));
+      fill.name = 'sample-fill';
+      fill.visible = false;
+      jar.add(fill);
+    }
+    lid.position.y = 0.080;
+    lid.castShadow = true;
+    const label = new THREE.Mesh(jarLabel, labelPaper);
+    label.position.set(0.033, 0.041, 0);
+    jar.add(body, lid, label);
+    supplies.add(jar);
+  }
+
+  const gel = new THREE.Group();
+  gel.name = 'room-' + room.code + '-exam-gel';
+  gel.position.set(-0.078, 0.014, 0.095);
+  const bottle = new THREE.Mesh(new RoundedBoxGeometry(0.064, 0.126, 0.095, 3, 0.017),
+    new THREE.MeshStandardMaterial({ color: 0x286c99, roughness: 0.47 }));
+  bottle.position.y = 0.063;
+  bottle.castShadow = true;
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.022, 16), labelPaper);
+  cap.position.y = 0.132;
+  const label = signMesh(0.079, 0.054, (ctx, width, height) => {
+    ctx.fillStyle = '#f0fdfa';
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = '#115e59';
+    ctx.textAlign = 'center';
+    fitText(ctx, 'EXAM GEL', width / 2, height * 0.66, width * 0.87, height * 0.42, 700);
+  }, { density: 1800 });
+  label.position.set(0.033, 0.065, 0);
+  label.rotation.y = Math.PI / 2;
+  gel.add(bottle, cap, label);
+  supplies.add(gel);
+  parent.add(supplies);
+
+  const standX = room.code === '103' ? -13.03 : room.couch.x + room.facing * 0.79;
+  const standZ = room.code === '103' ? -11.17 : room.couch.z + 0.43;
+  const stand = new THREE.Group();
+  stand.position.set(standX, room.floorY, standZ);
+  const steel = new THREE.MeshStandardMaterial({ color: 0x9eaeb4, metalness: 0.58, roughness: 0.38 });
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.94, 12), steel);
+  mast.position.y = 0.47;
+  const base = new THREE.Mesh(new RoundedBoxGeometry(0.24, 0.035, 0.25, 2, 0.012), steel);
+  base.position.y = 0.0175;
+  const standTop = new THREE.Mesh(new RoundedBoxGeometry(0.25, 0.025, 0.22, 2, 0.009), steel);
+  standTop.position.y = 0.9525;
+  const trayAnchor = new THREE.Object3D();
+  trayAnchor.name = UROLOGY_BEDSIDE_TRAY.replace('302', room.code);
+  trayAnchor.position.y = 0.965;
+  stand.add(base, mast, standTop, trayAnchor);
+  parent.add(stand);
+}
+
 export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: HospitalMaterials, room: HospitalRoom): THREE.Group | null {
   const { desk, center, couch, side, facing, bounds, officeChair, floorY: y0 } = room;
   // Desk with a modesty panel towards the patient.
@@ -161,7 +245,7 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
   batch.box(m.white, 0.3, 0.015, 0.21, desk.x, y0 + 0.76, desk.z + 0.5, { rotY: 0.15 });
   // Place furniture directly using a local group when on the first floor (furniture helpers assume y=0)
   const roomFurn = y0 === 0 ? batch : new StaticBatch();
-  const chairRestYaw = room.doctorSeated ? (facing * Math.PI) / 2 : (facing * Math.PI) / 2 + facing * 0.35;
+  const chairRestYaw = room.doctorSeated ? doctorChairYaw(room) : (facing * Math.PI) / 2 + facing * 0.35;
   let swivelChair: THREE.Group | null = null;
   if (room.doctorSeated) {
     // Fixed 5-star base on the floor + rotatable upper seat/back/armrests that swivel with the doctor.
@@ -179,7 +263,8 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
       room.code === '302' && idx === 2
         ? Math.atan2(room.doctorSpot.x - chair.x, room.doctorSpot.z - chair.z)
         : (-facing * Math.PI) / 2;
-    addVisitorChair(roomFurn, m, chair.x, chair.z, rotY);
+    const rise = room.code === '302' && idx === 2 ? UROLOGY_SIDE_CHAIR_RISE : 0;
+    addVisitorChair(roomFurn, m, chair.x, chair.z, rotY, rise);
   });
   if (roomFurn !== batch) {
     const furnGroup = new THREE.Group();
@@ -204,8 +289,36 @@ export function addRoomInterior(parent: THREE.Object3D, batch: StaticBatch, m: H
   // Stocked medical supply cupboard on the left side of the bed, front facing the bed directly.
   addMedicalCupboard(batch, m, room.cupboard.x, y0, room.cupboard.z, room.cupboard.rotY);
 
-  if (room.code === '302') {
-    for (const hook of EXAM_HOOKS) {
+  if (room.code === '302' || room.code === '103') {
+    addUrologyDeskSupplies(parent, room);
+    const sink = new THREE.Group();
+    sink.position.set(side * 12.2, y0 + 0.89, bounds.minZ + 0.215);
+    parent.add(sink);
+    const chrome = new THREE.MeshStandardMaterial({ color: 0xb5c4d0, metalness: 0.45, roughness: 0.24 });
+    const ceramic = new THREE.MeshStandardMaterial({ color: 0xf1f7fa });
+    function fixture(geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number) {
+      const part = new THREE.Mesh(geometry, material);
+      part.position.set(x, y, z);
+      sink.add(part);
+      return part;
+    }
+    fixture(new RoundedBoxGeometry(0.54, 0.018, 0.31, 3, 0.009), ceramic, 0, 0.009, 0);
+    for (const sign of [-1, 1]) {
+      fixture(new RoundedBoxGeometry(0.56, 0.09, 0.028, 3, 0.012), ceramic, 0, 0.045, sign * 0.15);
+      fixture(new RoundedBoxGeometry(0.028, 0.09, 0.3, 3, 0.012), ceramic, sign * 0.266, 0.045, 0);
+    }
+    fixture(new THREE.CylinderGeometry(0.026, 0.026, 0.005), chrome, 0, 0.019, 0);
+    const tap = new THREE.CatmullRomCurve3([[0,0,-0.18],[0,0.23,-0.18],[0,0.29,-0.1],[0,0.27,0],[0,0.23,0]]
+      .map(([x,y,z]) => new THREE.Vector3(x,y,z)));
+    fixture(new THREE.TubeGeometry(tap, 32, 0.014, 12, false), chrome, 0, 0, 0);
+    const water = fixture(new THREE.CylinderGeometry(0.008, 0.011, 0.213, 10),
+      new THREE.MeshStandardMaterial({ color: 0x84dfff, transparent: true, opacity: 0.74 }), 0, 0.125, 0);
+    water.name = 'room-' + room.code + '-water';
+    water.visible = false;
+    fixture(new RoundedBoxGeometry(0.08, 0.145, 0.08, 3, 0.014), m.frame, 0.38, 0.073, 0);
+    fixture(new THREE.CylinderGeometry(0.012, 0.012, 0.04), chrome, 0.38, 0.16, 0);
+    fixture(new THREE.BoxGeometry(0.066, 0.012, 0.02), chrome, 0.36, 0.18, 0);
+    if (room.code === '302') for (const hook of EXAM_HOOKS) {
       if (hook.room === room.code) parent.add(buildExamHook(m, hook, y0));
     }
   }

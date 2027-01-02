@@ -12,6 +12,7 @@ import { ROOM_BACK_X, type SeatSpot } from './hospital-layout';
 import type { HospitalMaterials } from './scene-kit';
 import { footwear, VISITOR_BUILDS, type VisitorGender } from './visitor-builds';
 import { buildPelvicModel } from './pelvic-model';
+import { buildUrologyExamModel } from './urology-exam';
 import type { VisitorBody } from './VisitorBodyRig';
 
 export const GYN_FORCEPS = 'room-103-forceps';
@@ -216,7 +217,8 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
       (z + (z + 0.0155) * fit - 0.049 * fold) * scale);
   }
   geometry.computeVertexNormals();
-  const cloth = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.88 });
+  const coveredColor = station?.room === '302' ? GYN_SHORTS_COLOR : skin;
+  const cloth = new THREE.MeshStandardMaterial({ color: coveredColor, roughness: 0.88 });
   const bare = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.78 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95 });
   pants.geometry = geometry;
@@ -306,23 +308,24 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
     }
   }
 
-  let model: ReturnType<typeof buildPelvicModel> | undefined;
+  let model: ReturnType<typeof buildPelvicModel> | ReturnType<typeof buildUrologyExamModel> | undefined;
   let currentPose: 'covered' | 'standing' | 'exam' = 'covered';
-  function setExamPose(pose: typeof currentPose, circumcised: boolean, dt = 0) {
+  function setExamPose(pose: typeof currentPose, circumcised: boolean) {
     if (!patientGender || !station || (!player && pose === 'standing')) return;
     if (pose !== currentPose) {
       // Each pose has a different skinned surface. Never reuse a chair fit in the mirror.
       model?.dispose();
       model = undefined;
       currentPose = pose;
-      cloth.color.setHex(pose === 'covered' ? skin : skin);
+      cloth.color.setHex(pose === 'covered' ? coveredColor : skin);
       if (pose !== 'covered') {
         const fit = pose === 'standing' ? 'standing' : station.room === '103' ? 'reclined' : 'supine';
-        model = buildPelvicModel(body, pants, patientGender, skin, fit, circumcised);
+        model = player && pose === 'exam' && patientGender === 'male'
+          ? buildUrologyExamModel(body, pants, skin, circumcised, station.room === '103')
+          : buildPelvicModel(body, pants, patientGender, skin, fit, circumcised);
         model.alignToSurface();
       }
     }
-    if (player && model && pose === 'exam' && station.room === '302') model.update(dt);
   }
 
   function restore() {
@@ -341,7 +344,18 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
     bare.dispose();
     white.dispose();
   }
-  return { poseChange, foldChair, restore, setExamPose, station };
+  return {
+    poseChange, foldChair, restore, setExamPose, station,
+    get urologyContactTarget() {
+      return model && 'contactTarget' in model ? model.contactTarget : undefined;
+    },
+    get urologyInspectionTarget() {
+      return model && 'contactTarget' in model ? model.inspectionTarget : undefined;
+    },
+    updateUrologyExam(dt: number, contact: boolean) {
+      return model && 'contactTarget' in model ? model.update(dt, contact) : false;
+    },
+  };
 }
 
 /** Solve in metres relative to the chair, with +Z pointing towards the feet

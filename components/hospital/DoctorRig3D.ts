@@ -15,6 +15,7 @@ import { NURSE_HEM_Y, NURSE_WAIST_Y, addTorso } from './rig-outfit';
 import { Profile, SculptBatch, loftProfile, smoothstep } from './rig-sculpt';
 import { footwear, stocking, trousers } from './visitor-builds';
 import { GynExam } from './GynExam';
+import { reachExamArm } from './urology-exam';
 import type { Vec2 } from './hospital-layout';
 
 export interface DoctorRigOptions {
@@ -148,8 +149,28 @@ export class DoctorRig3D {
   private sitBlend = 0;
   /** Smooth 0->1 blend that raises arms into bedside exam pose only after arriving & facing the patient. */
   private examArmBlend = 0;
+  private readonly approachSpeed: number;
   /** Bedside focus follows the player's pose once the clinician has arrived. */
   bedsideFocus: THREE.Object3D | null = null;
+  urologyContactTarget?: THREE.Object3D;
+  urologyInspectionTarget?: THREE.Object3D;
+  urologyContact = false;
+  mouthPosition() {
+    return this.head.group.localToWorld(new THREE.Vector3(0, MOUTH_Y - 0.01, 0.076));
+  }
+
+  assistPoint?: THREE.Vector3;
+  assistBlend = 0;
+  specimenExam = false;
+  gripTravel = 0;
+  washing = false;
+  urologyJarReach?: THREE.Vector3;
+  urologyJarCarry = false;
+  urologyOtherSupplyReach?: THREE.Vector3;
+  urologyOtherSupplyCarry = false;
+  urologyJarPoseBlend = 1;
+  private urologyReachTime = 0;
+  private urologyInspectionBlend = 0;
   /** Offsets breathing, blinking and gestures so the staff never move in unison. */
   private readonly phase: number;
   private readonly target: MouthPose = { open: 0, round: 0, energy: 0 };
@@ -163,6 +184,7 @@ export class DoctorRig3D {
   private blinkTime = BLINK_SECONDS;
 
   constructor(id: StaffId, index: number, options: DoctorRigOptions = {}) {
+    this.approachSpeed = id === '302' ? 1.8 : 1.25;
     const look = options.lookOverride ?? CHARACTER_LOOKS[id];
     const body = BODY_SHAPES[look.gender];
     const m = this.materials;
@@ -377,8 +399,9 @@ export class DoctorRig3D {
 
     const pose = REST_POSES[look.pose];
     this.arms = [
-      buildArm(this.upperBody, m, look, body, 1, pose.left),
-      buildArm(this.upperBody, m, look, body, -1, pose.right),
+      buildArm(this.upperBody, m, look, body, 1, pose.left, (id === '302' || id === '103') ? 'grip' : undefined),
+      buildArm(this.upperBody, m, look, body, -1, pose.right,
+        (id === '302' || id === '103') ? 'grip' : undefined),
     ];
     this.stoolWaist = null;
     if (id === '103' && look.role === 'doctor') {
@@ -414,7 +437,19 @@ export class DoctorRig3D {
       }
       // Reuse the finger sculpt without its skin and nail vertex colours.
       const nitrile = new THREE.MeshStandardMaterial({ color: 0x85c9ef, roughness: 0.54 });
-      for (const { hand, side } of this.arms) {
+      for (const arm of this.arms) {
+        const { hand, side } = arm;
+        const setGrip = arm.setExamGrip;
+        arm.setExamGrip = active => {
+          setGrip?.(active);
+          if (!this.onStool) return;
+          for (const { original, exam } of this.stoolOutfit) {
+            if (original.parent === hand) {
+              original.visible = false;
+              exam.visible = !active;
+            }
+          }
+        };
         for (const mesh of [...hand.children]) {
           if (!(mesh instanceof THREE.Mesh)) continue;
           const glove = new THREE.Mesh(mesh.geometry.clone(), nitrile);
@@ -560,8 +595,29 @@ export class DoctorRig3D {
     }
   }
 
+  faceSink(sink: THREE.Vector3) {
+    this.examining = true;
+    this.examTarget = { x: sink.x, z: sink.z, standX: sink.x, standZ: sink.z + 0.47 };
+  }
+
   get isExamining(): boolean {
     return this.examining;
+  }
+
+  get isAtExamPosition(): boolean {
+    return this.examining && !!this.examTarget && Math.hypot(
+      this.examTarget.standX - this.object.position.x,
+      this.examTarget.standZ - this.object.position.z,
+    ) < 0.08;
+  }
+
+  urologyJarCarryPoint(index = 0): THREE.Vector3 {
+    return this.object.localToWorld(new THREE.Vector3(index === 0 ? 0.18 : -0.18, 1.06, 0.26));
+  }
+
+  urologyJarHandPoint(index = 0): THREE.Vector3 {
+    const arm = this.arms[index];
+    return arm.hand.localToWorld(new THREE.Vector3(-arm.side * 0.031, -0.072, 0.006));
   }
 
   /** True when the doctor is actually seated at her desk chair (not walking back from the bed). */
@@ -593,6 +649,7 @@ export class DoctorRig3D {
   /** `elapsed` is the running clock in seconds; the character looks at `lookAt` when it is in view. */
   update(dt: number, elapsed: number, lookAt?: Readonly<THREE.Vector3>, holdYaw = false): void {
     this.updateActivity(dt, holdYaw);
+    if (this.assistBlend > 0) this.setMouthPose({ open: this.assistBlend, round: this.assistBlend, energy: 0 });
     this.updateMouth(dt);
 
     const walkTarget = this.walking ? 1 : 0;
@@ -615,7 +672,7 @@ export class DoctorRig3D {
     this.upperBody.rotation.y = this.onStool && this.gynExam
       ? this.gynExam.trayReach * 0.42
       : this.walkLegs ? -0.14 * twist : 0;
-    const examBend = this.onStool ? 0 : 0.16 * this.examArmBlend;
+    const examBend = this.onStool ? 0 : (this.urologyContactTarget ? 0.42 : 0.16) * this.examArmBlend;
     this.upperBody.rotation.x = this.onStool ? STOOL_LEAN : 0.025 * this.walkBlend + examBend;
     this.upperBody.position.z = 0;
     if (this.onStool) {
@@ -647,14 +704,140 @@ export class DoctorRig3D {
       this.upperBody.position.y += waistY - this.sitDrop * this.sitBlend;
     }
 
+    if (this.assistPoint && this.assistBlend > 0) {
+      const point = this.object.worldToLocal(this.assistPoint.clone());
+      this.object.rotation.y += Math.atan2(point.x, point.z) * this.assistBlend;
+      const waist = NURSE_WAIST_Y;
+      const angle = Math.atan2(Math.hypot(point.x, point.z), point.y - waist * this.scale);
+      this.upperBody.rotation.set((angle - 0.16) * this.assistBlend, 0, 0);
+      this.upperBody.position.set(0, -waist, 0).applyQuaternion(this.upperBody.quaternion);
+      this.upperBody.position.y += waist;
+    }
     this.applyArms(elapsed, breath);
-    const focus = this.onStool && this.gynExam
+    this.urologyContact = false;
+    const arm = this.arms[0];
+    const examTarget = this.urologyContactTarget;
+    const canReach = examTarget && this.examining && this.examArmBlend > 0.75;
+    this.urologyReachTime = canReach ? this.urologyReachTime + dt : 0;
+    const hasJarPose = this.urologyJarCarry || !!this.urologyJarReach;
+    arm.setExamGrip?.((!this.washing && hasJarPose) || this.urologyReachTime > 0.22);
+    const inspectionTarget = canReach ? this.urologyInspectionTarget : undefined;
+    this.urologyInspectionBlend = inspectionTarget
+      ? Math.min(1, this.urologyInspectionBlend + dt / 1.2) : 0;
+    if (hasJarPose) {
+      this.positionUrologyJarHand(arm, 0, this.urologyJarReach);
+    } else if (examTarget && canReach) {
+      const target = examTarget.getWorldPosition(new THREE.Vector3());
+      const shaft = new THREE.Vector3(0, 1, 0).transformDirection(examTarget.matrixWorld);
+      const towardShoulder = arm.shoulder.getWorldPosition(new THREE.Vector3()).sub(target);
+      const wristAxis = towardShoulder.projectOnPlane(shaft).normalize();
+      const palmAxis = new THREE.Vector3().crossVectors(wristAxis, shaft).normalize();
+      const orientation = new THREE.Quaternion().setFromRotationMatrix(
+        new THREE.Matrix4().makeBasis(palmAxis, wristAxis, shaft)
+      );
+      const scale = this.upperBody.getWorldScale(new THREE.Vector3()).y;
+      const palmOffset = new THREE.Vector3(-arm.side * 0.046, -0.075, 0.006);
+      target.addScaledVector(shaft, this.gripTravel);
+      const contactBlend = THREE.MathUtils.smoothstep(this.urologyReachTime, 0.1, 0.42);
+      const wrist = target.clone()
+        .addScaledVector(wristAxis, (1 - contactBlend) * 0.065)
+        .sub(palmOffset.clone().multiplyScalar(scale * arm.hand.scale.x).applyQuaternion(orientation));
+      const previous = arm.hand.getWorldPosition(new THREE.Vector3());
+      const reachBlend = THREE.MathUtils.smoothstep(this.urologyReachTime, 0, 0.32);
+      const rotation = arm.hand.getWorldQuaternion(new THREE.Quaternion()).slerp(orientation, reachBlend);
+      reachExamArm(arm, previous.lerp(wrist, reachBlend), rotation, scale);
+      this.urologyContact = contactBlend > 0.98
+        && arm.hand.localToWorld(palmOffset).distanceToSquared(target) < 0.035 ** 2;
+    }
+    if (examTarget && this.examining && this.examArmBlend > 0.1) {
+      const contact = examTarget.getWorldPosition(new THREE.Vector3());
+      const scale = this.upperBody.getWorldScale(new THREE.Vector3()).y;
+      const reach = THREE.MathUtils.smoothstep(this.examArmBlend, 0.1, 0.56);
+      this.positionUrologyInspectionHand(contact, scale, reach, inspectionTarget);
+    }
+    const hasOtherSupply = !!this.urologyOtherSupplyReach || this.urologyOtherSupplyCarry;
+    this.arms[1].setExamGrip?.(hasOtherSupply && !this.washing);
+    if (hasOtherSupply) {
+      this.positionUrologyJarHand(this.arms[1], 1, this.urologyOtherSupplyReach);
+    }
+    const focus = this.onStool && !this.specimenExam && this.gynExam
       ? this.gynExam.update(dt, this.arms, this.upperBody, this.object.position.y)
       : this.examining && this.examArmBlend > 0.5 && this.bedsideFocus
-        ? this.bedsideFocus.getWorldPosition(new THREE.Vector3())
+        ? (inspectionTarget ?? this.bedsideFocus).getWorldPosition(new THREE.Vector3())
         : null;
     this.updateHead(dt, elapsed, this.examining || this.curtainPulling ? undefined : lookAt, focus);
+    if (this.assistPoint && this.assistBlend > 0) {
+      const head = this.head.group;
+      head.rotation.x = THREE.MathUtils.lerp(head.rotation.x, 0.06, this.assistBlend);
+      head.rotation.y *= 1 - this.assistBlend;
+      const anchor = this.mouthPosition();
+      const correction = this.figure.worldToLocal(this.assistPoint.clone()).sub(this.figure.worldToLocal(anchor));
+      this.upperBody.position.addScaledVector(correction.clampLength(0, 0.09), this.assistBlend);
+    }
     this.updateBlink(dt);
+  }
+
+  private positionUrologyJarHand(arm: ArmParts, index: number, reach?: THREE.Vector3): void {
+    const target = reach ?? this.urologyJarCarryPoint(index);
+    const scale = this.upperBody.getWorldScale(new THREE.Vector3()).y;
+    const blend = reach ? this.urologyJarPoseBlend : 1;
+    const orientation = this.object.getWorldQuaternion(new THREE.Quaternion())
+      .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0.13)));
+    const grip = new THREE.Vector3(-arm.side * 0.031, -0.072, 0.006)
+      .multiplyScalar(scale * arm.hand.scale.x).applyQuaternion(orientation);
+    const wrist = arm.hand.getWorldPosition(new THREE.Vector3()).lerp(target.clone().sub(grip), blend);
+    const rotation = arm.hand.getWorldQuaternion(new THREE.Quaternion()).slerp(orientation, blend);
+    const pole = new THREE.Vector3(arm.side * 0.75, -1, 0.1).transformDirection(this.upperBody.matrixWorld);
+    reachExamArm(arm, wrist, rotation, scale, pole);
+  }
+
+  private positionUrologyInspectionHand(
+    contact: THREE.Vector3,
+    scale: number,
+    reachBlend: number,
+    inspectionTarget?: THREE.Object3D,
+  ): void {
+    const arm = this.arms[1];
+    const outward = this.object.getWorldPosition(new THREE.Vector3()).sub(contact);
+    outward.y = 0;
+    outward.normalize();
+
+    // Keep the free wrist on the clinician's side and above the patient until the tip is raised.
+    const parkedWrist = contact.clone().addScaledVector(outward, 0.29);
+    parkedWrist.y += 0.22;
+    parkedWrist.z += 0.14;
+    const parkedOrientation = this.object.getWorldQuaternion(new THREE.Quaternion())
+      .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.55, 0, 0.22)));
+    const wrist = parkedWrist.clone();
+    const orientation = parkedOrientation.clone();
+
+    if (inspectionTarget) {
+      const fingertip = inspectionTarget.getWorldPosition(new THREE.Vector3())
+        .addScaledVector(outward, 0.025);
+      fingertip.y += 0.021;
+      const up = new THREE.Vector3(0, 1, 0);
+      const wristAxis = outward.clone().multiplyScalar(0.64).addScaledVector(up, 0.77).normalize();
+      const palmAxis = new THREE.Vector3().crossVectors(wristAxis, up).normalize();
+      const fingerAxis = new THREE.Vector3().crossVectors(palmAxis, wristAxis).normalize();
+      const inspecting = new THREE.Quaternion().setFromRotationMatrix(
+        new THREE.Matrix4().makeBasis(palmAxis, wristAxis, fingerAxis)
+      );
+      const indexOffset = new THREE.Vector3(0.018, -0.134, 0.025)
+        .multiplyScalar(scale * arm.hand.scale.x).applyQuaternion(inspecting);
+      const approach = THREE.MathUtils.smoothstep(this.urologyInspectionBlend, 0, 1);
+      wrist.lerp(fingertip.sub(indexOffset), approach);
+      wrist.y += 0.055 * Math.sin(Math.PI * approach);
+      orientation.slerp(inspecting, approach);
+    }
+
+    const start = arm.hand.getWorldPosition(new THREE.Vector3());
+    const startingOrientation = arm.hand.getWorldQuaternion(new THREE.Quaternion());
+    // Bend the free elbow down and out from its own shoulder. A raised world-space
+    // pole makes the upper sleeve cross the chin as the doctor leans over the bed.
+    const elbowPole = new THREE.Vector3(arm.side * 0.9, -0.85, 0.12)
+      .transformDirection(this.upperBody.matrixWorld);
+    reachExamArm(arm, start.lerp(wrist, reachBlend),
+      startingOrientation.slerp(orientation, reachBlend), scale, elbowPole);
   }
 
   private updateActivity(dt: number, holdYaw = false): void {
@@ -699,7 +882,7 @@ export class DoctorRig3D {
       const examDist = Math.hypot(dx, dz);
       // Finish standing upright from the desk chair before walking to the exam bed.
       if (examDist > 0.08 && this.sitBlend < 0.2) {
-        const step = Math.min(examDist, dt * 1.25);
+        const step = Math.min(examDist, dt * this.approachSpeed);
         this.object.position.x += (dx / examDist) * step;
         this.object.position.z += (dz / examDist) * step;
         this.walking = true;
@@ -718,7 +901,7 @@ export class DoctorRig3D {
         const diff = Math.atan2(Math.sin(goalYaw - this.object.rotation.y), Math.cos(goalYaw - this.object.rotation.y));
         this.object.rotation.y += diff * damp(dt, 5);
         // Raise hands smoothly only after arriving upright and turning to face the patient.
-        if (!this.examTarget.seated && this.sitBlend < 0.15 && Math.abs(diff) < 0.35) {
+        if ((this.examTarget.seated ? this.specimenExam && seatedNow : this.sitBlend < 0.15) && Math.abs(diff) < 0.35) {
           targetExamArm = 1;
         }
       } else {
@@ -755,9 +938,10 @@ export class DoctorRig3D {
 
     const onStool = Boolean(this.stoolWaist && this.examining && this.examTarget?.seated && seatedNow &&
       Math.hypot(this.examTarget.standX - this.object.position.x, this.examTarget.standZ - this.object.position.z) < 0.08);
+    this.torch.visible = onStool && !this.specimenExam;
     if (this.onStool !== onStool) {
       this.onStool = onStool;
-      this.torch.visible = onStool;
+
       if (!onStool) this.gynExam?.reset();
       if (this.stoolWaist) this.stoolWaist.visible = onStool;
       for (const { original, exam } of this.stoolOutfit) {

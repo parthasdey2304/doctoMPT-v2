@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { DoctorRig3D } from './DoctorRig3D';
 import {
   FIRST_FLOOR_CEILING, FIRST_FLOOR_FURNITURE, FIRST_FLOOR_ROOMS, FIRST_FLOOR_SLAB, FIRST_FLOOR_WALL_COLLIDERS, FIRST_FLOOR_Y,
-  ROOM_GLASS_X, STAIRCASE, STAIRCASE_2F, STAIRWELL, WING_CEILING,
+  ROOM_GLASS_X, STAIRCASE, STAIRCASE_2F, STAIRWELL, WING_CEILING, doctorChairYaw,
 } from './hospital-layout';
 import { RoomDoor, addGlassFront, addHangingSign, addRoomInterior } from './build-clinic-wings';
 import { buildPharmacy } from './build-pharmacy';
@@ -319,7 +319,7 @@ export function buildFirstFloor(
       hasClipboard: !room.doctorSeated,
     });
     doctor.object.position.set(room.doctorSpot.x, FIRST_FLOOR_Y + RUG_TOP, room.doctorSpot.z);
-    doctor.object.rotation.y = (room.facing * Math.PI) / 2;
+    doctor.object.rotation.y = doctorChairYaw(room);
     doctor.captureRestPose();
     doctors.push(doctor);
     parent.add(doctor.object);

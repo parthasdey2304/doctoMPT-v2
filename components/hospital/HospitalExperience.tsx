@@ -21,6 +21,9 @@ import { canOfferBanter, extractRoutedRoomFromText, pharmacyGreeting } from './h
 import { doctorByRoom } from './triage';
 import { useHospitalClinicalSession, type PatientIntake } from './useHospitalClinicalSession';
 import { VISITOR_COUNT } from './VisitorCrowd';
+import { UrologySpecimenDialog } from './UrologySpecimenDialog';
+
+type HospitalOverlay = 'reception' | 'chatModal' | 'rxModal' | 'specimen';
 
 const HospitalChatModalView = dynamic(
   () => import('./HospitalChatModalView').then((m) => m.HospitalChatModalView),
@@ -71,7 +74,7 @@ export default function HospitalExperience() {
   const arrowDistRef = useRef<HTMLSpanElement>(null);
 
   const standbyStartedRef = useRef(false);
-  const overlayRef = useRef<'reception' | 'chatModal' | 'rxModal' | null>(null);
+  const overlayRef = useRef<HospitalOverlay | null>(null);
   const seatedConsultationRef = useRef(false);
   const isConnectedRef = useRef(false);
   const waypointRef = useRef<RoomCode | null>(null);
@@ -92,8 +95,9 @@ export default function HospitalExperience() {
   const [seatPrompt, setSeatPrompt] = useState<SeatSpot | null>(null);
   const [hangerPrompt, setHangerPrompt] = useState<string | null>(null);
   const [lockedDoorPrompt, setLockedDoorPrompt] = useState<LockedDoorPrompt | null>(null);
+  const [collectionPrompt, setCollectionPrompt] = useState(false);
   const [playerSeat, setPlayerSeat] = useState<SeatSpot | null>(null);
-  const [overlay, setOverlay] = useState<'reception' | 'chatModal' | 'rxModal' | null>(null);
+  const [overlay, setOverlay] = useState<HospitalOverlay | null>(null);
   const [ocrModalOpen, setOcrModalOpen] = useState(false);
   const [pharmacyOpen, setPharmacyOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
@@ -102,6 +106,7 @@ export default function HospitalExperience() {
   const [waypoint, setWaypoint] = useState<RoomCode | null>(null);
   const [receptionCheckedIn, setReceptionCheckedIn] = useState(false);
   const [gazeToast, setGazeToast] = useState<{ doctorName: string; line: string } | null>(null);
+  const [urologyReassurance, setUrologyReassurance] = useState('');
   const [nurseToast, setNurseToast] = useState<{ roomCode: RoomCode; line: string } | null>(null);
   const gazeToastTimerRef = useRef<number | null>(null);
   const nurseToastTimerRef = useRef<number | null>(null);
@@ -423,7 +428,18 @@ export default function HospitalExperience() {
           onSeatPrompt: setSeatPrompt,
           onHangerPrompt: setHangerPrompt,
           onLockedDoorPrompt: setLockedDoorPrompt,
-          onPlayerSeatChange: setPlayerSeat,
+          onPlayerSeatChange: (seat) => {
+            setPlayerSeat(seat);
+            setUrologyReassurance('');
+          },
+          onCollectionPrompt: setCollectionPrompt,
+          onUrologyReassurance: () => {
+            const line = "You're getting an erection. That can happen during an exam, and it's okay.";
+            setUrologyReassurance(line);
+            if ('speechSynthesis' in window) {
+              window.speechSynthesis.speak(new SpeechSynthesisUtterance(line));
+            }
+          },
           onOpenReception: () => wakeReceptionRef.current(),
           onOpenConsultation: (doctor) => {
             seatedConsultationRef.current = true;
@@ -473,6 +489,7 @@ export default function HospitalExperience() {
   }, [zone, activeSpeaker, overlay, waypoint, session]);
 
   const modalOpen = overlay !== null || tutorialOpen || ocrModalOpen;
+  const inUrologySeat = playerSeat?.roomCode === '302';
 
   useEffect(() => {
     engineRef.current?.setInputLocked(modalOpen);
@@ -553,9 +570,16 @@ export default function HospitalExperience() {
   );
 
   const latestSpeakerLine = useMemo(() => {
+    if ((activeDoctor?.roomCode === '302' || activeDoctor?.roomCode === '103') && urologyReassurance) return urologyReassurance;
     const lastDoc = [...live.messages].reverse().find((m) => m.role === 'doctor' && m.text.trim());
     return lastDoc ? lastDoc.text.trim() : '';
-  }, [live.messages]);
+  }, [activeDoctor?.roomCode, live.messages, urologyReassurance]);
+
+  useEffect(() => {
+    if (!urologyReassurance) return;
+    const timer = window.setTimeout(() => setUrologyReassurance(''), 6500);
+    return () => window.clearTimeout(timer);
+  }, [urologyReassurance]);
 
   const ready = status === 'ready';
   useEffect(() => {
@@ -602,6 +626,17 @@ export default function HospitalExperience() {
         </div>
       )}
 
+      {ready && collectionPrompt && !modalOpen && inUrologySeat && (
+        <div role="group" aria-label="Collection status"
+          className="pointer-events-auto absolute bottom-36 right-3 z-30 grid gap-2 rounded-2xl bg-slate-950/90 p-3 text-sm text-white shadow-lg lg:bottom-32 lg:right-5"
+          onPointerDown={event => event.stopPropagation()}>
+          <span className="text-center font-medium">Is it done?</span>
+          <button type="button" className="rounded-xl bg-teal-700 px-4 py-2 font-semibold hover:bg-teal-600"
+            onClick={() => engineRef.current?.answerCollection(true)}>It&rsquo;s Done</button>
+          <button type="button" className="rounded-xl bg-slate-700 px-4 py-2 font-semibold hover:bg-slate-600"
+            onClick={() => engineRef.current?.answerCollection(false)}>It&rsquo;s Not Done<span className="block text-xs text-slate-200">Request oral assistance</span></button>
+        </div>
+      )}
       {ready && (
         <HospitalHud
           zone={zone}
@@ -673,11 +708,9 @@ export default function HospitalExperience() {
         </div>
       )}
 
-      {ready &&
-        activeSpeaker !== 'none' &&
-        overlay !== 'chatModal' &&
-        overlay !== 'reception' &&
-        overlay !== 'rxModal' && (
+      {overlay === 'specimen' && <UrologySpecimenDialog onClose={() => setOverlay('chatModal')} />}
+
+      {ready && activeSpeaker !== 'none' && overlay === null && (
           <InRoomLiveBar
             speakerName={activeSpeaker === 'reception' ? 'Receptionist' : activeSpeaker.name}
             speakerSubtitle={
@@ -768,6 +801,13 @@ export default function HospitalExperience() {
           onConfirmDraftGeneration={live.confirmDraftGeneration}
           onDismissDraftConfirmation={live.dismissDraftConfirmation}
           onOpenOcrModal={() => setOcrModalOpen(true)}
+          onOpenSpecimen={inUrologySeat && activeDoctor.roomCode === '302' ? () => {
+            live.stopDictation();
+            live.stopCamera();
+            live.setMutedState(true);
+            live.silencePlayback();
+            setOverlay('specimen');
+          } : undefined}
           isGeneratingRx={session.isGeneratingRx}
           rxStatus={session.rxStatus}
           rxError={session.rxError}

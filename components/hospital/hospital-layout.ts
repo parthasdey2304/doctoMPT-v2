@@ -209,6 +209,9 @@ function makeRoom(doctor: HospitalDoctor): HospitalRoom {
   const z = (minZ + maxZ) / 2;
   const deskX = side * 10.5 + facing * 0.4;
   const doctorSeated = SEATED_ROOMS.has(doctor.roomCode);
+  const doctorSpot = doctor.roomCode === '302'
+    ? { x: deskX - facing * 0.80, z: z - 0.26 }
+    : { x: deskX - facing * 0.72, z };
   // Left side when facing the bed from inside the room: +Z (south) in west wing, -Z (north) in east wing.
   const cupboard = {
     x: side * 13.55,
@@ -231,9 +234,9 @@ function makeRoom(doctor: HospitalDoctor): HospitalRoom {
     center: { x: side * 10.5, z },
     door: { x: side * ROOM_GLASS_X, z },
     desk: { x: deskX, z },
-    doctorSpot: { x: deskX - facing * 0.72, z },
+    doctorSpot,
     officeChair: doctorSeated
-      ? { x: deskX - facing * 0.72, z }
+      ? doctorSpot
       : { x: deskX - facing * 1.15, z: z + 0.78 },
     doctorSeated,
     chairs: [
@@ -248,6 +251,13 @@ function makeRoom(doctor: HospitalDoctor): HospitalRoom {
 }
 
 export const ROOMS: readonly HospitalRoom[] = HOSPITAL_DOCTORS.map(makeRoom);
+
+export function doctorChairYaw(room: HospitalRoom): number {
+  const sideChair = room.code === '302' ? room.chairs[2] : undefined;
+  return sideChair
+    ? Math.atan2(sideChair.x - room.doctorSpot.x, sideChair.z - room.doctorSpot.z)
+    : (room.facing * Math.PI) / 2;
+}
 export const GROUND_ROOMS: readonly HospitalRoom[] = ROOMS.filter((r) => r.floor === 0);
 export const FIRST_FLOOR_ROOMS: readonly HospitalRoom[] = ROOMS.filter((r) => r.floor === 1);
 
@@ -301,7 +311,11 @@ export const FIRST_FLOOR_FURNITURE: readonly FurnitureItem[] = [
 
 /* ----------------------------------------------------------- Seat spots */
 
+/** The side consultation chair in Room 302 has a raised seat and a footrest. */
+export const UROLOGY_SIDE_CHAIR_RISE = 0.12;
+
 export interface SeatSpot {
+  cushionTop?: number;
   id: string;
   kind: 'sofa' | 'armchair' | 'chair' | 'bed';
   label: string;
@@ -401,6 +415,7 @@ function buildSeatSpots(): SeatSpot[] {
     room.chairs.forEach((chair, idx) => {
       const isExtraSideChair = room.code === '302' && idx === 2;
       const seatedDoctorEyeY = room.doctorSeated ? 1.18 : 1.38;
+      const rise = isExtraSideChair ? UROLOGY_SIDE_CHAIR_RISE : 0;
       spots.push({
         id: `room-${room.code}-chair-${idx}`,
         kind: 'chair',
@@ -408,9 +423,12 @@ function buildSeatSpots(): SeatSpot[] {
         floor: room.floor,
         floorY: room.floorY,
         roomCode: room.code,
-        eye: isExtraSideChair
-          ? { x: chair.x, y: room.floorY + 1.14, z: chair.z }
-          : { x: chair.x - room.facing * 0.04, y: room.floorY + 1.14, z: chair.z },
+        cushionTop: 0.50 + rise,
+        eye: {
+          x: isExtraSideChair ? chair.x : chair.x - room.facing * 0.04,
+          y: room.floorY + 1.14 + rise,
+          z: chair.z,
+        },
         lookAt: { x: room.doctorSpot.x, y: room.floorY + seatedDoctorEyeY, z: room.doctorSpot.z },
         standPos: isExtraSideChair
           ? { x: chair.x + 0.65, z: chair.z - 0.15 }

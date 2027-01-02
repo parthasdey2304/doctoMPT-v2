@@ -33,6 +33,7 @@ import { buildSecondFloor } from './build-second-floor';
 import { addLights } from './build-lights';
 import { buildLobby } from './build-lobby';
 import { createMaterials, disposeScene } from './scene-kit';
+import { UROLOGY_BEDSIDE_TRAY, UROLOGY_DESK_GEL, UROLOGY_DESK_JAR, UrologySpecimenDelivery } from './UrologySpecimenDelivery';
 
 export type HospitalPhase = 'outside' | 'entering' | 'inside';
 
@@ -71,6 +72,8 @@ export interface HospitalCallbacks {
   /** The camera has settled into the patient's seat. */
   onOpenConsultation: (doctor: HospitalDoctor) => void;
   /** Player stared at or right-clicked a female doctor's, receptionist's, or nurse's chest or lower torso/back. */
+  onCollectionPrompt?: (shown: boolean) => void;
+  onUrologyReassurance?: () => void;
   onGazeCallout?: (target: GazeTarget, zone: GazeZone, isTouch?: boolean) => void;
   /** Unoccupied sofa, chair, or exam bed within reach of the player. */
   onSeatPrompt?: (seat: SeatSpot | null) => void;
@@ -118,6 +121,8 @@ export class HospitalEngine {
   private readonly nurses: NurseCast;
   private readonly crowd: VisitorCrowd;
   private readonly staff: StaffCast;
+  private readonly chairDelivery?: UrologySpecimenDelivery;
+  private readonly urologySpecimenDelivery?: UrologySpecimenDelivery;
   private readonly pharmacist: DoctorRig3D;
   private readonly pharmacyPacket: THREE.Group;
   private readonly pharmacistPatrol1: PharmacistPatrol;
@@ -162,10 +167,17 @@ export class HospitalEngine {
   private staffTarget: StaffTarget | null = null;
   private hovering = false;
   private inputLocked = false;
-  private patientGender: 'female' | 'female' = 'female';
+  private patientGender: 'male' | 'female' = 'female';
   private readonly portrait = new PlayerPortrait();
   private readonly circumcised = Math.random() < 0.5;
   private adultPlayer = false;
+  private collectionPrompt = false;
+
+  answerCollection(ready: boolean) {
+    if (this.playerExamPose() === 'exam' && this.activeSeat?.roomCode === '302') {
+      this.urologySpecimenDelivery?.answer(ready);
+    }
+  }
   private readonly mirrors = ROOMS.filter(room => room.code === '103' || room.code === '302')
     .map(room => new RoomMirror(room));
   private playerBodyGender: 'male' | 'female' = 'female';
@@ -239,6 +251,19 @@ export class HospitalEngine {
     for (const [code, chair] of groundWing.swivelChairs) this.swivelChairs.set(code, chair);
     for (const [code, chair] of firstFloor.swivelChairs) this.swivelChairs.set(code, chair);
     this.staff = new StaffCast(this.scene, receptionist, [...groundWing.doctors, ...firstFloor.doctors]);
+    const specimenJar = this.scene.getObjectByName(UROLOGY_DESK_JAR);
+    const bedsideTray = this.scene.getObjectByName(UROLOGY_BEDSIDE_TRAY);
+    const examGel = this.scene.getObjectByName(UROLOGY_DESK_GEL);
+    if (specimenJar && examGel && bedsideTray && this.nurses.urologyAssistant) {
+      this.urologySpecimenDelivery = new UrologySpecimenDelivery(specimenJar, examGel, bedsideTray, this.scene.getObjectByName('room-302-water'));
+    }
+    const chairJar = this.scene.getObjectByName(UROLOGY_DESK_JAR.replace('302', '103'));
+    const chairGel = this.scene.getObjectByName(UROLOGY_DESK_GEL.replace('302', '103'));
+    const chairTray = this.scene.getObjectByName(UROLOGY_BEDSIDE_TRAY.replace('302', '103'));
+    if (chairJar && chairGel && chairTray && this.nurses.chairAssistant) {
+      this.chairDelivery = new UrologySpecimenDelivery(chairJar, chairGel, chairTray,
+        this.scene.getObjectByName('room-103-water'), true);
+    }
     this.entrance = new SlidingGlassDoor(materials);
     this.staff.doctorRig('103')?.gynExam?.setTool(this.scene.getObjectByName(GYN_FORCEPS));
     this.scene.add(this.entrance.group);
@@ -355,7 +380,7 @@ export class HospitalEngine {
     this.syncControls();
   }
 
-  /** Sets patient gender for in-character gaze reactions (defaults to 'male'). */
+  /** Sets patient gender for in-character gaze reactions (defaults to 'female'). */
   setPatientGender(gender: 'male' | 'female'): void {
     this.patientGender = gender;
   }
@@ -387,6 +412,7 @@ export class HospitalEngine {
     if (!hook || !this.adultPlayer || (this.curtainByCode.get(hook.room)?.currentProgress ?? 0) < 0.99) {
       return 'covered';
     }
+    if (hook.room === '302' && this.activeSeat?.roomCode === '302' && this.activeSeat.kind === 'chair') return 'standing';
     if (!this.activeSeat) return this.activeRoom?.code === hook.room ? 'standing' : 'covered';
     return this.activeSeat.kind === 'bed' && this.activeSeat.roomCode === hook.room ? 'exam' : 'covered';
   }
@@ -486,7 +512,7 @@ export class HospitalEngine {
       body.arms[i].rotation.set(-0.32, 0, side * 0.14);
       body.forearms[i].rotation.set(-0.72, 0, 0);
     }
-    body.sitOnCushion(seat.kind === 'chair' ? 0.50 : 0.48);
+    body.sitOnCushion(seat.cushionTop ?? (seat.kind === 'chair' ? 0.50 : 0.48));
     body.pelvis.position.x = 0;
     body.root.visible = true;
   }
@@ -849,6 +875,32 @@ export class HospitalEngine {
 
     // Nurses physically walk to the curtain track & pull curtains closed/open; doctors stand at bedside during exams.
     const examRooms = this.crowd.getExamRooms();
+    const urologyVisitorOnBed = examRooms.has('302');
+    const urologist = this.staff.doctorRig('302');
+    const playerOnUrologyBed = this.activeSeat?.kind === 'bed' && this.activeSeat.roomCode === '302';
+    const playerInChair = this.activeSeat?.kind === 'bed' && this.activeSeat.roomCode === '103';
+    const chairDoctor = this.staff.doctorRig('103');
+    const chairNurse = this.nurses.chairAssistant;
+    const chairExam = playerInChair && this.playerBodyGender === 'male' && this.adultPlayer &&
+      this.playerOutfit?.station?.room === '103' && !examRooms.has('103');
+    const supplyRoom = chairExam || (!playerOnUrologyBed && this.chairDelivery?.completed) ? '103' : '302';
+    if (this.nurses.supplyRoom !== supplyRoom) {
+      this.nurses.setUrologySupplyStop(undefined);
+      this.nurses.supplyRoom = supplyRoom;
+    }
+    if (chairDoctor && chairNurse && this.chairDelivery) {
+      chairDoctor.specimenExam = chairExam;
+      this.chairDelivery.prepare(dt, chairExam, supplyRoom === '103' && this.nurses.urologySupplyStopReached,
+        chairDoctor, chairNurse, chairExam);
+      if (supplyRoom === '103') this.nurses.setUrologySupplyStop(this.chairDelivery.nurseStop);
+    }
+    const urologyNurse = this.nurses.urologyAssistant;
+    if (urologist && urologyNurse && this.urologySpecimenDelivery) {
+      const staging = !this.activeSeat && this.playerOutfit?.station?.room === '302' && this.activeRoom?.code === '302';
+      this.urologySpecimenDelivery.prepare(dt, (playerOnUrologyBed || staging) && !urologyVisitorOnBed,
+        this.nurses.urologySupplyStopReached, urologist, urologyNurse, playerOnUrologyBed);
+      if (supplyRoom === '302') this.nurses.setUrologySupplyStop(this.urologySpecimenDelivery.nurseStop);
+    }
     // An outfit on either exam-room hook means the patient is still changing
     // or awaiting an exam. Keep that room screened until they retrieve it.
     if (this.playerOutfit?.station) examRooms.add(this.playerOutfit.station.room);
@@ -862,7 +914,10 @@ export class HospitalEngine {
     }
     for (let i = 0; i < ROOMS.length; i += 1) {
       const room = ROOMS[i];
-      const active = examRooms.has(room.code);
+      // The clothes hook closes the curtain, but only an occupied bed calls the urologist away.
+      const active = room.code === '302'
+        ? urologyVisitorOnBed || (playerOnUrologyBed && (this.urologySpecimenDelivery?.canApproachBed ?? true))
+        : room.code === '103' && chairExam ? !!this.chairDelivery?.canApproachBed : examRooms.has(room.code);
       if (this.lastExamState.get(room.code) !== active) {
         this.lastExamState.set(room.code, active);
         this.staff.setRoomExamining(room.code, active, room.couch, room.facing);
@@ -879,16 +934,36 @@ export class HospitalEngine {
     this.updateHangerPrompt();
     this.updateHover();
     this.updateGazeCallout(dt);
-    const urologist = this.staff.doctorRig('302');
+    this.playerOutfit?.setExamPose(this.playerExamPose(), this.circumcised);
     if (urologist) {
-      urologist.bedsideFocus = this.activeSeat?.kind === 'bed' && this.activeSeat.roomCode === '302'
+      const ready = playerOnUrologyBed && (this.urologySpecimenDelivery?.isReady ?? true);
+      urologist.urologyContactTarget = ready ? this.playerOutfit?.urologyContactTarget : undefined;
+      urologist.urologyInspectionTarget = ready ? this.playerOutfit?.urologyInspectionTarget : undefined;
+      this.urologySpecimenDelivery?.animate(dt, urologist);
+      const prompt = !!urologist.urologyInspectionTarget && !!this.urologySpecimenDelivery?.asking;
+      if (prompt !== this.collectionPrompt) {
+        this.collectionPrompt = prompt;
+        if (prompt) this.controls.exitLookMode();
+        this.callbacks.onCollectionPrompt?.(prompt);
+      }
+      urologist.bedsideFocus = ready && this.activeSeat?.kind === 'bed' && this.activeSeat.roomCode === '302'
         ? this.playerBody?.pelvis ?? null : null;
     }
-    const playerInChair = this.activeSeat?.kind === 'bed' && this.activeSeat.roomCode === '103';
-    this.staff.doctorRig('103')?.gynExam?.setPatient(
-      playerInChair ? this.playerBody?.root ?? null : this.crowd.seatedGynPatient,
+    if (chairDoctor) {
+      const ready = chairExam && this.chairDelivery?.isReady;
+      chairDoctor.urologyContactTarget = ready ? this.playerOutfit?.urologyContactTarget : undefined;
+      chairDoctor.urologyInspectionTarget = ready ? this.playerOutfit?.urologyInspectionTarget : undefined;
+      this.chairDelivery?.animate(dt, chairDoctor);
+    }
+    chairDoctor?.gynExam?.setPatient(
+      chairExam ? null : playerInChair ? this.playerBody?.root ?? null : this.crowd.seatedGynPatient,
     );
     this.staff.update(dt, time / 1000, this.camera.position, busyTargets);
+    if (urologist && urologyNurse) this.urologySpecimenDelivery?.updateProps(urologist, urologyNurse);
+    if (chairDoctor && chairNurse) this.chairDelivery?.updateProps(chairDoctor, chairNurse);
+    if (this.playerOutfit?.updateUrologyExam(dt, (chairExam ? chairDoctor : urologist)?.urologyContact ?? false)) {
+      this.callbacks.onUrologyReassurance?.();
+    }
     let p1Occupied =
       this.floor === 1 &&
       player.x >= PHARMACY_BOUNDS.minX - 1.0 &&
@@ -928,7 +1003,7 @@ export class HospitalEngine {
       mirror.update(reflected, this.camera, dt);
     }
     // Mirror updates can rebuild the avatar and place its legs in the standing pose.
-    this.playerOutfit?.setExamPose(this.playerExamPose(), this.circumcised, dt);
+    this.playerOutfit?.setExamPose(this.playerExamPose(), this.circumcised);
     this.renderer.render(this.scene, this.camera);
     if (this.activeSeat && this.activeSeat.kind !== 'bed' && this.playerBody && this.controls.pitch < -0.72 && !this.glide) {
       this.portrait.render(this.renderer, this.playerBody, this.playerColors, this.viewportW, this.viewportH);
