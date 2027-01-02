@@ -22,7 +22,7 @@ export interface DemoSignInOptions {
   displayName?: string;
 }
 
-const AUTH_EVENT_NAME = 'doctompt:auth-changed';
+export const AUTH_EVENT_NAME = 'doctompt:auth-changed';
 
 export function useAuthSession() {
   const [user, setUser] = useState<ClientAuthUser | null>(null);
