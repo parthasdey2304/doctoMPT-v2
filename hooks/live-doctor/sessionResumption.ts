@@ -98,7 +98,7 @@ export function useSessionResumption(customApiKey: string) {
         if (keySnapshot) {
           headers['x-gemini-api-key'] = keySnapshot;
         }
-        const res = await fetch('/api/live-token', { method: 'POST', headers });
+        const res = await requestLiveToken(headers);
         if (!res.ok) return null;
         const data = await res.json().catch(() => ({}));
         if (!data?.token) return null;
