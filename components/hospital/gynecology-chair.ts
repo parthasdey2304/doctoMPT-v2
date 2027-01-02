@@ -217,7 +217,7 @@ export function fitExamShorts(body: VisitorBody, skin: number, parent: THREE.Obj
       (z + (z + 0.0155) * fit - 0.049 * fold) * scale);
   }
   geometry.computeVertexNormals();
-  const coveredColor = station?.room === '302' ? GYN_SHORTS_COLOR : skin;
+  const coveredColor = station?.room === '302' ? skin : skin;
   const cloth = new THREE.MeshStandardMaterial({ color: coveredColor, roughness: 0.88 });
   const bare = new THREE.MeshStandardMaterial({ color: skin, roughness: 0.78 });
   const white = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.95 });
